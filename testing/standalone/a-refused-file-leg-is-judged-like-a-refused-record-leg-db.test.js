@@ -32,23 +32,26 @@ const ANSWERS = {
   '423 space_held': { answer: { status: 423, body: { error: 'scripted: held', code: 'space_held' } }, outcome: 'success' },
 };
 
-/** Where the member refuses, each set up so the request is really made; `reached` is the proof. */
+/** What a gateway answers with status 200, with a word that must never reach the history. */
+const gatewayPage = (res) => { res.status(200).type('text/html').send('<html>gateway-page-word</html>'); };
+
+/** Where the member gives the answer, each set up so the request is really made; `reached` is the proof. */
 const FILE_LEGS = {
   'the file list': {
-    async set(a) { door.state.manifest = (_req, res) => refuse(a)(res); },
+    async set(answer) { door.state.manifest = (_req, res) => answer(res); },
     reached: () => door.state.manifestRequests.length > 0,
   },
   'the pull of file deletions': {
-    async set(a) { door.state.fileTombstoneGet = (_req, res) => refuse(a)(res); },
+    async set(answer) { door.state.fileTombstoneGet = (_req, res) => answer(res); },
     reached: () => door.state.fileTombstoneRequests.length > 0,
   },
   'the push of file deletions': {
-    async set(a) {
+    async set(answer) {
       const at = new Date(Date.now() - 60_000).toISOString();
       await door.coll(FREE, 'file_tombstones').insertOne({
         _id: 'q1125-gone', spaceId: FREE, path: 'q1125/gone.txt', deletedAt: at, positionAt: at, rowSeq: 3, issuer: door.instanceId,
       });
-      door.state.fileTombstonePost = (_req, res) => refuse(a)(res);
+      door.state.fileTombstonePost = (_req, res) => answer(res);
     },
     reached: () => door.state.fileTombstonePosts.length > 0,
   },
@@ -81,7 +84,7 @@ describe('a refused file leg is judged like a refused record leg', { skip }, () 
 
         await rig.seed();
         rig.persist((n) => { n.spaces = [FREE]; });
-        await how.set(answer);
+        await how.set(refuse(answer));
         const { verdict, historyErrors } = await run();
         assert.ok(how.reached(), 'control: the request was never made');
         assert.deepEqual(verdict, onARecordPage);
@@ -90,11 +93,41 @@ describe('a refused file leg is judged like a refused record leg', { skip }, () 
     }
   }
 
-  it('a file list that is no JSON fails the member and names the space', async () => {
-    door.state.manifest = (_req, res) => { res.status(200).type('text/html').send('<html>gateway-page-word</html>'); };
-    const { verdict, historyErrors } = await run();
-    assert.deepEqual(verdict, { outcome: 'failed', status: 'failed', failures: SEEDED + 1 });
-    assert.ok(!historyErrors.some(e => e.includes('gateway-page-word')), 'the history quotes the page');
+  for (const [leg, how] of Object.entries(FILE_LEGS)) {
+    it(`a 200 that is no JSON on ${leg} fails the member and names the space`, async () => {
+      await how.set(gatewayPage);
+      const { verdict, historyErrors } = await run();
+      assert.ok(how.reached(), 'control: the request was never made');
+      assert.deepEqual(verdict, { outcome: 'failed', status: 'failed', failures: SEEDED + 1 });
+      assert.ok(historyErrors.some(e => e.includes(FREE)), `the space is not named: ${JSON.stringify(historyErrors)}`);
+      assert.ok(!historyErrors.some(e => e.includes('gateway-page-word')), 'the history quotes the page');
+    });
+  }
+
+  it('a pushed file deletion counts as taken only when the answer could be read: until every member took it, it is not pruned here', async () => {
+    const taken = () => door.member().lastFileTombstoneAckedAt?.[FREE];
+    rig.persist((_n, m) => { delete m.lastFileTombstoneAckedAt; });
+    const push = FILE_LEGS['the push of file deletions'];
+    await push.set(gatewayPage);
+    await run();
+    assert.ok(push.reached(), 'control: the deletion was never pushed');
+    assert.equal(taken(), undefined, 'a page of a gateway was counted as the member taking the deletion');
+    for (const body of [{ status: 'ok' }, null]) {
+      door.state.fileTombstonePost = (_req, res) => { res.json(body); };
+      await run();
+      assert.equal(taken(), undefined, `${JSON.stringify(body)} says nothing about the deletion and was counted as the member taking it`);
+    }
+    door.state.fileTombstonePost = (_req, res) => { res.status(204).end(); };
+    const { verdict } = await run();
+    assert.equal(taken(), undefined, 'a 204 says nothing about the deletion and was counted as the member taking it');
+    assert.equal(verdict.outcome, 'failed', 'a member whose answer says nothing about the deletion reads as synced');
+    door.state.fileTombstonePost = (_req, res) => { res.status(202).json({ applied: 0 }); };
+    await run();
+    assert.equal(taken(), undefined, 'a 202 is no release\'s answer to a page of deletions and was counted as the member taking it');
+    // The shortest answer a release gives: 5.x sends no `refused` and no `declined`.
+    door.state.fileTombstonePost = (_req, res) => { res.json({ applied: 0 }); };
+    await run();
+    assert.ok(taken(), 'control: an answer of the member itself does not count either');
   });
 
   it('control: a connection that breaks on the file list does not fail a member whose records travelled', async () => {

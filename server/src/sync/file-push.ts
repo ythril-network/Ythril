@@ -137,11 +137,30 @@ const aboutTheBytes = (status: number): boolean => status === 400 || status === 
 const refusalOf = (answer: UploadAnswer): 'bytes' | 'path' | null =>
   aboutTheBytes(answer.status) ? 'bytes' : answer.status === 409 && answer.json['code'] === PATH_UNREADABLE_CODE ? 'path' : null;
 
-/** The outcome of an answer to the request that completed an upload (or the only request of one). */
-function settled(answer: UploadAnswer): PushOutcome {
+/**
+ * Does the answer itself say that the peer dealt with the file? Every release names the stored file's hash, and one that derives the file itself says that
+ * it ignored it. Only that is a delivery and sets the agreed hash; a success status alone is none, and neither is the hash of other bytes than the ones we
+ * hold (`sha256`): the file changed while it was read, or on the way. Returns what is wrong with the answer, or null.
+ */
+function whyNotTaken(answer: UploadAnswer, sha256: string): string | null {
+  if (answer.json['ignored'] !== undefined || answer.json['sha256'] === sha256) return null;
+  return typeof answer.json['sha256'] === 'string' ? 'the peer stored other bytes than this file has' : 'the answer does not say that the file was stored';
+}
+
+/**
+ * Is this an answer for the whole file, whichever range it came to? A peer that still holds the ranges of an earlier try has the file complete with the
+ * first one of this try and answers for the file then. The answer to a range alone (`202 { received }`) carries none of these in any release.
+ */
+const answersForTheFile = (answer: UploadAnswer): boolean =>
+  ['sha256', 'ignored', 'tombstoned', 'conflict', 'skipped'].some(field => answer.json[field] !== undefined);
+
+/** The outcome of an answer to the request that completed an upload (or the only request of one) of the file with hash `sha256`. */
+function settled(answer: UploadAnswer, sha256: string): PushOutcome {
   if (answer.status >= 200 && answer.status < 300) {
     if (answer.json['tombstoned'] === true) return { kind: 'tombstoned' };
-    return answer.json['conflict'] !== undefined || answer.json['skipped'] !== undefined ? { kind: 'kept' } : { kind: 'delivered' };
+    if (answer.json['conflict'] !== undefined || answer.json['skipped'] !== undefined) return { kind: 'kept' };
+    const wrong = whyNotTaken(answer, sha256);
+    return wrong === null ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: wrong };
   }
   const about = refusalOf(answer);
   return about !== null
@@ -159,7 +178,7 @@ export async function pushStoredFile(args: { peerId: string; abs: string; size: 
   const known = peerBodyLimits.get(peerId);
   if (size <= (known ?? PROBE_BYTES)) {
     const whole = await sendWhole(abs, size, send);
-    if (whole.status !== 413) return settled(whole);
+    if (whole.status !== 413) return settled(whole, sha256);
     // The peer's limit is lower than what it last announced (or than the probe): forget it and go through the chunked door,
     // which answers with the limit in force now.
     peerBodyLimits.delete(peerId);
@@ -207,14 +226,10 @@ async function sendRanges(peerId: string, abs: string, size: number, sha256: str
         continue;
       }
       first = false;
-      if (answer.status < 200 || answer.status >= 300 || answer.json['tombstoned'] === true) return settled(answer);
+      if (answer.status < 200 || answer.status >= 300 || answersForTheFile(answer)) return settled(answer, sha256);
       start += bytes.length;
-      if (start >= size) {
-        // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
-        return typeof answer.json['sha256'] === 'string' || answer.json['received'] === undefined
-          ? settled(answer)
-          : { kind: 'failed', status: answer.status, error: 'the peer did not complete the upload after the last range' };
-      }
+      // The completing request answers with the stored file's hash; a bare `received` after the last range is a peer that did not complete it.
+      if (start >= size) return settled(answer, sha256);
       const announced = answer.json['maxBodyBytes'];
       window = isLimit(announced) ? Math.min(announced, MAX_RANGE_BYTES) : Math.min(window === PROBE_BYTES ? UNANNOUNCED_RANGE_BYTES : window, MAX_RANGE_BYTES);
       if (isLimit(announced)) peerBodyLimits.set(peerId, announced);

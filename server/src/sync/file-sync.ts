@@ -8,7 +8,7 @@
 import { Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { NetworkMember } from '../config/types.js';
-import { answerIsUnreadable, boundedJson } from '../util/bounded-read.js';
+import { answerIsUnreadable, boundedJson, UnreadableAnswerError } from '../util/bounded-read.js';
 import { log, logSafe, peerText } from '../util/log.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { ISO_START_CURSOR, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
@@ -214,15 +214,16 @@ export async function syncFiles(
         // on a rejected push is precisely how a deleted file comes back.
         const ourTombstones = settledFileTombstones(through, peek);
         if (ackResp.status === PAGE_TAKEN) {
-          recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
+          // Read BEFORE it counts, and only the peer's own answer counts: every release sends `applied`. A throw ends the pages.
           // `refused` and `declined` are additive: an older peer sends neither. A re-send is refused or declined again, so the
           // position advances past them, as the record push's does, and the lines below are what tell an operator. (A
           // declined file tombstone met a row somebody authored: a row only arriving bytes created is authorless to the
           // receiver's authority, `fileTargetOf`, Q-405, so the origin's deletion of it is applied.)
-          const body = await boundedJson<{ refused?: unknown; declined?: unknown }>(ackResp, 'sync peer')
-            .catch(() => ({}) as { refused?: unknown; declined?: unknown });
+          const body = await boundedJson<{ applied?: unknown; refused?: unknown; declined?: unknown } | null>(ackResp, 'sync peer');
+          if (typeof body?.applied !== 'number') throw new UnreadableAnswerError('the answer does not say that the deletions were taken');
           refused += refusedCountOf(body);
           declined += declinedCountOf(body);
+          recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
         } else {
           const verdict = await transferRefusal(ackResp);
           turn?.refusedBy(verdict);
@@ -236,6 +237,7 @@ export async function syncFiles(
       sayPeerRefused('file tombstones', member.label, spaceId, refused);
       sayPeerDeclined('file tombstones', member.label, spaceId, declined);
     } catch (err) {
+      if (answerIsUnreadable(err)) stoppedEarly.push('file deletions push');
       log.warn(`Push file tombstones to ${peerText(member.label)}: ${peerText(err)}`);
     }
 
@@ -560,6 +562,7 @@ export async function syncFiles(
             } as RequestInit,
           );
           if (!pushResp.ok) turn?.refusedBy(await transferRefusal(pushResp));
+          // An answer nobody can read is handed on as an empty one, which `pushStoredFile` never takes for a delivery.
           const json = await boundedJson<Record<string, unknown>>(pushResp, 'sync peer').catch(() => ({}) as Record<string, unknown>);
           return { status: pushResp.status, json: json !== null && typeof json === 'object' ? json : {} };
         };

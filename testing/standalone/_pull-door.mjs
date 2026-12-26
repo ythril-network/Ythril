@@ -223,7 +223,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     fileDownloads: [],
     /**
      * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, networkId, sha256, size }`. Answered
-     * `{ status: 'ok' }` unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
+     * `201 { path, sha256 }` as the real door does, unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
      */
     fileUploads: [],
     fileUpload: null,
@@ -359,13 +359,13 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
         sha256: createHash('sha256').update(bytes).digest('hex') };
       state.fileUploads.push(info);
       if (state.fileUpload?.(info, res)) return;
-      res.json({ status: 'ok' });
+      res.status(201).json({ path: info.path, sha256: info.sha256 });
     });
   } else {
     // A member that holds no files answers its file routes (`api/sync/manifest.ts`, `api/sync/tombstones.ts`) with an empty list and no deletions. A 404
     // here would be a REFUSAL, which no real member without files gives. A case with files of its own on disk asks for `files: true`: the sender offers them.
     app.get('/api/sync/file-tombstones', (_req, res) => { res.json({ tombstones: [], nextCursor: null }); });
-    app.post('/api/sync/file-tombstones', express.json({ limit: '100mb' }), (_req, res) => { res.json({ refused: 0, declined: 0 }); });
+    app.post('/api/sync/file-tombstones', express.json({ limit: '100mb' }), (_req, res) => { res.json({ applied: 0, refused: 0, declined: 0 }); });
     app.get('/api/sync/manifest', (req, res) => {
       res.json({ manifest: [], unreadable: [], unreadableTruncated: false, spaceId: String(req.query.spaceId ?? '') });
     });
