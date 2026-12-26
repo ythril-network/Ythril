@@ -18,6 +18,7 @@ import { RELATION_KINDS } from '@ythril-network/schema/internal';
 import { EXACT_TYPE, type TypeReading } from '../brain/list-conveniences.js';
 import { kindOfCollection } from '../brain/converted-values.js';
 import { getSpaceMeta, typeClosureOf, kindsNotRead, buildSchemaSummary } from './schema-validation.js';
+import { labelReadingsOfEdgeTypes } from './schema-closure-memo.js';
 
 /** The readings made per closure and kind, so one call hands every member the same function for the same schema version. */
 const READINGS = new WeakMap<object, Map<string, TypeReading>>();
@@ -49,14 +50,15 @@ export function typeReadingOf(meta: SpaceMeta | undefined, collection: string, e
  */
 export interface TypePlace { parents: readonly string[]; children: readonly string[]; equivalents: readonly string[]; disjointWith: readonly string[] }
 /**
- * A space's hierarchy, keyed per kind (a type name is unique per kind only), with the relations its closure ignores (the first {@link IGNORED_NAMED_MAX} by
- * name, and how many there are) and the kinds of which it reads none, because they inherit too much (`kindsNotRead`; `edge` for the labels).
+ * A space's hierarchy, keyed per kind (a type name is unique per kind only), with what the space ignores as `<kind>:<name>.<field>`, relations of its types
+ * and fields of its edge labels alike (the first {@link IGNORED_NAMED_MAX} by name, and how many there are), and the kinds of which it reads no hierarchy,
+ * because they inherit too much (`kindsNotRead`; `edge` for the labels).
  */
 export type TypeHierarchy = { [kind: string]: { [type: string]: TypePlace } } & { ignored?: readonly string[]; ignoredTotal?: number; tooLarge?: readonly string[] };
-/** How many ignored relations a meta answer names: past the limit of a hierarchy each of its types has one, and a schema can hold tens of thousands. */
+/** How many ignored fields a meta answer names: past the limit of a hierarchy each of its types has one, and a schema can hold tens of thousands. */
 const IGNORED_NAMED_MAX = 1_000;
 
-/** The hierarchy of one effective meta: every type with a parent, a child or an equivalent; `undefined` when it relates nothing. */
+/** The hierarchy of one effective meta: every type with a parent, a child or an equivalent; `undefined` when it relates nothing and ignores nothing. */
 export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefined {
   if (!meta) return undefined;
   const closure = typeClosureOf(meta);
@@ -71,7 +73,9 @@ export function hierarchyOf(meta: SpaceMeta | undefined): TypeHierarchy | undefi
     }
     if (Object.keys(places).length > 0) out[kind] = places;
   }
-  if (closure.ignored.length > 0) { out.ignored = closure.ignored.slice(0, IGNORED_NAMED_MAX); out.ignoredTotal = closure.ignored.length; }
+  const labels = labelReadingsOfEdgeTypes(meta.typeSchemas?.edge, meta).ignored;
+  const ignored = labels.length > 0 ? [...labels, ...closure.ignored].sort() : closure.ignored;
+  if (ignored.length > 0) { out.ignored = ignored.slice(0, IGNORED_NAMED_MAX); out.ignoredTotal = ignored.length; }
   const tooLarge = kindsNotRead(meta);
   if (tooLarge.length > 0) out.tooLarge = tooLarge;
   return Object.keys(out).length > 0 ? out : undefined;
