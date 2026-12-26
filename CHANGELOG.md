@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 | Changes on upgrade | Action |
 |---|---|
-| A schema over a new limit for its rules is refused when it is saved next; what is stored goes on working. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or give the types fewer rules |
+| A stored schema over a new limit for its rules goes on working. A change of one type alone is taken; a save that carries all types, as the settings page sends it, is refused. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or give the types fewer rules |
 
 ### Fixed
 

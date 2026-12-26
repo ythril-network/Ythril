@@ -30,8 +30,10 @@ const PARTS = Object.freeze({
 
 /** A count behind a part, as the engine reads one: no leading zero, or it is text. */
 const COUNT = /\{(0|[1-9]\d*)(?:(,)(0|[1-9]\d*)?)?\}/y;
-/** An escape that names its character or class in braces; any other is a backslash and one character. */
-const ESCAPE = /\\(?:[pP]\{[^}]*\}|x\{[^}]*\}|[^])/uy;
+/** An escape: a class or a character named in braces, a character by its hexadecimal or octal number, or a backslash and one character. */
+const ESCAPE = /\\(?:[pP]\{[^}]*\}|x\{[^}]*\}|x[\da-fA-F]{2}|[1-7][0-7]{1,2}|0[0-7]{0,2}|[^])/uy;
+/** An escape that stands for a class of characters, so that no range begins at it. */
+const CLASS_ESCAPE = /\\(?:[pP](?:\{[^}]*\}|[^])|[dDsSwW])/uy;
 /** The head of a group that is no plain `(`: flags alone, flags with content, or a name. */
 const GROUP_HEAD = /\(\?(?:(P?<[^>]*>)|[A-Za-z-]*([:)]))/y;
 
@@ -41,16 +43,27 @@ function matchAt(expression: RegExp, text: string, at: number): RegExpExecArray 
   return expression.exec(text);
 }
 
-/** Where the class that begins at `at` ends: the first `]` that is not its first member, no escape and no part of a named class (`[:alpha:]`). */
+/** Where the character or the escape at `at` ends. */
+function afterCharacter(pattern: string, at: number): number {
+  return at + (matchAt(ESCAPE, pattern, at)?.[0].length ?? String.fromCodePoint(pattern.codePointAt(at)!).length);
+}
+
+/** Where the member of a class at `at` ends: a named class (`[:alpha:]`), a class by its escape (`\d`), or a character with the range it begins (`a-z`). */
+function afterMember(pattern: string, at: number): number {
+  const named = pattern.startsWith('[:', at) ? pattern.indexOf(':]', at + 1) : -1;
+  if (named >= 0) return named + 2;
+  const escape = matchAt(CLASS_ESCAPE, pattern, at);
+  if (escape) return at + escape[0].length;
+  const end = afterCharacter(pattern, at);
+  const range = pattern[end] === '-' && end + 1 < pattern.length && pattern[end + 1] !== ']';
+  return range ? afterCharacter(pattern, end + 1) : end;
+}
+
+/** Where the class that begins at `at` ends, read member by member as the engine reads it: at the first `]` that is not its first member. */
 function afterClass(pattern: string, at: number): number {
   let i = at + 1;
   if (pattern[i] === '^') i++;
-  if (pattern[i] === ']') i++;
-  while (i < pattern.length && pattern[i] !== ']') {
-    if (pattern[i] === '\\') { i += 2; continue; }
-    const named = pattern.startsWith('[:', i) ? pattern.indexOf(':]', i + 2) : -1;
-    i = named < 0 ? i + 1 : named + 2;
-  }
+  for (let first = true; i < pattern.length && (first || pattern[i] !== ']'); first = false) i = afterMember(pattern, i);
   return i + 1;
 }
 
@@ -74,9 +87,6 @@ export function patternParts(pattern: string): number {
       const end = pattern.indexOf('\\E', i + 2);
       for (const _ of pattern.slice(i + 2, end < 0 ? pattern.length : end)) add(PARTS.one);
       i = end < 0 ? pattern.length : end + 2;
-    } else if (c === '\\') {
-      add(PARTS.one);
-      i += matchAt(ESCAPE, pattern, i)?.[0].length ?? 1;
     } else if (c === '[') {
       add(PARTS.one);
       i = afterClass(pattern, i);
@@ -106,7 +116,7 @@ export function patternParts(pattern: string): number {
         i += count[0].length;
       } else {
         add(PARTS.one);
-        i += String.fromCodePoint(pattern.codePointAt(i)!).length;
+        i = afterCharacter(pattern, i);
       }
     }
   }
