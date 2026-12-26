@@ -25,7 +25,7 @@ import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcrypt';
 import { BCRYPT_ROUNDS } from '../api/networks/_shared.js';
 import { recordOrigin } from '../auth/network-membership.js';
-import { revokePeerCredentialsIfOrphaned } from '../auth/tokens.js';
+import { revokeCredentialsOfNetwork } from '../auth/tokens.js';
 import { getConfig, saveConfig } from '../config/loader.js';
 import type { Config, NetworkConfig, SpaceMeta } from '../config/types.js';
 import { replicatedMetaOf } from '../sync/replicated-meta.js';
@@ -485,14 +485,11 @@ export async function leaveNetworkAct(caller: Caller, id: string): Promise<Netwo
   // Re-read after the awaits above, so a concurrent config write is not clobbered.
   const fresh = getConfig();
   const i = fresh.networks.findIndex(n => n.id === id);
-  if (i >= 0) { fresh.networks.splice(i, 1); saveConfig(fresh); }
+  const [gone = net] = i >= 0 ? fresh.networks.splice(i, 1) : [];
+  if (i >= 0) saveConfig(fresh);
   log.info(`Deleted network id=${peerText(net.id)}`);
 
-  for (const member of net.members) {
-    if (member.instanceId === cfg.instanceId) continue;
-    await revokePeerCredentialsIfOrphaned(member.instanceId)
-      .catch(err => log.error(`peer credential revocation for ${peerText(member.instanceId)}: ${peerText(err)}`));
-  }
+  await revokeCredentialsOfNetwork(gone);
   return warnings.length ? { status: 200, body: { ok: true, warnings } } : { status: 204 };
 }
 

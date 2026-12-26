@@ -3,7 +3,7 @@ import bcrypt from 'bcrypt';
 import { v4 as uuidv4 } from 'uuid';
 import { getConfig, saveConfig, mutateConfig, getSecrets, saveSecrets } from '../config/loader.js';
 import { log, peerText } from '../util/log.js';
-import type { TokenRecord, Config } from '../config/types.js';
+import type { TokenRecord, Config, NetworkConfig } from '../config/types.js';
 import { migrateToken } from './rights-migration.js';
 import { withInstanceAdminGrants } from './instance-admin-grants.js';
 import { resolveLimitFor } from '../rate-limit/per-token.js';
@@ -575,6 +575,20 @@ export async function revokePeerCredentialsIfOrphaned(instanceId: string): Promi
     log.info(`Dropped outbound peer token for departed instance ${peerText(instanceId)}`);
   }
   return revoked;
+}
+
+/**
+ * This instance went out of `gone`, which is not in the config any more: revoke the credentials of its instances that no other network needs. Those
+ * are its members and the ones whose join it had not decided yet.
+ */
+export async function revokeCredentialsOfNetwork(gone: Pick<NetworkConfig, 'members' | 'pendingRounds'>): Promise<void> {
+  const config = getConfig();
+  const now = Date.now();
+  const holders = new Set([...config.tokens.flatMap(t => t.peerInstanceId ?? []), ...Object.keys(getSecrets().peerTokens)]);
+  for (const id of holders) {
+    if (id === config.instanceId || !(gone.members.some(m => m.instanceId === id) || joinRoundOf(gone, id, now) !== null)) continue;
+    await revokePeerCredentialsIfOrphaned(id).catch(err => log.error(`peer credential revocation for ${peerText(id)}: ${peerText(err)}`));
+  }
 }
 
 /** Rotate a token: generate a new plaintext/hash for an existing record.
