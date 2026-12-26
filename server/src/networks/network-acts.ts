@@ -228,6 +228,8 @@ export function createNetworkAct(caller: Caller, input: unknown): NetworkActResu
   };
   cfg.networks.push(network);
   saveConfig(cfg);
+  // Inside the request, as the update and the join do it: an arm that lands after the answer can land after the process stopped its schedulers.
+  scheduleSyncForNetwork(network.id, network.syncSchedule);
   log.info(`Created network '${peerText(label)}' (${type}) id=${peerText(network.id)}`);
   return { status: 201, body: networkView(network) };
 }
