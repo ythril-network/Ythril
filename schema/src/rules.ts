@@ -407,11 +407,30 @@ function boolProblem(expr: unknown, a: Analysis, scope: RuleScope): string | und
   return undefined;
 }
 
-/** The content key of a verdict: everything the verdict depends on, and nothing else. */
+/** The properties each rule text names, kept so that a text is read once however many types carry it. */
+const namedProperties = new LruMap<string, readonly string[]>(4096);
+
+/** The properties a rule's text names, by value or by presence: all that a verdict on it can read of what a type declares. None for a text that does not parse. */
+function propertiesNamedIn(text: string): readonly string[] {
+  const held = namedProperties.get(text);
+  if (held) return held;
+  const p = parsed(text);
+  // Read as a rule of a space is, whose properties are an open map: every name is taken, whoever declares it.
+  const refs = p.ok ? analyse(p.expr, { level: 'space', kinds: ALL_KINDS, declared: null }).refs : undefined;
+  const names = Object.freeze(refs === undefined ? [] : [...new Set([...refs.props, ...refs.presence])]);
+  namedProperties.set(text, names);
+  return names;
+}
+
+/**
+ * The content key of a verdict: everything the verdict depends on, and nothing else. Of the declared properties that is what the text names, and of each its
+ * type and the two allowed values a sample record holds ({@link samples}).
+ */
 function verdictKey(text: string, scope: RuleScope): string {
-  const declared = scope.declared === null ? null
-    : [...scope.declared.entries()].map(([k, ps]) => [k, ps?.type ?? null, ps?.enum ?? null]).sort((x, y) => String(x[0]).localeCompare(String(y[0])));
-  return canonicalJson({ t: text, l: scope.level, k: [...scope.kinds].sort(), i: scope.implicit === true, d: declared }) as string;
+  const { declared } = scope;
+  const named = declared === null ? null : propertiesNamedIn(text).map(name => (declared.has(name)
+    ? [name, declared.get(name)?.type ?? null, declared.get(name)?.enum?.length ? samples(declared.get(name)) : null] : [name]));
+  return canonicalJson({ t: text, l: scope.level, k: [...scope.kinds].sort(), i: scope.implicit === true, d: named }) as string;
 }
 
 /** Is `text` a rule this instance can apply for `scope`, and what does it cost? Cached by content, failures included. */
