@@ -794,7 +794,7 @@ export async function readStored(abs: string): Promise<Buffer<ArrayBuffer>> {
   return out;
 }
 
-/** A plaintext stream of a stored file, whatever its size. Errors with {@link StoredFileUnreadable}. */
+/** A plaintext stream of a stored file, whatever its size. Errors with {@link StoredFileUnreadable}. When it closes, the file is closed too, however far it was read. */
 export async function openStoredRead(abs: string): Promise<Readable> {
   const { head, size } = await peek(abs);
   if (!isChunkedEnvelope(head, size)) return fs.createReadStream(abs);
@@ -804,9 +804,9 @@ export async function openStoredRead(abs: string): Promise<Readable> {
   const dec = createChunkedDecryptor(activeSecret());
   const raw = fs.createReadStream(abs);
   const out = new Transform({ transform(c, _e, done) { done(null, c); } });
-  raw.on('error', err => out.destroy(err));
   dec.on('error', err => out.destroy(unreadable(abs, err) as Error));
-  return raw.pipe(dec).pipe(out);
+  void pipeline(raw, dec, out).catch(() => { /* the reader hears it from the stream it was given */ });
+  return out;
 }
 
 /** What a caller needs from a stat: the PLAINTEXT size, the file's own mtime, and whether it is encrypted. */
