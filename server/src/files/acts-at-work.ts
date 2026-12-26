@@ -4,7 +4,8 @@
  * ## What it prevents
  *
  * The settle pass takes a note that is older than ten minutes for one its act left behind, and lets the disk decide about it. An act that is still at
- * work by then would lose the notes of the files it has yet to remove, and their deletion would be told to nobody.
+ * work by then would lose the notes of the files it has yet to remove. Until it ends, a member could bring such a file back; and a restart before its
+ * end, or a move that looks for its notes by its marker, would find none, so nobody would be told.
  *
  * ## The rule
  *

@@ -379,6 +379,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** a folder delete or move over an unreadable subtree answers `500 file_system_fault` and changes nothing.
 - **Files:** a resumed import whose spool cannot be read is retried, not failed and deleted; the at-rest file pass names an unreadable folder and goes on.
 - **Files:** a delete, move or space wipe that waits for a media job's write waits half a second longer than that write may take; before, it could fail with a store timeout while the write was finishing.
+- **Files:** a move that is called again while it runs waits for the first call, and a move that a failure stopped is finished by the next call, also when one call writes a slash at the start or the end of a path and the other does not.
 - **Files:** what is typed into a file's details stays while files are being processed; the page's refresh replaced it every few seconds. A description generated meanwhile is kept unless you edited it.
 - **Files:** a folder that is slow to list no longer puts its rows under the name of the folder or space opened since; renaming or deleting such a row could reach another file of the same name.
 - **Files:** arrow keys, Escape and a second press on the File meta tab no longer drop what is typed into a file's details, and arrow keys no longer open another folder's file while a folder loads.

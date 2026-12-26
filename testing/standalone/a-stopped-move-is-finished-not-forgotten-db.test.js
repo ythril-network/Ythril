@@ -29,6 +29,7 @@
  *   on REST and on MCP, and the directory delete) BEFORE a byte moves or goes: bytes and records in place, no tombstone.
  * - A delete of the destination of an owed move leaves nothing of the file at the source.
  * - A move onto itself publishes no tombstone, and the file is still there, listed and recorded.
+ * - A stopped move of a folder is one move whether its paths end with a slash or not: the worker, a delete and a retry all know it.
  *
  * Every case drives the real doors and the real cascades over the real store; the injected error of a store failure is the
  * one the driver produced (`driverWriteFailures`), and the one that is NOT a store failure is a plain `Error`.
@@ -141,6 +142,39 @@ describe('a stopped move is finished, not forgotten, and an act that cannot be r
     await tombstones.settleStalePendingFileTombstones(S, PAST());
     assert.equal((await markerMod.moveMarkerOf(S, 'done-from.txt', 'done-to.txt')) !== undefined, false,
       'a finished move\'s marker was kept: a later orphan at the source would be taken for this move');
+  });
+
+  // ── One move, however its paths are written ─────────────────────────────────────────────────────────────────────────
+
+  /** A stopped move of the folder `dir` to `put` whose caller wrote a slash at the end of both, or none: `end`. */
+  async function folderMoveStoppedAfterItsBytes(end) {
+    await acts.seed('dir/a.txt');
+    fail('deleteMany', FILES, F.storeGone.single);
+    const a = await acts.move('REST', `dir${end}`, `put${end}`);
+    assert.equal(status(a), 503, `the move was not stopped by the store: ${body(a)}`);
+    assert.ok(acts.onDisk('put/a.txt') && !acts.onDisk('dir/a.txt') && await row('dir/a.txt'), 'the case is not the one a stopped move leaves');
+  }
+  /** Asked by paths without a slash at the end, as the media worker, a delete and a retry ask: the move is known, and the retry finishes it. */
+  async function isKnownAndFinished() {
+    assert.equal(await markerMod.moveCarriesRecordsAt(S, 'dir/a.txt'), true,
+      'the move is not known to carry the record at the old path, so the media worker takes the file for a deleted one');
+    assert.equal((await markerMod.movesBegunInto(S, 'put')).length, 1, 'the move is not known at its destination, so a delete there leaves the record at the source');
+    const retry = await acts.move('REST', 'dir', 'put');
+    assert.ok(!acts.failed(retry), `the retried move was refused (${status(retry)}): ${body(retry)}`);
+    assert.ok(await liveRow('put/a.txt') && await row('dir/a.txt') === null, 'the record did not follow the file to its destination');
+    assert.equal((await acts.raw()).some(t => t.move), false, 'the marker of the finished move was kept');
+  }
+
+  it('a stopped move of a folder that was called with a slash at the end is known without it, and a retry without it finishes the move', async () => {
+    await folderMoveStoppedAfterItsBytes('/');
+    await isKnownAndFinished();
+  });
+
+  it('a marker that an earlier release stored with a slash at the end is found as well', async () => {
+    await folderMoveStoppedAfterItsBytes('');
+    const { modifiedCount } = await acts.door.coll(S, 'file_tombstones').updateMany({ 'move.from': 'dir' }, { $set: { 'move.from': 'dir/', 'move.to': 'put/' } });
+    assert.ok(modifiedCount > 0, 'premise: the marker stands on a row');
+    await isKnownAndFinished();
   });
 
   // ── The media worker ────────────────────────────────────────────────────────────────────────────────────────────────

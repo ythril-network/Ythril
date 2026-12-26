@@ -207,10 +207,11 @@ export const jobIdClausesOf = (p: string, kind: PathKind): ReturnType<typeof ids
 
 /**
  * One key for "a move", `from` to `to`: the spelling every set and map of moves uses. With `spaceId`, the key of a move in that space
- * (for a map that holds the moves of more than one).
+ * (for a map that holds the moves of more than one). The paths are read as {@link movedRoot} reads them, because a request names them as its caller
+ * wrote them and a stored marker as the stores key them: compared as they came, one move would be two, with two runs of it at a time.
  */
 export const moveKey = (m: { from: string; to: string }, spaceId?: string): string =>
-  `${spaceId === undefined ? '' : `${spaceId}\u0000`}${m.from}\u0000${m.to}`;
+  `${spaceId === undefined ? '' : `${spaceId}\u0000`}${movedRoot(m.from)}\u0000${movedRoot(m.to)}`;
 
 /**
  * The paths whose JOBS belong to `p`, as a `kind`: the path itself — a FILE's own id, a DIRECTORY's subtree — and every sidecar

@@ -145,6 +145,51 @@ describe('a running act keeps its deletion notes', { skip }, () => {
     assert.deepEqual(await servedPaths(), [...TEXTS, ...FILES], 'a path the move left was never told, so every member keeps it and sends it back');
   });
 
+  // Files without records leave nothing at the source once their bytes have moved, so only the memory of the running move keeps the pass from its marker.
+  for (const spelled of ['folder', '/folder', 'folder/']) {
+    it(`a move of a folder without records, called with '${spelled}': the pass knows the running move, and the move tells every path itself`, async () => {
+      for (const p of FILES) await acts.files.writeFile(S, p, p);
+      await seedTexts();
+      let came = 0;
+      stored.setMoveStepsForTest({ beforeLink: async (srcAbs) => {
+        if (!srcAbs.includes(`${path.sep}_converted${path.sep}`)) return;
+        came++;
+        await passComesRound();
+      } });
+      const m = await acts.move('REST', spelled, 'other');
+      assert.ok(!acts.failed(m), JSON.stringify(m.body));
+      assert.ok(came > 0 && TEXTS.every(p => !acts.onDisk(p)), 'premise: the pass came round, and the converted texts moved after it');
+      assert.deepEqual(await servedPaths(), [...TEXTS, ...FILES], 'the pass took the running move for an ended one, and the move did not find its notes');
+    });
+  }
+
+  it('a later try that cannot read the folder it is about to take says that the move is not finished, and a try after it finishes', async () => {
+    await seedFolder();
+    await seedTexts();
+    const inTexts = `${path.sep}_converted${path.sep}`;
+    stored.setMoveStepsForTest({ rename: async (srcAbs, dstAbs) => {
+      if (dstAbs.includes(inTexts)) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+      await fs.promises.rename(srcAbs, dstAbs);
+    } });
+    const first = await acts.move('REST', 'folder', 'other');
+    assert.ok(acts.failed(first) && acts.onDisk('other/a.txt') && TEXTS.every(p => acts.onDisk(p)), 'premise: the files moved and their converted texts could not');
+    stored.setMoveStepsForTest(null);
+    const { readdir } = fs.promises;
+    let refused = 0;
+    fs.promises.readdir = async (dir, ...rest) => {
+      if (`${path.resolve(String(dir))}${path.sep}`.includes(inTexts)) { refused++; throw Object.assign(new Error('EIO: i/o error, scandir'), { code: 'EIO' }); }
+      return readdir(dir, ...rest);
+    };
+    let second;
+    try { second = await acts.move('REST', 'folder', 'other'); } finally { fs.promises.readdir = readdir; }
+    assert.ok(refused > 0 && acts.failed(second), `premise: the texts could not be read (${refused} times): ${JSON.stringify(second.body)}`);
+    assert.equal(second.body.code, 'move_still_owed', JSON.stringify(second.body));
+    assert.ok(TEXTS.every(p => acts.onDisk(p)), 'a text was moved without a note, so its old path is told to nobody');
+    const third = await acts.move('REST', 'folder', 'other');
+    assert.ok(!acts.failed(third), JSON.stringify(third.body));
+    assert.deepEqual(await servedPaths(), [...TEXTS, ...FILES]);
+  });
+
   /** A move of `one.txt` to `two.txt` whose file has moved and whose converted text could not: it is owed. */
   async function oweAConvertedText() {
     await acts.seed('one.txt', { seq: 7, sha256: SHA });
@@ -198,7 +243,7 @@ describe('a running act keeps its deletion notes', { skip }, () => {
     assert.equal((await acts.raw()).filter(t => !t.pending && t.path.startsWith('many/')).length, many.length);
   });
 
-  it('an act that failed is settled as before: the notes of a path that could not be looked at are not kept for ever', async () => {
+  it('an act that failed is settled as before: notes that it could not settle itself are not kept for ever', async () => {
     await seedFolder();
     // The act fails after two files and cannot settle: its notes stay, and it is over.
     held = holdRemovalOf(path.join(acts.root(), 'folder'), { unlinks: REMOVED.length });
