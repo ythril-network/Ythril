@@ -10,7 +10,7 @@
 
 The file manager lets you upload, download, organise, and preview files within each space.
 
-**Uploading:** Click **↑ Upload** in the toolbar, or drag and drop files directly onto the file list. Large files are uploaded in chunks automatically.
+**Uploading:** Click **↑ Upload** in the toolbar, or drag and drop files directly onto the file list. Large files are uploaded in chunks automatically. A file shows as **Done** once the server has stored all of it. One that it did not store shows in red with what went wrong; press **Retry** to send it again.
 
 **Stored encrypted when the server has a master secret.** Nothing about uploading or downloading changes; a file
 that cannot be decrypted fails its download with a message naming it instead of opening as garbage. See

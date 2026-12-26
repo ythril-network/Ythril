@@ -383,6 +383,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** the folder tree says that it loads, a folder opened while the tree is read again no longer loads for ever, and a late answer no longer puts one space's folders into another's tree.
 - **Files:** Extract no longer shows the passages or images of the file that was open before when their answer comes late.
 - **Files:** details of a file renamed while it is open are saved under its new name, and the rename's Save button is no longer covered while a file is open.
+- **Files:** an upload over 10 MB in the web client shows as done only when the server has stored the file. Where it could not, the file is sent once more, and then the row says that it was not stored and offers Retry.
 - **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
