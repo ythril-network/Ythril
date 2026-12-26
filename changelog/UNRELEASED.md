@@ -352,6 +352,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Spaces:** a rename that failed part-way says what is left under the new name; repeating it finishes it and keeps unfinished uploads. Until it is over, a wipe of the space answers `409` and a restore `409` `restore_rename_stands`. One whose new id was given away is held at once.
 - **Spaces:** until a rename is over, background jobs leave the space alone; they dropped embed jobs and review findings of records that had moved. Abandoning a restore no longer names a space renamed meanwhile as half restored (`halfRestored`).
 - **Spaces:** an interrupted rename whose new id was given to another space no longer lists that id twice. It ends if nothing had moved; else neither syncs, and both refuse a rename, delete, wipe or purge (`409`) until an admin settles them, and the audit log gets `space.rename_held`.
+- **Spaces:** renaming a space no longer logs a warning about damaged records that it had just moved itself.
 - **Networks:** a space that one member does not carry, or has not accepted yet, no longer fails that member's whole sync: its other spaces sync, its failure count stays at 0, and the cycle is `partial`. The sync history, the sync answers, `network_peers` and the network page name the space and why.
 - **Networks:** files of a space that a subscriber left in one network arrive again through another network that carries it, once that subscriber runs this version.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
@@ -396,14 +397,13 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
 - **Sync:** on an instance that passes deletions on, a new file uploaded at a deleted path stays when a peer sends that deletion again; before, it could be erased.
 - **Sync:** a file that was deleted on a release before 6.0.0 and created again no longer disappears at peers that receive the old deletion late. With `softDeleteFileMeta` on, or when an older file was moved to that path, it still can; saving the file with a change brings it back.
-- **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
-- **Sync:** when a member lacks a space and announces one this network does not know, its marks for the space are forgotten, so a space made anew there receives the older records too.
+- **Sync:** when a member lacks a space and announces one this network does not know, its marks for the space are forgotten. A space made anew there receives the older records too.
 - **Sync:** a space a member declined stays named in the cycle's history when this instance's own database fails during the cycle.
 - **Sync:** an answer that nobody can read stops only the space it was for. The member's other spaces are still exchanged.
 - **Sync:** a member that refuses the file list or the file deletions is shown as failed, no longer as synced.
 - **Sync:** a file deletion is offered to a member again until the member's own answer confirms it.
-- **Sync:** an uploaded file counts as delivered only when the member's own answer says so. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
-- **Spaces:** renaming a space no longer logs a warning about damaged records that it had just moved itself.
+- **Sync:** an uploaded file counts as delivered, or as refused, only when the member's own answer says so. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
+- **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
 - **Install:** the stack starts on a 2-core host: `OLLAMA_CPUS`, `WHISPER_CPUS` and `UNSTRUCTURED_CPUS` default to 2.0, not 8.0 and 4.0, which Docker refused; raise one in `.env` to your core count at most.
@@ -435,7 +435,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count cut, on REST and MCP.
 - **Data quality:** resolving a contradiction needs `knowledge: write`, and resolving a file conflict, one or in bulk, `files: write`, in the record's space; a dismiss or reopen that undoes a resolve's edge and mark needs `knowledge: write` too. Without it: `404`.
 - **Views:** saving a view whose SPARQL does not parse answers in time linear in its text. A few hundred bytes of repeated `PREFIX` could hold the server for minutes before.
-- **Requests to other servers:** the size limit for an answer (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives. An answer that breaks off is an error: the member reads failed, not too old to sync with. A foreign schema catalog that sends no list answers `502`, not empty.
+- **Requests to other servers:** the size limit for an answer (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives. An answer that breaks off is an error, never an empty one or a member too old to sync with. A foreign schema catalog that sends no list answers `502`, not empty.
 - **Networks:** joining a remote network, on REST and MCP, is refused (`403`) before anything is sent when the token may join no network at all. A token with no right on networks can no longer repeat the join of a network this instance already carries.
 
 ### Internal
