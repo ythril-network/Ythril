@@ -18,6 +18,7 @@ const FIXED = [
   { name: 'compression', from: '1.8.2' },
   { name: 'proxy-addr', from: '2.0.8' },
   { name: 'cross-spawn', from: '7.1.2' },
+  { name: 'zod', from: '4.6.6' },
 ];
 
 describe('every shipped copy of a raised request package is one without its published holes', () => {
