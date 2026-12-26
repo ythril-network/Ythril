@@ -55,6 +55,8 @@ describe('a backup on a full disk', { skip }, () => {
     assert.equal(manifest.collections.find((c) => c.name === COLLECTION)?.count, RECORDS);
     const lines = fs.readFileSync(path.join(dest, `${COLLECTION}.ndjson`), 'utf8').trimEnd().split('\n');
     assert.equal(lines.length, RECORDS);
-    assert.deepEqual(new Set(lines.map((line) => JSON.parse(line).fact)), new Set([TEXT]));
+    const records = lines.map((line) => JSON.parse(line));
+    assert.equal(new Set(records.map((record) => record._id)).size, RECORDS, 'a record is written twice, so another one is missing');
+    assert.deepEqual(new Set(records.map((record) => record.fact)), new Set([TEXT]));
   });
 });
