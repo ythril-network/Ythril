@@ -93,16 +93,33 @@ describe('a refused file leg is judged like a refused record leg', { skip }, () 
     }
   }
 
+  // An answer counts only when it carries what was asked for. Read as an empty list, each of these would say that the member has nothing.
+  const NOT_THE_MEMBERS = { 'is no JSON': gatewayPage, 'says only `ok`': (res) => { res.json({ status: 'ok' }); }, 'is null': (res) => { res.json(null); } };
   for (const [leg, how] of Object.entries(FILE_LEGS)) {
-    it(`a 200 that is no JSON on ${leg} fails the member and names the space`, async () => {
-      await how.set(gatewayPage);
-      const { verdict, historyErrors } = await run();
-      assert.ok(how.reached(), 'control: the request was never made');
-      assert.deepEqual(verdict, { outcome: 'failed', status: 'failed', failures: SEEDED + 1 });
-      assert.ok(historyErrors.some(e => e.includes(FREE)), `the space is not named: ${JSON.stringify(historyErrors)}`);
-      assert.ok(!historyErrors.some(e => e.includes('gateway-page-word')), 'the history quotes the page');
-    });
+    for (const [what, answer] of Object.entries(NOT_THE_MEMBERS)) {
+      it(`a 200 that ${what} on ${leg} fails the member and names the space`, async () => {
+        await how.set(answer);
+        const { verdict, historyErrors } = await run();
+        assert.ok(how.reached(), 'control: the request was never made');
+        assert.deepEqual(verdict, { outcome: 'failed', status: 'failed', failures: SEEDED + 1 });
+        assert.ok(historyErrors.some(e => e.includes(FREE)), `the space is not named: ${JSON.stringify(historyErrors)}`);
+        assert.ok(!historyErrors.some(e => e.includes('gateway-page-word')), 'the history quotes the page');
+      });
+    }
   }
+
+  it('what the member refused on one page of deletions is said, also when the next page gets an answer nobody can read', async () => {
+    const from = Date.now() - 3_600_000;
+    await door.coll(FREE, 'file_tombstones').insertMany(Array.from({ length: 501 }, (_, i) => {
+      const at = new Date(from + i).toISOString();
+      return { _id: `q1225-gone-${i}`, spaceId: FREE, path: `q1225/gone-${i}.txt`, deletedAt: at, positionAt: at, rowSeq: 3, issuer: door.instanceId };
+    }));
+    let pages = 0;
+    door.state.fileTombstonePost = (_req, res) => { if (++pages === 1) res.json({ applied: 498, refused: 2 }); else gatewayPage(res); };
+    const { lines } = await rig.linesDuring(run);
+    assert.equal(pages, 2, 'control: the deletions did not go out in two pages');
+    assert.ok(lines.some(l => /the peer refused 2 /.test(l)), `nothing says that the member refused two deletions: ${JSON.stringify(lines)}`);
+  });
 
   it('a pushed file deletion counts as taken only when the answer could be read: until every member took it, it is not pruned here', async () => {
     const taken = () => door.member().lastFileTombstoneAckedAt?.[FREE];
