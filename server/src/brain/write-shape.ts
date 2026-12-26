@@ -47,6 +47,7 @@ import { primitivePropertyError } from './property-values.js';
 import { REF_KINDS } from '../config/types-knowledge.js';
 import { CHRONO_STATUSES } from '../config/types.js';
 import type { KnowledgeType } from '../config/types-knowledge.js';
+import { overCodePoints } from '../util/code-points.js';
 import { tagsError, MAX_FACT_LENGTH, MAX_FACT_LENGTH_TEXT } from '../util/request-bounds.js';
 import { periodBoundError, periodBodyError } from './edge-validity.js';
 
@@ -110,7 +111,7 @@ const SHAPE: Record<ShapedType, Record<string, Check>> = {
     // `nonEmptyStr` and not `str`: the create door has always refused `''`, and the update door refused it
     // too. Only the LENGTH cap was missing from the update, on both surfaces.
     fact: v => nonEmptyStr('fact')(v)
-      ?? (typeof v === 'string' && v.length > MAX_FACT_LENGTH
+      ?? (typeof v === 'string' && overCodePoints(v, MAX_FACT_LENGTH)
         ? `\`fact\` must not exceed ${MAX_FACT_LENGTH_TEXT} characters` : null),
     type: str('type'),
     tags: tags,

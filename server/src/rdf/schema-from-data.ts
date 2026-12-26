@@ -29,6 +29,7 @@
  * Two passes over the sorted spool, read again for each ({@link gatherClasses}, then {@link inferFromData}'s second pass), at the door.
  */
 import { TypeSchemaZ, readLanguageTag, readUcum, ucumComparable, type KnowledgeType } from '@ythril-network/schema';
+import { overCodePoints } from '../util/code-points.js';
 import type { Quad, Term } from './literals.js';
 import { echoAgrees, ucumValueOf } from './marked-statements.js';
 import type { RecordKind } from './term-iri.js';
@@ -367,7 +368,7 @@ function wantedName(iri: string, labels: ReadonlyMap<string, { labels: string[] 
 /** An endpoint member for a type name: the name, or `entity:<name>` when the name holds a colon (the schema reads a bare prefix as a kind). */
 function memberOf(name: string): string | null {
   const member = name.includes(':') ? `entity:${name}` : name;
-  return member.length <= ENDPOINT_MEMBER_MAX ? member : null;
+  return overCodePoints(member, ENDPOINT_MEMBER_MAX) ? null : member;
 }
 
 /** The majority datatype of a column (ties by {@link TIE_ORDER}; `other` never wins) and the share of the column's values it holds. */

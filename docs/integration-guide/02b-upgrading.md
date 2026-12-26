@@ -86,14 +86,15 @@ either field as structural.
 
 A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
 
-**After upgrading, a text in a schema can hold more emoji than an older build accepts.** The length limits count characters
+**After upgrading, a fact or a text in a schema can hold more emoji than an older build accepts.** The length limits count characters
 (code points), so most emoji are one; an older build counts them as two. A purpose of 4,000 characters with one emoji is within the limit
 here and over it there.
 
 | Change | An older peer receiving it | An older peer sending it |
 |---|---|---|
 | A schema with a text that is over a limit only in the older count | Refuses that network's schema whole, names the field in its log, and keeps the schema it has | Sends no such text |
-| A rollback to a build with the older count | Starts, and keeps the space's own schema as it is; a save that changes such a text is refused until it is shorter. It does not run a pattern of that kind: a `strict` space refuses the records it applies to until the pattern is shorter | Not applicable |
+| A fact that is over the limit only in the older count | Does not store it, and names its id in its log | Sends no such fact |
+| A rollback to a build with the older count | Starts, and keeps the facts and the space's own schema as they are. A save that sends such a text is refused until the text is shorter, and so is a save that changes anything else in a type that holds one. From a schema that a network gave, it leaves out the type or the field that holds one, without a line in its log. It does not run a pattern of that kind: a `strict` space refuses the records it applies to until the pattern is shorter | Not applicable |
 
 A 7.0.0 network admits no older peer, so these cells arise only on a single instance rolled back, or from a backup restored.
 

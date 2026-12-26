@@ -85,7 +85,7 @@ import { keyedLock } from '../util/keyed-lock.js';
 import { getConfig } from '../config/loader.js';
 import type { FileMetaDoc } from '../config/types.js';
 import { isComparableIso } from '../util/comparable-iso.js';
-import { MAX_CURSOR_ID_LENGTH } from '../util/seq-keyset.js';
+import { cursorCanNameId } from '../util/position-keyset.js';
 import { seqRefusal, arrivalId, warnArrivalsNotStored, type ArrivalRefusal } from '../sync/arrivals.js';
 import { refusalOfParse } from '../util/log.js';
 import { authorises, fileTargetOf, MAX_ISSUER, type Delivery, type DeletionGround } from '../sync/deletion-authority.js';
@@ -107,7 +107,9 @@ import { MAX_PEER_PATH_LENGTH } from '../util/request-bounds.js';
 
 /** The wire shape of one file tombstone. Unknown keys are stripped, so what is stored is only what is declared here. */
 const FileTombstoneShape = z.object({
-  _id: z.string().min(1).max(MAX_CURSOR_ID_LENGTH),
+  // Not `max`, which counts characters where the cursor counts UTF-16 units: a page that ends on an id its cursor cannot name leaves out the
+  // rest of that instant's deletions.
+  _id: z.string().refine(cursorCanNameId, 'not an id that a page\'s cursor can name'),
   path: z.string().min(1).max(MAX_PEER_PATH_LENGTH),
   deletedAt: z.string().refine(isComparableIso, 'not an ISO timestamp'),
   issuer: z.string().max(MAX_ISSUER).optional(),
