@@ -29,8 +29,8 @@ import { isDeepStrictEqual } from 'node:util';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { readPeerMeta, withoutBrokenLibraryRefs } from '../spaces/body-schemas.js';
-import { typeClosure, rdfIsOn, ownFixedLabelsOf } from '@ythril-network/schema/internal';
-import { getSpaceMeta } from '../spaces/schema-validation.js';
+import { rdfIsOn, ownFixedLabelsOf } from '@ythril-network/schema/internal';
+import { getSpaceMeta, typeClosureOf } from '../spaces/schema-validation.js';
 import { storeNetworkLayer } from '../spaces/effective-meta.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { log, peerList, peerText } from '../util/log.js';
@@ -176,7 +176,9 @@ export function takeNetworkLayer(networkId: string, spaceId: string, incoming: u
     // Q-770: a relation the layer holds whose target is missing (or whose space has RDF off) is kept, not dropped: it heals when the target
     // arrives. Until then the space's closure ignores it, and it is named here, read from what the space now runs.
     const effective = changed ? getSpaceMeta(spaceId) : undefined;
-    const ignored = effective ? typeClosure(effective.typeSchemas, rdfIsOn(effective)).ignored : [];
+    // Of a kind that inherits too much nothing is read, whatever its targets are: the recompute has said that (Q-1256).
+    const { ignored: all, tooLarge } = effective ? typeClosureOf(effective) : { ignored: [], tooLarge: [] };
+    const ignored = all.filter(place => !tooLarge.some(kind => place.startsWith(`${kind}:`)));
     if (ignored.length) {
       log.warn(`Schema for '${peerText(spaceId)}' from ${peerText(from)}: kept but ignored ${peerList(ignored, ', ')}, type relations whose target the space lacks or that need RDF on; they apply once it holds them`);
     }

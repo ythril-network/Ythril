@@ -29,9 +29,13 @@ export {
   type LabelReadings, type LabelReading, type LabelDeclarationIssue, type LabelDeclarationReason, type InverseSide,
 } from './schema-closure.js';
 export {
-  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf,
-  declaredRelationFields, inheritanceOrder, byCodePoint, entityAncestorsIn, type TypeRelationIssue, type TypeRelationReason, type TypeClosure,
+  typeRelationIssues, typeClosure, relationPlace, withoutContradictoryRelations, RELATION_KINDS, declaredRelationFields, entityAncestorsIn,
+  noteStoredForm, storedFormOf,
+  type TypeRelationIssue, type TypeRelationReason, type TypeClosure, type EntityAncestors,
 } from './type-closure.js';
+export { effectiveTypeSchemas, inheritedFromOf, alsoPatternsOf } from './type-fold.js';
+export { HIERARCHY_SIZE_MAX, hierarchyBuildCount } from './hierarchy.js';
+export { byCodePoint, firstOf } from './names-in-a-refusal.js';
 export { mergeMetaFields, mergeTypeDefinition, eachTypeDefinition, boundedNames } from './meta-fields.js';
 export { recordRenames, recordedRenameSteps, sameStepSource, RENAMED_FROM_MAX, type RecordedRename, type RenameMeta } from './renamed-from.js';
 export { isWritableIri } from './iri.js';

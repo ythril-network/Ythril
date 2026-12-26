@@ -53,6 +53,8 @@ export function settleLabelPairings(built: readonly PairedType[], ledger: Ledger
     // Q-778 (A7): a hierarchy target the file does not build may be a label the space holds (the label reader judged it against both), so a
     // missing target is the save door's to judge; and a functional label keeps its cardinality: its partner's hierarchy field goes (`placesToDrop`).
     if (issue.reason === 'sub-label-missing') continue;
+    // Labels that inherit too much are no pairing one field settles: the file keeps what it says, and the save door refuses it as it refuses any schema (Q-1256).
+    if (issue.reason === 'hierarchy-too-large') continue;
     if (issue.reason === 'functional-hierarchy' && (issue.field === 'functional' || issue.field === 'inverseFunctional')) continue;
     const t = byName.get(issue.label);
     if (t === undefined || !Object.hasOwn(t.def, issue.field)) continue;

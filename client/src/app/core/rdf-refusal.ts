@@ -1,6 +1,6 @@
 import { answerCode, refusalCauses, refusalText, withRequestId, type RefusalSource, type RefusalTranslator } from './refusal-text';
 import { RDF_REFUSAL_CODES } from './rdf-names';
-import { TYPE_RELATION_REFUSED, typeRelationParts } from './declaration-refusal-words';
+import { TYPE_RELATION_REFUSED, declarationSentences } from './declaration-refusal-words';
 
 /** The key family the RDF doors' refusals are worded under. */
 export const RDF_REFUSAL_PREFIX = 'rdf.refusal';
@@ -29,7 +29,7 @@ export function rdfRefusalText(t: RefusalTranslator, err: unknown): string {
   if (code === TYPE_RELATION_REFUSED) {
     // The headline, then each refused relation in plain words from `causes`: never the server's sentence with its ids.
     const headline = refusalText(t, err as RefusalSource, 'rdf.refusal.failed', RDF_REFUSAL_PREFIX);
-    return [headline, ...typeRelationParts((k, p) => t.translate(k, p), refusalCauses(err))].join(' ');
+    return [headline, ...declarationSentences(t, refusalCauses(err))].join(' ');
   }
   if ((RDF_REFUSAL_CODES as readonly string[]).includes(code) || code === 'MFA_LOCKED') {
     return refusalText(t, err as RefusalSource, 'rdf.refusal.failed', RDF_REFUSAL_PREFIX);

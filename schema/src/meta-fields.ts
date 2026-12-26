@@ -36,6 +36,7 @@
  */
 
 import { NAME_QUOTED, peerText } from './text.js';
+import { andMore } from './names-in-a-refusal.js';
 import { isPlainObject, ownValue } from './plain-object.js';
 
 /** How a merge treats one key of a meta. */
@@ -137,5 +138,5 @@ export const MAX_UNKNOWN_NAMES = 50;
 export function boundedNames(names: readonly string[], total: number = names.length): string[] {
   const shown = names.slice(0, MAX_UNKNOWN_NAMES).map(n => peerText(n, { max: NAME_QUOTED }));
   const more = total - shown.length;
-  return more > 0 ? [...shown, `…(+${more} more)`] : shown;
+  return more > 0 ? [...shown, andMore(more)] : shown;
 }

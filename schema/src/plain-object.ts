@@ -13,13 +13,18 @@
  * readers of a hostile source that build objects from its names (the meta parse, the from-typescript reader) wrote the same private
  * `defineProperty` for it.
  *
- * Three questions, all about one key of a plain object someone else named, asked here and nowhere else.
+ * The questions about a plain object someone else named, and about one key of it, asked here and nowhere else.
  */
 
 /** Is `v` a plain object — not `null`, not an array — whose keys can be read as a map? */
 export function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
+
+const NO_KEYS: Readonly<Record<string, unknown>> = Object.freeze({});
+
+/** `v` when it is a plain object, else one without a key: how a reader that only looks for keys reads a value of any shape. */
+export const objectOf = (v: unknown): Readonly<Record<string, unknown>> => (isPlainObject(v) ? v : NO_KEYS);
 
 /** `o[key]` when `o` is a plain object holding `key` as its OWN key; `undefined` otherwise — never a value inherited from a prototype. */
 export function ownValue(o: unknown, key: string | undefined): unknown {
@@ -29,4 +34,12 @@ export function ownValue(o: unknown, key: string | undefined): unknown {
 /** Sets `key` on `into` as an OWN data property, never by assignment, so no name (`__proto__` included) reaches the prototype. */
 export function setOwn(into: object, key: string, value: unknown): void {
   Object.defineProperty(into, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
+/**
+ * {@link setOwn} for a plain object made here that takes many keys: `__proto__` is the one name an assignment does not make a key of, and for every other
+ * name the engine assigns many times faster than it defines.
+ */
+export function addOwn(into: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === '__proto__') setOwn(into, key, value); else into[key] = value;
 }

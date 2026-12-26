@@ -14,7 +14,7 @@
  * library edit of a referenced edge entry is a new key. A plan schema (`planMetaFor`) carries its own stamp and keys the same way. Readings
  * depend on the schema alone, so two spaces with one schema share an entry. The reserved names (`reservedEdgeNames`) are fixed per build.
  */
-import { labelReadings, entityAncestorsIn, type LabelReadings } from '@ythril-network/schema/internal';
+import { labelReadings, entityAncestorsIn, type EntityAncestors, type LabelReadings } from '@ythril-network/schema/internal';
 import { LruMap } from '../util/lru-map.js';
 import { reservedEdgeNames } from './reserved-edge-names.js';
 
@@ -38,7 +38,7 @@ export interface TypesOwner {
  * none. Read as RDF on reads them, whatever the owner's switch says: a label hierarchy is no RDF read, so the readings, which the memo keys by the
  * schema alone, never depend on the switch (Q-778 final review R1).
  */
-const entityAncestorsOf = (owner: TypesOwner | undefined): ((type: string) => readonly string[]) =>
+const entityAncestorsOf = (owner: TypesOwner | undefined): EntityAncestors =>
   entityAncestorsIn(owner?.typeSchemas as Readonly<Record<string, unknown>> | undefined, true);
 
 /** Schema versions whose readings are kept, least recently read dropped first: the bound the space-shape cache keeps (`space-shape.ts`). */

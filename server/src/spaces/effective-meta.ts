@@ -24,7 +24,7 @@ import type { Config, SpaceConfig, SpaceMeta } from '../config/types.js';
 import { getConfig, saveConfig } from '../config/loader.js';
 import { effectiveMeta, replicatedMetaOf } from '../sync/replicated-meta.js';
 import { PER_TYPE_META_FIELD } from './meta-fields.js';
-import { rdfIsOn, relationDeclarationsOf } from '@ythril-network/schema/internal';
+import { HIERARCHY_SIZE_MAX, rdfIsOn, relationDeclarationsOf } from '@ythril-network/schema/internal';
 import { log, peerText } from '../util/log.js';
 import { derivedFromStored, type ParsedSpaceMeta, type ParsedTypeSchema } from './body-schemas.js';
 import { updateSpace } from './spaces.js';
@@ -33,6 +33,7 @@ import { layersFor } from './network-layers.js';
 import { keepMarksOfLayer } from './keep-marks-of-layer.js';
 import { keepLayerSnapshot } from './schema-snapshot-store.js';
 import { heldRebaseEpochs, layerRdfConflict, recordRdfOffers } from './rdf-settle.js';
+import { getSpaceMeta, kindsNotRead } from './schema-validation.js';
 
 export { layersFor };
 
@@ -101,7 +102,20 @@ export function recomputeEffectiveMeta(spaceId: string, persist = false, says = 
   const wasOn = rdfIsOn(space.meta);
   updateSpace(spaceId, { meta: derivedFromStored(next) });
   if (says) sayRdfSwitched(spaceId, next, wasOn);
+  sayNotRead(spaceId);
   return true;
+}
+
+/**
+ * The one line a change of the schema is said with when its types or labels inherit more than the limit in all (Q-1256): it is stored as it was sent, and what
+ * they say of one another is not read. A save is refused for it, so only a schema that networks send, or layers that are too large together, come here.
+ */
+function sayNotRead(spaceId: string): void {
+  const meta = getSpaceMeta(spaceId), kinds = meta ? kindsNotRead(meta) : [];
+  if (kinds.length === 0) return;
+  const named = kinds.map(kind => (kind === 'edge' ? 'edge labels' : `${kind} types`)).join(' and the ');
+  log.warn(`Schema for '${peerText(spaceId)}': the ${named} inherit more from each other than the limit of ${HIERARCHY_SIZE_MAX.toLocaleString('en-US')} in all. `
+    + 'What they declare of one another is kept and not read, so each stands for itself alone, until a version of the schema under the limit arrives');
 }
 
 /**

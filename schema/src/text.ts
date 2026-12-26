@@ -12,8 +12,9 @@
  * `errorHeader`, `textOf`, `render`, `escapeLineBreaks` and `redact` are exported for the logger's own line format (`fmt`,
  * `errorWithStack`) through `@ythril-network/schema/internal`; an app has no use for them.
  */
+import { andMore, REFUSAL_NAMES_MAX } from './names-in-a-refusal.js';
 
-const REDACTED = 'Bearer [redacted]';
+const REDACTED ='Bearer [redacted]';
 const REDACTED_TOKEN = '[redacted]';
 
 /**
@@ -257,18 +258,14 @@ export function peerList(values: Iterable<unknown>, sep = ', ', { count, each }:
       shown++;
     }
     const more = all.length - shown;
-    return more > 0 ? `${out}${shown > 0 ? ' ' : ''}…(+${more} more)` : out;
+    return more > 0 ? `${out}${shown > 0 ? ' ' : ''}${andMore(more)}` : out;
   } catch {
     return UNRENDERABLE;
   }
 }
 
-/**
- * How many names or issues of one refusal are shown before the rest are counted: the issues of a failed parse (`refusalOfParse`), the
- * unknown keys a write is told about (`answerUnknownWriteFields`), and the fields a schema refusal's sentence names
- * (`describeUpdateViolations`, a refused merge). One number, so they read alike.
- */
-export const REFUSAL_NAMES_MAX = 10;
+// The number of names a refusal shows stands in a leaf of its own, so the closure entry a browser loads reads the same one.
+export { REFUSAL_NAMES_MAX };
 
 /** One issue of a failed parse as a refusal carries it: what failed and where, and nothing the caller sent as a VALUE. */
 export interface ParseRefusalIssue {
@@ -370,7 +367,7 @@ export function refusalOfParse(error: unknown, options: ParseRefusalOptions = {}
       reasons.push(reason);
       sentences.push(`${where}${reason}`);
     }
-    if (all.length > shown.length) sentences.push(`…(+${all.length - shown.length} more)`);
+    if (all.length > shown.length) sentences.push(andMore(all.length - shown.length));
     return parseRefusal(peerText(sentences.join('; ') || 'Invalid input'), issues, reasons);
   } catch {
     return parseRefusal(UNRENDERABLE, [], []);

@@ -36,19 +36,26 @@ the dry run, a library group apply) refuses `422`, naming both types, a relation
   lacks; any two parents that disagree on a property are refused the same way (every pair is compared), and so are enums that share
   no value across all of them. A `pattern` is never a conflict: a value must match the pattern of the type and of each ancestor.
 
+It also refuses types that inherit more from each other than [one space may hold](#how-much-types-may-inherit).
+
 The refusal is one body on every door, so a client words it in the reader's language from ids and codes and never from the sentence:
 
 ```json
-{ "error": "entity \"Animal\" is on a subTypeOf cycle with \"Cat\": ...", "code": "type_relation_refused",
-  "causes": { "relations": [{ "kind": "entity", "type": "Animal", "field": "subTypeOf", "reason": "cycle", "other": "Cat" }] } }
+{ "error": "entity \"Animal\" is on a subTypeOf cycle with \"Cat\": ... entity \"Cat\" is on a subTypeOf cycle with \"Animal\": ...", "code": "type_relation_refused",
+  "causes": { "relations": [{ "kind": "entity", "type": "Animal", "field": "subTypeOf", "reason": "cycle", "other": "Cat" },
+                            { "kind": "entity", "type": "Cat", "field": "subTypeOf", "reason": "cycle", "other": "Animal" }], "total": 2 } }
 ```
 
-`causes.relations` has one row per contradiction the write leaves: the `kind` and `type` that declare it, the `field` (`subTypeOf`,
+One mistake can contradict at every type below it, so a long refusal is cut and counted: `causes.labels` and `causes.relations` hold at most 1,000
+rows together, labels first, and `causes.total` is always there and says how many there are in all. `error` says the first ten sentences and then
+`…(+N more)`, and a sentence that lists names or values lists ten and counts the rest.
+
+`causes.relations` names each contradiction the write leaves by a row of its own: the `kind` and `type` that declare it, the `field` (`subTypeOf`,
 `equivalentTo`, `disjointWith`, or `propertySchemas.<property>` for a property the hierarchy gives two meanings), the `reason`, and `other`,
 the type it names when it names one (a cycle names one type of the ring, each type on it its own row). The reasons are `edge-scoped`,
 `rdf-off`, `self`, `missing`, `other-kind`, `cycle`, `disjoint-with-equivalent`, `disjoint-with-related`, `shared-subtype`,
-`redefined-type`, `redefined-pattern`, `redefined-carries`, `enum-widens`, `enum-empty` and `parents-disagree`. A contradiction the stored
-schema already held is not the write's, and is not named.
+`redefined-type`, `redefined-pattern`, `redefined-carries`, `enum-widens`, `enum-empty`, `parents-disagree` and `hierarchy-too-large` (one row for
+each type that names a parent or an equivalent, without `other`). A contradiction the stored schema already held is not the write's, and is not named.
 
 Edge-label declarations that contradict ([Edge label readings](06h-edge-label-readings.md)) are refused on the same doors with the code
 `label_declaration_refused` and `causes.labels`: one row per declaration, `{ "label", "field", "reason", "other" }`, the `field` one of
@@ -61,14 +68,14 @@ field, or more rules for one record than may apply once the rules the space alre
 `self`, `names-a-label`, `reserved`, `claimed-twice`, `inverse-and-symmetric`, `transitive-and-functional`, `unequal-endpoints`,
 `transitive-and-inverse-functional`, `inverse-functional-and-symmetric`, `functional-on-inverse-name`, and for a label hierarchy
 ([Sub-labels and equivalent labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)) `sub-label-self`, `sub-label-missing`,
-`sub-label-cycle`, `functional-hierarchy`, `fixed-in-hierarchy`, `equivalent-reads-differently` and `endpoints-outside-parent`. A reason
+`sub-label-cycle`, `functional-hierarchy`, `fixed-in-hierarchy`, `equivalent-reads-differently`, `endpoints-outside-parent` and `hierarchy-too-large`. A reason
 this list does not name refuses its field the same way; the Ythril client shows it at the field in its own generic words, never the server's text. A save that is refused for labels
 and relations together answers `label_declaration_refused` with `causes.relations` beside `causes.labels`; `type_relation_refused` is
 relations alone:
 
 ```json
 { "error": "edge \"owns\" declares inverseOf \"ownedBy\", which is already an edge label of this schema: ...", "code": "label_declaration_refused",
-  "causes": { "labels": [{ "label": "owns", "field": "inverseOf", "reason": "names-a-label", "other": "ownedBy" }] } }
+  "causes": { "labels": [{ "label": "owns", "field": "inverseOf", "reason": "names-a-label", "other": "ownedBy" }], "total": 1 } }
 ```
 
 A refusal that also holds a rule of an inheriting type, or an own definition of `sameAs` or `differentFrom` while RDF is on, has no `code`:
@@ -82,6 +89,28 @@ the switch once, with the dry run on a switch-on.
 The three fields are refused on an edge type (an edge label's hierarchy is not declared this way) and while RDF is off. A rule of a type
 with a parent or an equivalent may read a property it inherits, and the rules that apply to it count its ancestors' and equivalents'
 rules against the limit of rules that apply to one record ([Rules](06a-schema-api.md#rules)).
+
+## How much types may inherit
+
+What the types of one kind inherit from each other may count at most 5,000,000, for each kind and for the edge labels
+([sub-labels](06h-edge-label-readings.md#sub-labels-and-equivalent-labels)) by themselves. Each of these counts 1:
+
+1. for each type, each type it inherits from: every ancestor and every equivalent;
+2. for each type, each definition those declare: a property, each allowed value of its `enum`, a rule;
+3. for each type, each relation those declare;
+4. for each type where two or more lines of ancestors meet, each pair of declarations of one property and each value of the shorter `enum` of the two,
+   unless all declarations say the same or one of the lines holds them all;
+5. for each parent beyond the first, everything above that parent, equivalent types as one;
+6. for each `endpoints` type of a sub-label that its parent label does not list, the types above it;
+7. for each `disjointWith` entry, the types below the one of the two that has fewer below it.
+
+The order of the keys does not matter, so every member of a network counts the same. Class trees of the size of published ontologies stay far below
+the limit: one of 38,000 classes in 17 levels counts less than a fifth of it. A single line in which each type is the parent of the next reaches it
+at about 2,240 types.
+
+A save that goes past the limit is refused with the reason `hierarchy-too-large`. To come under it, put fewer properties on types that many others lie
+below, shorten long lines of subtypes, or split the types over two spaces. A schema that arrives from a peer is not refused
+([From a peer](#from-a-peer)).
 
 ## What a record of a subtype is held to
 
@@ -120,11 +149,13 @@ or descendant, and the disjointness each of them declares.
 ```json
 { "typeHierarchy": { "entity": { "Animal": { "parents": [], "children": ["Cat", "Dog"], "equivalents": [], "disjointWith": ["Plant"] },
                                  "Cat": { "parents": ["Animal"], "children": [], "equivalents": [], "disjointWith": [] } },
-                     "ignored": ["entity:Bird.subTypeOf"] } }
+                     "ignored": ["entity:Bird.subTypeOf"], "ignoredTotal": 1 } }
 ```
 
-Each list is sorted; a type with no relation is not listed; `ignored` names the relations the space ignores. It is derived, so a meta
-sent back with it is not refused: it is stripped on the way in.
+Each list is sorted; a type with no relation is not listed. `ignored` names the relations the space ignores, the first 1,000 of them, and `ignoredTotal`
+says how many there are; both are absent when there is none. `tooLarge` lists the kinds that inherit [more than the limit](#how-much-types-may-inherit),
+`edge` standing for the edge labels: of those the space reads no hierarchy, and each type or label stands for itself alone. `typeHierarchy` is derived,
+so a meta sent back with it is not refused: it is stripped on the way in.
 
 The same answers carry `schemaSummary`, a short text of the declarations for an agent: each type with its direct parents
 (`Cat (subTypeOf Animal)`), each edge label with its inverse name and flags (`owns (inverse: ownedBy, functional)`), `sameAs` and
@@ -170,6 +201,12 @@ already the same as the other end is named. Nothing is merged or inferred from a
 A peer's layer is never refused whole for a relation. A contradiction the layer holds alone is dropped and named in the log; a target
 the layer lacks, or RDF off, is kept, ignored and named until the target arrives (from another layer or the space's own definitions),
 and then applies with no resend.
+
+A layer whose types inherit [more than the limit](#how-much-types-may-inherit), or that goes past it together with the space's other layers, is kept as
+it was sent. The space reads no hierarchy of that kind until a version under the limit arrives: a record is judged by its own type's definition, a
+`type` filter answers that type alone, and `disjointWith` holds between the two types themselves. `typeHierarchy.tooLarge` names the kind, and the log
+says it once for each change of the schema. Such a space can still be changed, and a save that brings it under the limit is refused only for a
+contradiction that touches a type or label the save itself adds, changes or removes.
 
 ## Switching RDF off
 

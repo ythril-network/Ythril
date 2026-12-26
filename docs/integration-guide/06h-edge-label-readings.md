@@ -72,7 +72,9 @@ space's own definitions and its networks' layers together), a ring (`sub-label-c
 or inverse-functional label with a sub-label or an equivalent (`functional-hierarchy`, named at both labels), `sameAs`, `differentFrom`
 or a server-written label at either end (`fixed-in-hierarchy`), equivalents that differ in `symmetric` or `transitive`
 (`equivalent-reads-differently`), and a sub-label whose endpoints are not among its parent's types or their subtypes
-(`endpoints-outside-parent`; a sub-label with no endpoints under a parent that declares them is refused too). When one arrives from a
+(`endpoints-outside-parent`; a sub-label with no endpoints under a parent that declares them is refused too). Labels that inherit more
+from each other than [the limit](06i-type-relations.md#how-much-types-may-inherit) are refused (`hierarchy-too-large`), and kept and read
+each by itself when they arrive from a peer. When a hierarchy that contradicts itself arrives from a
 peer, the contradicting field is dropped and named as above; where the receiver already held one side unchanged, the field the
 arrival introduced goes, and a functional label keeps its cardinality while its partner's hierarchy field goes. A layer whose
 label names a label it does not carry is kept: until that label arrives, the reading leaves the name out.
