@@ -150,6 +150,31 @@ describe('in a schema that is there', () => {
   });
 });
 
+describe('a space that holds a contradiction', () => {
+  /** `Hub` joins two lines and contradicts itself besides, so it loses its parents; what the lines say of `q` is then compared at each of the `n` types below. */
+  const joined = (n) => {
+    const line = (mark, first) => Object.fromEntries(Object.entries(chain(120, i => ({ propertySchemas: { q: i === 0 ? first : { type: 'string', maximum: 1_000 - i } } })))
+      .map(([t, s]) => [`${mark}${t}`, { ...s, ...(s.subTypeOf ? { subTypeOf: s.subTypeOf.map(x => `${mark}${x}`) } : {}) }]));
+    const says = (type) => ({ propertySchemas: { z: { type } } }), ends = ['at119', 'bt119'];
+    return { ...line('a', { maximum: 1_000 }), ...line('b', { type: 'string', maximum: 1_000 }), Number: says('number'), Text: says('string'), Hub: { subTypeOf: [...ends, 'Number', 'Text'] },
+      ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`leaf${i}`, { subTypeOf: ['Hub', ...ends] }])) };
+  };
+
+  it('is refused the save after which nothing of its hierarchy could be read, and no save before it', () => {
+    const counts = (n) => schema.typeClosure({ entity: joined(n) }, true).sizeOf('entity');
+    const fit = 1 + Math.floor((schema.HIERARCHY_SIZE_MAX - counts(1)) / (counts(2) - counts(1)));
+    const [less, full, past] = [fit - 1, fit, fit + 1].map(n => ({ entity: joined(n) }));
+    assert.deepEqual([less, full, past].map(types => [...schema.typeClosure(types, true).tooLarge]), [[], [], ['entity']], 'fixture: the limit does not lie between the two');
+    assert.equal(saved(full, less), null, 'the contradiction the space held before refuses a save that fits');
+    const refusal = saved(past, full);
+    assert.equal(refusal?.code, 'type_relation_refused');
+    assert.deepEqual([...new Set(refusal.causes.relations.map(c => c.reason))], [REASON]);
+    assert.equal(refusal.causes.total, 2 * 119 + 1 + fit + 1, 'every type that names a parent is counted');
+    // Past it already, by what a network sent: it can be changed as any space past the limit.
+    assert.equal(saved({ entity: { ...past.entity, Text: { ...past.entity.Text, description: 'words' } } }, past), null);
+  });
+});
+
 describe('a space that is past the limit', () => {
   /** A contradiction that nobody could see while the types were too many: `Low` says otherwise what `High` says. */
   const hidden = { High: { propertySchemas: { p: { type: 'number' } } }, Low: { subTypeOf: ['High'], propertySchemas: { p: { type: 'string' } } } };
@@ -166,6 +191,26 @@ describe('a space that is past the limit', () => {
   it('can be brought under the limit, also when that uncovers a contradiction it held', () => {
     const before = held();
     assert.equal(saved({ entity: shortened(before) }, before), null, 'a contradiction the space held before refuses its repair');
+  });
+
+  it('can be made smaller by a type that loses its parent and keeps an equivalent', () => {
+    // The rows of a type past the limit stand at its parents, and at its equivalents once it has no parent.
+    const linked = (parent, equivalent) => ({ ...Object.fromEntries(Object.entries(chain(most + 40)).map(([t, { subTypeOf }]) => [t, subTypeOf ? { [parent]: subTypeOf } : {}])),
+      Twin: {}, Both: { [parent]: ['t5'], [equivalent]: ['Twin'] } });
+    for (const [kind, parent, equivalent] of [['entity', 'subTypeOf', 'equivalentTo'], ['edge', 'subLabelOf', 'equivalentLabel']]) {
+      const before = linked(parent, equivalent);
+      assert.equal(saved({ [kind]: { ...before, Both: { [equivalent]: ['Twin'] } } }, { [kind]: before }), null, kind);
+    }
+  });
+
+  it('can be brought under the limit, also when its labels pass theirs once the types above their ends can be read', () => {
+    const under = chain(most - 5), ends = Array.from({ length: 4 }, (_, i) => `t${most - 6 - i}`);
+    const edge = { all: { endpoints: { to: ['t0'] } }, ...Object.fromEntries(Array.from({ length: 700 }, (_, i) => [`l${i}`, { subLabelOf: ['all'], endpoints: { to: ends } }])) };
+    const before = { entity: chain(most + 1), edge }, reasons = (after, from) => saved(after, from)?.causes?.labels?.map(c => [c.label, c.reason]);
+    assert.equal(reasons({ entity: under, edge }, { entity: under })?.length, 700, 'fixture: these labels are not past their limit');
+    assert.equal(saved({ entity: under, edge }, before), null, 'the labels nobody touched refuse the repair of the types');
+    // A label the save changes answers for itself.
+    assert.deepEqual(reasons({ entity: under, edge: { ...edge, l3: { ...edge.l3, description: 'words' } } }, before), [['l3', REASON]]);
   });
 
   it('is refused a contradiction of the save\'s own on the way', () => {
