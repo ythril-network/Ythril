@@ -24,9 +24,10 @@ export function peerBoundTo(record: object | null | undefined): string | undefin
  * The refusal a token made for ONE purpose earns when it is asked to act as the operator: `undefined` when the token may, the words
  * to say when it may not. A peer-bound token (a peer's sync credential) and a schema-library token (a read of the public schema
  * library) each exist for a single door; an act that hands out new access — approving an AI connector at `/mcp-oauth/consent`,
- * minting a token at `POST /api/tokens`, renewing the secret of one at `POST /api/tokens/:id/regenerate` — would turn either into a
- * general credential: the connector minted from a peer token's consent carries the peer's rights matrix and NO peer binding, so every
- * `peerBoundTo()` reader and every peer revocation takes it for the operator's own tooling and it outlives the peer.
+ * minting a token at `POST /api/tokens`, renewing the secret of one at `POST /api/tokens/:id/regenerate`, inviting an instance,
+ * joining a network — would turn either into a general credential: the connector minted from a peer token's consent carries the
+ * peer's rights matrix and NO peer binding, so every `peerBoundTo()` reader and every peer revocation takes it for the operator's
+ * own tooling and it outlives the peer.
  *
  * One question, asked by each of these doors, so no two disagree on what counts as special-purpose. The rest of the middleware keeps
  * `schemaLibrary` out of every other route (`performAuth`), but the consent route authenticates a token pasted in its body and never
@@ -36,7 +37,7 @@ export function peerBoundTo(record: object | null | undefined): string | undefin
  */
 export function specialPurposeApproverRefusal(
   record: object | null | undefined,
-  act: 'approve a connector' | 'mint a token' | 'renew a token' = 'approve a connector',
+  act: 'approve a connector' | 'mint a token' | 'renew a token' | 'invite an instance' | 'join a network' = 'approve a connector',
 ): string | undefined {
   const special = peerBoundTo(record) !== undefined
     || (record as { readonly schemaLibrary?: unknown } | null | undefined)?.schemaLibrary === true;
@@ -53,6 +54,13 @@ export function specialPurposeApproverRefusal(
  */
 const PEER_REFUSED_TOOLS: ReadonlySet<string> = new Set(['write_file']);
 
+/** The tools that bring another instance access here, with the act that {@link specialPurposeApproverRefusal} refuses at the routes they mirror. */
+const NEW_ACCESS_TOOLS: ReadonlyMap<string, NonNullable<Parameters<typeof specialPurposeApproverRefusal>[1]>> = new Map([
+  ['network_invite', 'invite an instance'],
+  ['network_join_remote', 'join a network'],
+  ['network_join_by_key', 'join a network'],
+]);
+
 /**
  * The refusal a peer-bound token earns when it calls a tool: `undefined` when it may, the words to say when it may not.
  *
@@ -67,6 +75,9 @@ const PEER_REFUSED_TOOLS: ReadonlySet<string> = new Set(['write_file']);
  * @param peerId  The peer the calling token is bound to, as {@link peerBoundTo} read it; `undefined` for any other token.
  */
 export function peerTokenToolRefusal(peerId: string | undefined, toolName: string): string | undefined {
-  if (peerId === undefined || !PEER_REFUSED_TOOLS.has(toolName)) return undefined;
+  if (peerId === undefined) return undefined;
+  const act = NEW_ACCESS_TOOLS.get(toolName);
+  if (act) return specialPurposeApproverRefusal({ peerInstanceId: peerId }, act);
+  if (!PEER_REFUSED_TOOLS.has(toolName)) return undefined;
   return `Tool '${toolName}' stores a file as this instance's own upload, and this token is bound to a peer (a sync credential), which delivers files through the sync door only. Use an operator token.`;
 }
