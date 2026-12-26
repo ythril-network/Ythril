@@ -62,8 +62,9 @@ const SHARD_CPUS = 4;
  *
  * Measured on this machine (24 cores; a Docker VM of 16 CPUs and 15.6 GiB), the whole `-db` third, same files, same verdicts:
  * one Mongo 1 179 s (a fresh container, width 4); then 4 shards 419 s, and with the 60 s restore-family waits ended
- * (`closeTestMongo`) and the slowest files started first 340 s; 3 shards 401 s. A shard peaks at 1.6 to 2.5 GiB and 1.0 CPU
- * at its busiest, which is where the 3 GiB and 4 CPUs per shard above come from.
+ * (`closeTestMongo`) and the slowest files started first 340 s; 3 shards 401 s. A shard peaks at 1.6 to 2.5 GiB, and its
+ * database uses the whole of the one CPU it is held to: that is the limit, not what it needs. The 3 GiB and 4 CPUs per
+ * shard above come from there. CI's database job, which has a machine for one shard, gives its database more of both.
  */
 export function defaultDbShardCount({ ncpu, memBytes }) {
   const byCpu = Math.floor(ncpu / SHARD_CPUS);
