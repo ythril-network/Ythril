@@ -9,7 +9,7 @@ import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NEVER, Subject, of, throwError, type Observable } from 'rxjs';
 import { BrainApi } from '../../core/brain-api.service';
-import type { ErModel } from '../../core/er-model.types';
+import type { ErModel, TypeStatsAnswer } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { DataModelTabComponent } from './data-model-tab.component';
 import { Scene3dComponent } from './data-model/scene-3d.component';
@@ -743,10 +743,12 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     if (untyped) entityTypes.push({ type: UNTYPED, count: 3, declared: false, properties: [], linkedFrom: { facts: 0, chrono: 0, files: 0 } });
     return { ...m, entityTypes };
   }
-  /** Mount the tab on `model`, recording every statistics request by space and type. */
-  function mountAsking(model: ErModel): { fixture: ComponentFixture<DataModelTabComponent>; el: HTMLElement; asked: [string, string][] } {
+  /** Mount the tab on `model`, recording every statistics request by space and type. None is answered unless `answer` does it. */
+  function mountAsking(
+    model: ErModel, answer: (spaceId: string, type: string) => Observable<TypeStatsAnswer> = () => NEVER,
+  ): { fixture: ComponentFixture<DataModelTabComponent>; el: HTMLElement; asked: [string, string][] } {
     const asked: [string, string][] = [];
-    const fixture = mount(model, { getEntityTypeStats: (spaceId: string, type: string) => { asked.push([spaceId, type]); return NEVER; } });
+    const fixture = mount(model, { getEntityTypeStats: (spaceId: string, type: string) => { asked.push([spaceId, type]); return answer(spaceId, type); } });
     return { fixture, el: fixture.nativeElement as HTMLElement, asked };
   }
   const panelText = (el: HTMLElement): string => {
@@ -799,6 +801,33 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     expect(asked).toEqual([['y-flows', 'Phase']]);
     wait(fixture, STATS_WAIT_MS * 10);
     expect(asked, 'asked again with nothing new picked').toEqual([['y-flows', 'Phase']]);
+  });
+
+  /*
+   * What a folded panel shows is made anew when it opens (Q-1121), from what the tab holds: nothing is read again, and the reader finds it as it was.
+   * The request is answered here: while one is open, a second for the same type never leaves the queue, and nobody would see that it was asked.
+   */
+  it.each(['.dm-left', '.dm-right'])('%s folded and opened again shows what it showed, asks for nothing, and its chevron keeps the focus and says which it is', (side) => {
+    const { fixture, el, asked } = mountAsking(modelWith(), (spaceId, type) => of({ spaceId, members: [{
+      spaceId, type, count: 7, scanned: 7, fields: [{ name: 'answered-field', filled: 7 }], fieldsSampled: 7, newest: null, lastChanged: null, truncated: null,
+    }] }));
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS);
+    expect(panelText(el), 'premise: the statistics were answered').toContain('answered-field');
+    const shell = el.querySelector<HTMLElement>(side)!, chevron = shell.querySelector<HTMLButtonElement>('button.side-chevron')!;
+    const words = (): string => (shell.querySelector('.side-body')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    const before = words(), label = chevron.getAttribute('aria-label');
+    expect(before, 'premise: the panel says something of the selected type').toContain('Phase');
+    chevron.focus();
+    for (const open of [false, true]) {
+      chevron.click();
+      wait(fixture, STATS_WAIT_MS * 10);
+      expect(chevron.getAttribute('aria-expanded'), 'the chevron does not say whether the panel is open').toBe(String(open));
+      expect(chevron.getAttribute('aria-label'), 'the chevron\'s name changed').toBe(label);
+      expect(document.activeElement, `the focus left the chevron, the panel ${open ? 'open' : 'folded'}`).toBe(chevron);
+      expect(words(), open ? 'the panel opened again shows something else' : 'the folded panel still shows its content').toBe(open ? before : '');
+    }
+    expect(asked, 'the statistics were asked again').toEqual([['y-flows', 'Phase']]);
   });
 
   it('a failed read of the statistics offers Retry, which asks for the selected type again at once', () => {

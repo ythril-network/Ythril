@@ -20,7 +20,7 @@
  * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, a second, different order of the boxes (the
  * scene's arrow keys move in `listOrderOf`'s order), and a tab that stands still for seconds while the list of thousands of types is made.
  */
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { ErEntityType, ErModel } from '../../../core/er-model.types';
 import { kindWordKey } from '../../../core/graph-cloud/record-kinds';
@@ -92,11 +92,11 @@ interface About { readonly drawn: ReadonlySet<string>; readonly ends: ReadonlyMa
       width: auto; max-width: min(420px, 100%); margin: 0; padding: 6px; border: 1px solid transparent;
     }
     /*
-     * the room the overlay may take: the scene's corner inset, a box of its own size that no content moves (a size container), so an item can be
-     * held to the overlay's height in container units (cqh). It takes no pointer: only the list inside does.
+     * the room the overlay may take: the scene's corner inset, a box of its own size that no content moves. Its height is told to the items as
+     * --sr-room (watchRoom). It takes no pointer: only the list inside does.
      */
     .sr-frame {
-      position: absolute; inset: var(--sr-inset); z-index: 3; pointer-events: none; container-type: size;
+      position: absolute; inset: var(--sr-inset); z-index: 3; pointer-events: none;
       --sr-inset: 8px;
       /* what the overlay and an item spend on their own: the overlay's padding (6px) and border (1px) twice, an item's padding (3px) and border (1px) twice */
       --sr-chrome: 22px;
@@ -121,13 +121,13 @@ interface About { readonly drawn: ReadonlySet<string>; readonly ends: ReadonlyMa
      */
     .dl-words {
       flex: 2; min-width: 0; color: var(--text-secondary); font-size: 11.5px; white-space: normal; overflow-wrap: anywhere; overflow: hidden;
-      max-height: calc(100cqh - var(--sr-chrome));
-      max-height: round(down, calc(100cqh - var(--sr-chrome)), 1lh);
+      max-height: calc(var(--sr-room) - var(--sr-chrome));
+      max-height: round(down, calc(var(--sr-room) - var(--sr-chrome)), 1lh);
     }
     @media (forced-colors: active) { .sr-only.sr-overlay { border-color: CanvasText; } }
   `],
   template: `
-    <div class="sr-frame">
+    <div class="sr-frame" #frame>
       <ul class="sr-only" [class.sr-overlay]="inside()" [attr.aria-label]="'brain.dataModel.list.label' | transloco"
           (focusin)="onFocusIn($event)" (focusout)="onFocusOut($event)" (keydown)="onKey($event)">
         @for (it of items(); track it.id) {
@@ -177,6 +177,7 @@ export class DataModelSrListComponent {
   private told: string | null = null;
   /** `focusItem` is moving focus: the overlay stays closed (the canvas's focus ring is the indicator). */
   private quiet = false;
+  private readonly frame = viewChild.required<ElementRef<HTMLElement>>('frame');
 
   /** The boxes in the scene's order, whether their items are made or not. */
   private readonly order = computed(() => listOrderOf(this.shown()));
@@ -207,6 +208,26 @@ export class DataModelSrListComponent {
     effect(() => { if (!this.canvasRings()) untracked(() => { if (this.host.nativeElement.contains(this.host.nativeElement.ownerDocument.activeElement)) this.inside.set(true); }); });
     // the one guard for every path that opens the overlay (D7-2): the item that holds focus was scrolled to inside the 1 px clipped box, so once the overlay box exists it is scrolled into view there
     effect(() => { if (this.inside()) afterNextRender(() => this.scrollFocusedIntoView(), { injector: this.injector }); });
+    const gone = inject(DestroyRef);
+    afterNextRender(() => gone.onDestroy(this.watchRoom(this.frame().nativeElement)));
+  }
+
+  /**
+   * Tells the items the height of the frame, now and whenever it changes, until what it returns is called. The styles could ask for that height
+   * themselves, in container units (cqh), but then the browser lays the whole page out before it answers any question of style, and works out every
+   * item again whenever the frame's width changes: a third of a second on a pick with 2,000 types (Q-1121).
+   */
+  private watchRoom(frame: HTMLElement): () => void {
+    if (typeof ResizeObserver !== 'function') return () => undefined;
+    let told = -1;
+    const watch = new ResizeObserver(() => {
+      const height = frame.clientHeight;
+      if (height === told) return;
+      told = height;
+      frame.style.setProperty('--sr-room', `${height}px`);
+    });
+    watch.observe(frame);
+    return () => watch.disconnect();
   }
 
   /** The item that holds focus, scrolled only as far as the overlay's scrollport needs (its scroll-padding keeps the ring in); nothing when focus is not on an item. */

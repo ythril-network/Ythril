@@ -209,6 +209,32 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     await until(f, () => expect(sceneIn(el)).not.toBeNull());
   });
 
+  /*
+   * What a panel holds is made only while the panel is open. Made all the time, the lists of a folded panel fill up unseen, and opening it lays out
+   * every row of them in one turn: half a second for 5,000 types.
+   */
+  it('a folded panel fills nothing unseen: each time it is opened its lists begin with one part, and end with every row', async () => {
+    const ROWS = 450, A_TURN = 250, many = boxes(ROWS);
+    const f = mount({ ...many, entityTypes: many.entityTypes.map((t) => ({ ...t, declared: false })) }), el = elOf(f);
+    await asked(f);
+    const rows = (): number => el.querySelectorAll('.dm-left .sp-undeclared li').length;
+    const chevron = (): HTMLButtonElement => el.querySelector<HTMLButtonElement>('.dm-left .side-chevron')!;
+    /** As many turns as the lists take to fill: the keyboard list has as many parts, and this one begins behind it. */
+    const turns = async (): Promise<void> => { for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 0)); f.detectChanges(); } };
+    expect(chevron().getAttribute('aria-expanded'), 'premise: in this window the panel starts folded').toBe('false');
+    await until(f, () => expect(el.querySelectorAll('app-data-model-sr-list li').length).toBe(ROWS));
+    for (const time of ['first', 'second']) {
+      await turns();
+      chevron().click();
+      f.detectChanges();
+      expect(rows(), `opened the ${time} time, the panel shows no row`).toBeGreaterThan(0);
+      expect(rows(), `opened the ${time} time, the panel put too many rows into one turn`).toBeLessThanOrEqual(A_TURN);
+      await until(f, () => expect(rows()).toBe(ROWS));
+      chevron().click();
+      f.detectChanges();
+    }
+  });
+
   it('ends its run when the tab closes', async () => {
     const f = mount(boxes(LARGE));
     await asked(f);
