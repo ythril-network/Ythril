@@ -585,11 +585,12 @@ way while they talked: the inviter's `instanceId` here, at another address, or t
 inviter's own, passed on. Or the token with which this instance proved itself to the inviter was revoked there meanwhile. Or the
 token of this handshake was deleted on one of the two sides, for example by an administrator; the answer then names the first cause.
 The join stores no network and no member, and a token it made is revoked; a space it created here stays. Ask for a new invite and
-join again. Where the inviter is a member here at another address, an invite from any other address than the one on record answers
-`403`: an administrator corrects it first in every network the two share, with `POST /api/sync/networks/:networkId/members`
-(`instanceId`, `label`, `url`). Where the answer adds that the inviting instance may list this one as a member already, the inviter
-had finished its half: its operator removes this instance from that network first (`DELETE /api/networks/:id/members/:instanceId`),
-because a member gets no new invite.
+join again. If the token that ended was the one this instance has as a member there, a new invite answers `403`: the inviter's
+operator first removes this instance from every network the two share. Where the inviter is a member here at another address, an
+invite from any other address than the one on record answers `403`: an administrator corrects it first in every network the two
+share, with `POST /api/sync/networks/:networkId/members` (`instanceId`, `label`, `url`). Where the answer adds that the inviting
+instance may list this one as a member already, the inviter had finished its half: its operator removes this instance from that
+network first (`DELETE /api/networks/:id/members/:instanceId`), because a member gets no new invite.
 
 The answer's `spaceMap` lists every alias the join recorded — the ones you asked for and the ones a renamed space needed. **Changed in 5.6.0**: it used to list only the ones you asked for.
 
