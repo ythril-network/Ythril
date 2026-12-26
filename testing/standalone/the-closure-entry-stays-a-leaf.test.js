@@ -29,8 +29,8 @@ import { importGraph, isNodeBuiltin } from './_import-graph.mjs';
 const ROOT = process.cwd();
 const DIST = join(ROOT, 'schema/dist');
 const LEAF = [
-  'closure.js', 'hierarchy.js', 'lru-map.js', 'names-in-a-refusal.js', 'plain-object.js', 'property-conflicts.js', 'rdf-fixed-definitions.js', 'schema-closure.js',
-  'type-closure.js', 'type-fold.js', 'vocabulary.js',
+  'closure.js', 'hierarchy.js', 'lru-map.js', 'names-in-a-refusal.js', 'object-internal-keys.js', 'plain-object.js', 'property-conflicts.js',
+  'rdf-fixed-definitions.js', 'schema-closure.js', 'type-closure.js', 'type-fold.js', 'vocabulary.js',
 ];
 const names = (files) => files.map(f => f.slice(DIST.length + 1).replace(/\\/g, '/')).sort();
 
