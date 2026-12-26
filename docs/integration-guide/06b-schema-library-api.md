@@ -472,7 +472,7 @@ Authorization: Bearer <token>
 
 **Response** `200 { "catalog": "acme-schemas", "entries": [ { name, knowledgeType, typeName, description, updatedAt } ] }`.
 
-Returns `404` if the catalog link is unknown. Returns `502` if the remote endpoint returns a non-200 response, sends an answer that breaks off or is not a JSON object, **or the request times out** (8 s). (A `504` is only produced when the remote itself responds with `504`.)
+Returns `404` if the catalog link is unknown. Returns `502` if the remote endpoint returns a non-200 response (with the reason it gave), sends an answer that breaks off or carries no `entries`, **or the request times out** (8 s). (A `504` is only produced when the remote itself responds with `504`.)
 
 ##### Fetch a single entry from a foreign catalog
 
@@ -481,7 +481,7 @@ GET /api/schema-library/catalogs/:name/entries/:entryName
 Authorization: Bearer <token>
 ```
 
-**Response** `200 { "catalog": "acme-schemas", "entry": { ... } }` — full entry including `schema`. Returns `404` or `502` as above.
+**Response** `200 { "catalog": "acme-schemas", "entry": { ... } }` — full entry including `schema`. Returns `404` or `502` as above, the latter also for an answer that carries no `entry`.
 
 Use this endpoint to obtain the full schema before importing. To import, call `PUT /api/schema-library/:name` on your local instance with the fetched schema. Pass `sourceCatalog` in the body to record the origin:
 

@@ -435,7 +435,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count cut, on REST and MCP.
 - **Data quality:** resolving a contradiction needs `knowledge: write`, and resolving a file conflict, one or in bulk, `files: write`, in the record's space; a dismiss or reopen that undoes a resolve's edge and mark needs `knowledge: write` too. Without it: `404`.
 - **Views:** saving a view whose SPARQL does not parse answers in time linear in its text. A few hundred bytes of repeated `PREFIX` could hold the server for minutes before.
-- **Requests to other servers:** the size limit for an answer (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives. An answer that breaks off is an error: a member whose answer broke off reads failed, not too old to sync with, and a foreign schema catalog answers `502`, not empty.
+- **Requests to other servers:** the size limit for an answer (`YTHRIL_MAX_UPSTREAM_RESPONSE_BYTES`) holds while the answer arrives. An answer that breaks off is an error: the member reads failed, not too old to sync with. A foreign schema catalog that sends no list answers `502`, not empty.
 - **Networks:** joining a remote network, on REST and MCP, is refused (`403`) before anything is sent when the token may join no network at all. A token with no right on networks can no longer repeat the join of a network this instance already carries.
 
 ### Internal

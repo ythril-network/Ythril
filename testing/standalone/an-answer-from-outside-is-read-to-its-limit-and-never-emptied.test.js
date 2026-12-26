@@ -62,6 +62,10 @@ const ROUTES = {
   '/null': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('null'); },
   '/list': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('[]'); },
   '/word': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('"word"'); },
+  '/entries': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"entries":[{"name":"a"}],"catalog":"another name"}'); },
+  '/entry': (res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"entry":{"name":"a"},"catalog":"another name"}'); },
+  '/refused-without-a-reason': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{}'); },
+  '/refused-at-length': (res) => { res.writeHead(500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: `first\nsecond ${'x'.repeat(LIMIT / 2)}`, more: 'z' })); },
 };
 
 const get = (route, { timeoutMs = TIMEOUT_MS, ...opts } = {}) => ssrfSafeFetch(`http://peer.test:${port}${route}`, { signal: AbortSignal.timeout(timeoutMs) },
@@ -144,19 +148,32 @@ describe('an answer from outside is read to its limit and never emptied', { skip
   });
 
   it('a schema catalogue that answers 200 and breaks off, or sends no JSON, is a failed call and not an empty catalogue; one that refuses keeps its status', async () => {
-    assert.deepEqual(await catalogAnswer(await get('/whole')), { ok: true, status: 200, body: { whole: true } });
-    await assert.rejects(async () => catalogAnswer(await get('/cut-off')), (err) => !(err instanceof SyntaxError));
-    await assert.rejects(async () => catalogAnswer(await get('/page')), (err) => bounded.answerIsUnreadable(err));
-    const refused = await catalogAnswer(await get('/refused-page'));
+    await assert.rejects(async () => catalogAnswer(await get('/cut-off'), 'entries'), (err) => !(err instanceof SyntaxError));
+    await assert.rejects(async () => catalogAnswer(await get('/page'), 'entries'), (err) => bounded.answerIsUnreadable(err));
+    const refused = await catalogAnswer(await get('/refused-page'), 'entries');
     assert.deepEqual({ ok: refused.ok, status: refused.status }, { ok: false, status: 503 });
     assert.equal(typeof refused.body?.error, 'string', 'the caller of a refused request reads no reason');
   });
 
-  for (const [route, what] of [['/null', 'null'], ['/list', 'a list'], ['/word', 'a string']]) {
-    it(`a schema catalogue that answers 200 with ${what} is a failed call: it has no entries to pass on`, async () => {
-      await assert.rejects(async () => catalogAnswer(await get(route)));
+  it('a schema catalogue\'s answer is passed on as the one thing that was asked for, its list or its entry, and nothing else it sent', async () => {
+    assert.deepEqual(await catalogAnswer(await get('/entries'), 'entries'), { ok: true, status: 200, body: { entries: [{ name: 'a' }] } });
+    assert.deepEqual(await catalogAnswer(await get('/entry'), 'entry'), { ok: true, status: 200, body: { entry: { name: 'a' } } });
+  });
+
+  for (const [route, what] of [['/null', 'null'], ['/list', 'a list'], ['/word', 'a string'], ['/whole', 'an object without what was asked for']]) {
+    it(`a schema catalogue that answers 200 with ${what} is a failed call: it has nothing to pass on`, async () => {
+      for (const field of ['entries', 'entry']) await assert.rejects(async () => catalogAnswer(await get(route), field), undefined, `read as a catalogue's ${field}`);
     });
   }
+
+  it('the reason a schema catalogue gives for a refusal is passed on as one bounded line, and one that gives none is said to have given none', async () => {
+    const { body } = await catalogAnswer(await get('/refused-at-length'), 'entries');
+    assert.deepEqual(Object.keys(body), ['error']);
+    assert.match(body.error, /^first\\nsecond x/);
+    assert.ok(body.error.length < 5_000, `${body.error.length} characters of the catalogue's text are passed on`);
+    const none = await catalogAnswer(await get('/refused-without-a-reason'), 'entries');
+    assert.ok(typeof none.body.error === 'string' && none.body.error !== '', 'the caller of a refused request reads no reason');
+  });
 
   it('an answer that stalls ends at the request\'s timeout, and its reader is told so', async () => {
     const resp = await get('/stalls', { timeoutMs: 300 });
