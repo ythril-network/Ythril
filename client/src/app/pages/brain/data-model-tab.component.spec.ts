@@ -442,6 +442,60 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(typesDrawn(el)).toEqual(['OnlyA']);
   });
 
+  /** The description of a space as the page's store holds it: one type, with what its schema says of it, or none; `rest` is what else it holds. */
+  const described = (spaceId: string, type: string | null, rest: Partial<SpaceMetaResponse> = {}): SpaceMetaResponse =>
+    ({ spaceId, typeSchemas: { entity: type === null ? {} : { [type]: {} } }, ...rest }) as SpaceMetaResponse;
+  /** The page's store takes a new description, as it does when the space was saved in its settings. */
+  const nowDescribed = (fixture: ComponentFixture<DataModelTabComponent>, meta: SpaceMetaResponse): void => { TestBed.inject(BrainStore).spaceMeta.set(meta); fixture.detectChanges(); };
+  const undeclared = (type: string): ErModel => { const m = modelOf('a', type, 2); return { ...m, entityTypes: m.entityTypes.map((t) => ({ ...t, declared: false })) }; };
+
+  it('a save that changes the types reads the model again: the old one stands until the new one is there, and the selection stays, brought forward beside a box the old one did not hold', () => {
+    const { fixture, el, reads } = mountReading(), sayNoSchema = (): number => [...el.querySelectorAll('.dm-right .dp-note')].filter((p) => p.textContent!.includes('stats.noSchema')).length;
+    nowDescribed(fixture, described('a', null));
+    reads[0]!.answer.next(undeclared('OnlyA'));
+    fixture.detectChanges();
+    press(boxOf(el, 'OnlyA')!);
+    fixture.detectChanges();
+    expect(sayNoSchema(), 'premise: the type is selected, and has no schema').toBe(1);
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    expect(reads.map((r) => r.id), 'the model was not read again').toEqual(['a', 'a']);
+    expect([typesDrawn(el), el.querySelector('.dm-state.loading')], 'the model went while the new one is read').toEqual([['OnlyA'], null]);
+    const now = modelOf('a', 'OnlyA', 2);
+    reads[1]!.answer.next({ ...now, entityTypes: [...now.entityTypes, ...modelOf('a', 'New', 1).entityTypes] });
+    fixture.detectChanges();
+    fixture.detectChanges();
+    expect([sayNoSchema(), el.querySelectorAll('.dm-right app-details-panel').length], 'the selected type\'s details still say the old schema, or went').toEqual([0, 1]);
+    expect(typesDrawn(el).sort()).toEqual(['New', 'OnlyA']);
+    expect(boxOf(el, 'OnlyA')!.dataset['sel'], 'the selection was lost').toBe('1');
+  });
+
+  it('a description that leaves the types as they are reads no model again, nor does the first one of a space', () => {
+    const { fixture, reads, show } = mountReading();
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    nowDescribed(fixture, described('a', 'OnlyA', { validationMode: 'strict' }));
+    expect(reads.map((r) => r.id)).toEqual(['a']);
+    show('b');
+    nowDescribed(fixture, described('b', 'OnlyB'));
+    expect(reads.map((r) => r.id)).toEqual(['a', 'b']);
+  });
+
+  it('a model read again that fails leaves the one that is shown; with none shown yet the failure is said', () => {
+    const { fixture, el, reads } = mountReading();
+    nowDescribed(fixture, described('a', null));
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    expect(reads.map((r) => r.answer.observed), 'the answer from before the save can still land').toEqual([false, true]);
+    reads[1]!.answer.error(new Error('down'));
+    fixture.detectChanges();
+    expect(el.querySelectorAll('[role="alert"]').length, 'nothing is shown, and no word says why').toBe(1);
+    nowDescribed(fixture, described('a', 'Another'));
+    reads[2]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    reads[3]!.answer.error(new Error('down'));
+    fixture.detectChanges();
+    expect([typesDrawn(el), el.querySelectorAll('[role="alert"]').length]).toEqual([['OnlyA'], 0]);
+  });
+
   it('lets the read go when the tab goes', () => {
     const { fixture, reads } = mountReading();
     expect(reads[0]!.answer.observed, 'the read is not pending').toBe(true);
@@ -803,6 +857,19 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     expect(asked).toEqual([['y-flows', 'Phase']]);
     wait(fixture, STATS_WAIT_MS * 10);
     expect(asked, 'asked again with nothing new picked').toEqual([['y-flows', 'Phase']]);
+  });
+
+  it('a save that changes the types asks for the selected type\'s statistics again: they say which fields are declared', () => {
+    const model = modelWith(), { spaceId } = model;
+    const { fixture, el, asked } = mountAsking(model, () => of({ spaceId, members: [] })), store = TestBed.inject(BrainStore);
+    const saved = (typeSchemas: object): void => { store.spaceMeta.set({ spaceId, typeSchemas } as SpaceMetaResponse); fixture.detectChanges(); };
+    saved({});
+    pickCard(fixture, el, 'Phase');
+    wait(fixture, STATS_WAIT_MS);
+    expect(asked, 'premise: they were asked once').toEqual([[spaceId, 'Phase']]);
+    saved({ entity: { Phase: {} } });
+    wait(fixture, STATS_WAIT_MS);
+    expect(asked, 'they were not asked again').toEqual([[spaceId, 'Phase'], [spaceId, 'Phase']]);
   });
 
   /*

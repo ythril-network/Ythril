@@ -16,6 +16,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { NEVER, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SpaceMetaResponse } from '../../core/api.types';
 import { BrainApi } from '../../core/brain-api.service';
 import type { ErModel } from '../../core/er-model.types';
 import { getTranslocoModule } from '../../testing/transloco-testing';
@@ -82,7 +83,8 @@ function mount(model: ErModel, turns: Provider = turnsWithoutFrames): ComponentF
   TestBed.configureTestingModule({
     imports: [DataModelTabComponent, getTranslocoModule({ translation: { en: WORDS } })],
     providers: [
-      { provide: BrainApi, useValue: { getErModel: () => of(model), getEntityTypeStats: () => NEVER } }, { provide: PLACE_IN_STEPS, useValue: held },
+      // each read answers an object of its own, as one from the server does
+      { provide: BrainApi, useValue: { getErModel: () => of({ ...model }), getEntityTypeStats: () => NEVER } }, { provide: PLACE_IN_STEPS, useValue: held },
       BrainStore, provideRouter([]), provideHttpClient(), provideHttpClientTesting(), turns,
     ],
   });
@@ -267,6 +269,25 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     await asked(f);
     f.destroy();
     expect(calls[0]!.signal.aborted).toBe(true);
+  });
+
+  it('a model read again after its types changed is placed anew, with the selection kept and the focus never on the page\'s body', async () => {
+    const f = mount(boxes(LARGE)), el = elOf(f), store = TestBed.inject(BrainStore);
+    const described = (types: object): void => { store.spaceMeta.set({ spaceId: 'large', typeSchemas: { entity: types } } as SpaceMetaResponse); f.detectChanges(); };
+    described({});
+    await asked(f);
+    calls[0]!.answer(inAGrid(calls[0]!.scene));
+    // the scene and the list's first rows come in turns of their own, in either order
+    await until(f, () => { expect(boxOf(el, 'Type-7')).toBeDefined(); expect(itemOf(el, 'Type-7')).toBeDefined(); });
+    itemOf(el, 'Type-7').click();
+    f.detectChanges();
+    el.querySelector<HTMLElement>('.dm-right a.dp-count')!.focus();
+    expect(document.activeElement?.className, 'premise: the focus stands in the details').toContain('dp-count');
+    described({ 'Type-7': {} });
+    await asked(f, 2);
+    expect(el.contains(document.activeElement), 'the focus went with the panel').toBe(true);
+    calls[1]!.answer(inAGrid(calls[1]!.scene));
+    await until(f, () => expect(boxOf(el, 'Type-7')?.dataset['sel'], 'the selection was lost').toBe('1'));
   });
 
   it('a failure says why inside the stage, keeps the list and the selection, and Retry places again with the focus kept in the stage', async () => {
