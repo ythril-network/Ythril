@@ -35,7 +35,7 @@ import { carriesChangeRefusalOfEntry } from '../spaces/carries-change.js';
 import { commitOwnMetaEdit } from '../spaces/effective-meta.js';
 import { Router } from 'express';
 import { isDeepStrictEqual } from 'node:util';
-import { catalogAnswer, type CatalogField } from './catalog-answer.js';
+import { catalogAnswer, catalogRequest, type CatalogRequest } from './catalog-answer.js';
 import { requireAuth, requireAdminMfa, acceptSchemaLibraryToken } from '../auth/middleware.js';
 import { globalRateLimit, timedRateLimit } from '../rate-limit/middleware.js';
 import { getSchemaLibrary, saveSchemaLibrary, getConfig, getSchemaCatalogs, saveSchemaCatalogs } from '../config/loader.js';
@@ -923,7 +923,7 @@ schemaLibraryRouter.delete('/catalogs/:name', globalRateLimit, requireAdminMfa, 
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Fetch a foreign URL with timeout and basic safety checks. */
-async function proxyCatalogFetch(url: string, field: CatalogField, accessToken?: string): Promise<{ ok: boolean; status: number; body: object }> {
+async function proxyCatalogFetch({ url, field }: CatalogRequest, accessToken?: string): Promise<{ ok: boolean; status: number; body: object }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CATALOG_PROXY_TIMEOUT_MS);
   try {
@@ -955,10 +955,7 @@ schemaLibraryRouter.get('/catalogs/:name/entries', catalogProxyRateLimit, requir
     return;
   }
 
-  // Build the index URL (ensure no double slash)
-  const indexUrl = catalog.url.replace(/\/$/, '') + (catalog.url.endsWith('/public') ? '' : '/public');
-
-  const result = await proxyCatalogFetch(indexUrl, 'entries', catalog.accessToken);
+  const result = await proxyCatalogFetch(catalogRequest(catalog.url), catalog.accessToken);
   if (!result.ok) {
     // Normalize all upstream errors to 502 — never forward upstream status codes.
     const outStatus = result.status === 504 ? 504 : 502;
@@ -980,10 +977,7 @@ schemaLibraryRouter.get('/catalogs/:name/entries/:entryName', catalogProxyRateLi
     return;
   }
 
-  const base = catalog.url.replace(/\/$/, '');
-  const entryUrl = (base.endsWith('/public') ? base : base + '/public') + '/' + encodeURIComponent(entryName);
-
-  const result = await proxyCatalogFetch(entryUrl, 'entry', catalog.accessToken);
+  const result = await proxyCatalogFetch(catalogRequest(catalog.url, entryName), catalog.accessToken);
   if (!result.ok) {
     // Normalize all upstream errors to 502 — never forward upstream status codes.
     const outStatus = result.status === 504 ? 504 : 502;
