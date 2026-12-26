@@ -304,8 +304,8 @@ export class StatsPanelComponent {
 
   protected readonly busiest = computed<TypeRow[]>(() => this.shownTypes().filter((t) => t.count > 0)
     .sort(byCountThenName((t) => t.name)).slice(0, BUSIEST));
-  protected readonly empty = rowsInTurns(this.selection, () => this.shownTypes().filter((t) => t.count === 0).map((t) => t.name));
-  protected readonly undeclared = rowsInTurns<TypeRow>(this.selection, () => this.shownTypes().filter((t) => !t.declared));
+  protected readonly empty = rowsInTurns(this.selection, () => (this.selection() ? [] : this.shownTypes().filter((t) => t.count === 0).map((t) => t.name)));
+  protected readonly undeclared = rowsInTurns<TypeRow>(this.selection, () => (this.selection() ? [] : this.shownTypes().filter((t) => !t.declared)));
   /**
    * The dangling edges by the kind of their missing end, a switched-off kind left out. A known kind carries the key of its word; any other
    * kind carries none and is shown as stored, never through the translator, which would read `toString` or a key-shaped kind as a key.

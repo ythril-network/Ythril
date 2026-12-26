@@ -5,7 +5,7 @@
  * ## What it answers
  *
  * - `arrive`: shows a model that was read. A small one at once. A large one in turns of the page: the scene model, then the panels, the list, and
- *   last the request for its places (`parts`), since together they would hold the page for longer than each alone.
+ *   the request for its places (`parts`), and once they are there the scene, since together they would hold the page for longer than each alone.
  * - `ready`: the scene can be mounted, a small space's always. `placed` is what it is mounted with, null for a small space, which places itself.
  * - `share`, `failed` and `status` say how the placement stands. `retry` places again and leaves the model and the selection alone.
  *
@@ -26,6 +26,7 @@ import type { PlacedScene } from './placement-request';
 import { PLACE_IN_STEPS } from './placement-token';
 import { cloudOf } from './scene-geometry';
 import { viewportOf } from './scene-types';
+import { TurnRow } from './turn-row';
 
 /** A space of at most this many drawn boxes is placed in the page's own turn as it opens (well under a second); a larger one waits for its places. */
 export const PLACE_AT_ONCE_MAX = 150;
@@ -43,6 +44,7 @@ const isLarge = (scene: SceneModel): boolean => cloudOf(scene).length > PLACE_AT
 export class ScenePlacing {
   private readonly host = inject(PLACE_IN_STEPS);
   private readonly injector = inject(Injector);
+  private readonly turns = inject(TurnRow);
   /** How many parts of the model have arrived; all of them for a small space. */
   readonly parts = signal(PART_PLACES);
   private readonly state = signal<Placement | null>(null);
@@ -93,12 +95,14 @@ export class ScenePlacing {
     const set = (next: Placement): void => { if (this.run === run && !run.signal.aborted) this.state.set(next); };
     set({ scene, kind: 'placing', share: 0 });
     this.host(scene, viewportOf(stage), (share) => set({ scene, kind: 'placing', share }), run.signal).then(
-      (placed) => {
+      // the scene is mounted in a turn of its own, or a list's part would share the layout with it
+      (placed) => void this.turns.ask(() => {
+        if (run.signal.aborted) return;
         const held = document.activeElement;
         set({ scene, kind: 'placed', placed });
         // a focus that waited on the stage goes on to the scene, which answers the camera keys
         if (held?.classList.contains('dm-stage')) afterNextRender(() => held.querySelector<HTMLElement>('.scene')?.focus({ preventScroll: true }), { injector: this.injector });
-      },
+      }),
       (e: unknown) => set({ scene, kind: 'failed', reason: e instanceof Error ? e.message : String(e) }),
     );
   }

@@ -67,6 +67,7 @@ import { PainterLifecycle, type PainterHost } from './painter-lifecycle';
 import { SceneInput, type InputHost } from './scene-input';
 import { INVISIBLE_OPACITY, MIN_SIDE, UNMEASURED, viewportOf, type Fade, type LineDraw } from './scene-types';
 import type { PlacedScene } from './placement-request';
+import { TurnRow } from './turn-row';
 
 export { CROSSFADE_MS };
 /** Two angles (or zooms) this close are the same, degrees. */
@@ -384,6 +385,9 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   private pictured = false;
   /** The painter whose first picture has everything it needs (`madeReady`). */
   private readyFor: ScenePainter | null = null;
+  private readonly turns = inject(TurnRow);
+  /** Takes back the turn asked for to make the next piece of the first picture ready. */
+  private pieceBack: (() => void) | null = null;
   /**
    * Anything drawn changed since the last paint: the canvas is drawn again at the next frame. Read after the render, once the scene is measured: read
    * before, a scene just mounted worked its whole picture out for a size it does not have (Q-1121).
@@ -427,6 +431,7 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
     this.routeAbort?.abort();
     this.releaseHost();
     this.framePump.cancel();
+    this.pieceBack?.();
     this.held = null;
     this.measureFrame.cancel();
     this.input.destroy();
@@ -856,26 +861,36 @@ export class Scene3dComponent implements AfterViewInit, OnDestroy, PainterHost, 
   onKey(e: KeyboardEvent): void { this.input.onKey(e); }
 
   /**
-   * Whether `painter` can draw its first picture. A large scene's faces are drawn and handed over ahead of it, in each frame a slice of faces or one
-   * page: together they held the page for longer than a frame may (Q-1121). A scene that places its boxes itself is small and needs none of this.
+   * Whether `painter` can draw its first picture. A large scene's faces are drawn and handed over ahead of it, a piece in each turn of the page:
+   * together they held the page for longer than a frame may, and so did a piece in the same frame as a list's part (Q-1121). A scene that places its
+   * boxes itself is small and needs none of this.
    */
   private madeReady(painter: ScenePainter): boolean {
     if (this.readyFor === painter || !this.placed()) return true;
-    if (!this.frames.readyFaces() || painter.handOver(this.painting.atlas?.pages() ?? [])) return false;
-    this.readyFor = painter;
-    return true;
+    this.pieceBack = this.turns.ask(this.piece);
+    return false;
   }
 
-  /**
-   * Draw the frame now; true while another one is needed (the first picture is being made ready, the pulse or the hover fade still moves). A throw
-   * shows the failed state.
-   */
+  /** One turn of making the first picture ready: a slice of faces, one page handed over, or, with nothing left, the frame that draws it asked for. */
+  private readonly piece = (): void => {
+    const painter = this.painting.painter;
+    if (!painter || this.painting.unavailable()) return;
+    try {
+      if (!this.frames.readyFaces() || painter.handOver(this.painting.atlas?.pages() ?? [])) { this.pieceBack = this.turns.ask(this.piece); return; }
+      this.readyFor = painter;
+      this.kick();
+    } catch (e) {
+      this.painting.showUnavailable(this.painting.why(e), e);
+    }
+  };
+
+  /** Draw the frame now; true while another one is needed (the pulse or the hover fade still moves). A throw shows the failed state. */
   private paint(now: number): boolean {
     const painter = this.painting.painter;
     if (!painter || this.painting.unavailable()) return false;
     try {
       this.painting.sizeForRatio();
-      if (!this.madeReady(painter)) return true;
+      if (!this.madeReady(painter)) return false;
       this.paintedRefs = this.drawnRefs();
       this.frames.build(now, true);
       const more = painter.draw(this.painting.frame);
