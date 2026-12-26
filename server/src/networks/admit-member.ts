@@ -30,6 +30,9 @@ import { log, peerText } from '../util/log.js';
 /** What a handshake that has ended answers. The other side shows it to its operator. */
 export const HANDSHAKE_ENDED = 'This handshake has ended, because the same instance became a member here in another way meanwhile. Ask for a new invite and join again.';
 
+/** What a held join names where its own token is gone or cannot be told (`handshakes-at-start.ts`). No token has this id, so the join is over. */
+export const TOKEN_REPLACED = 'replaced';
+
 /** Is the handshake that made this token still open, or finished? Its token is revoked when it ends. */
 export function handshakeIsOpen(cfg: Pick<Config, 'tokens'>, tokenId: string): boolean {
   return cfg.tokens.some(t => t.id === tokenId);

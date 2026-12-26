@@ -26,7 +26,7 @@ import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { effectiveRung, floorRung } from '../auth/mint-cap.js';
 import { isKnownPeer, isUnproven, sameAddress } from '../auth/peer-identity.js';
 import { peerReach } from '../auth/peer-reach.js';
-import { endOutlivedHandshakes } from './admit-member.js';
+import { endOutlivedHandshakes, TOKEN_REPLACED } from './admit-member.js';
 import { roundIsOpen } from './round-state.js';
 import { log, peerList, peerText } from '../util/log.js';
 
@@ -76,7 +76,7 @@ function noteHeldJoins(cfg: Config, inUse: ReadonlySet<string>): boolean {
   for (const r of rounds) {
     if (!openedByInvite(r)) { r.joinerTokenId = null; continue; }
     const [token, ...more] = cfg.tokens.filter(t => t.peerInstanceId === r.subjectInstanceId && isHandshakeToken(t, 'invite') && !t.expiresAt);
-    r.joinerTokenId = token && more.length === 0 && inUse.has(r.roundId) ? token.id : 'replaced';
+    r.joinerTokenId = token && more.length === 0 && inUse.has(r.roundId) ? token.id : TOKEN_REPLACED;
   }
   return rounds.length > 0;
 }
