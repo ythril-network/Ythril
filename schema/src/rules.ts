@@ -311,8 +311,13 @@ function analyse(root: unknown, scope: RuleScope): Analysis {
   return a;
 }
 
-/** The parsed expression, or the reason it is not one (the parser's words, bounded). */
+const RuleTextZ = z.string().min(1).max(MAX_RULE_LENGTH);
+/** Whether `text` is over the length of a rule, counted as the bodies count it. */
+const isOverLength = (text: string): boolean => text.length > MAX_RULE_LENGTH && !RuleTextZ.safeParse(text).success;
+
+/** The parsed expression, or the reason it is not one (the parser's words, bounded). A text over the length of a rule is not read. */
 function parsed(text: string): { ok: true; expr: unknown } | { ok: false; problem: string } {
+  if (isOverLength(text)) return { ok: false, problem: `is longer than the ${MAX_RULE_LENGTH} characters a rule may have` };
   if (!cel) return { ok: false, problem: 'cannot be checked: the rule engine is not available on this instance' };
   try {
     return { ok: true, expr: cel.parse(text).expr };
@@ -332,8 +337,10 @@ function patternProblem(pattern: string): string | undefined {
 
 interface Verdict { ok: boolean; problems: string[]; cost: number }
 
-/** Verdicts by content — rule text, level, kind view, declared properties — failures included (R6-2). */
+/** Verdicts by content — rule text, level, kind view, the properties the text names ({@link verdictKey}) — failures included (R6-2). */
 const verdicts = new LruMap<string, Verdict>(4096);
+/** A verdict is kept when what it is kept under is short: at most this many characters. */
+const VERDICT_KEY_MAX = 8_192;
 
 /** While positive, a parse is READING something already stored (`readingStoredRules`), and the save-time checks do not apply. */
 let storedReads = 0;
@@ -407,17 +414,43 @@ function boolProblem(expr: unknown, a: Analysis, scope: RuleScope): string | und
   return undefined;
 }
 
-/** The content key of a verdict: everything the verdict depends on, and nothing else. */
-function verdictKey(text: string, scope: RuleScope): string {
-  const declared = scope.declared === null ? null
-    : [...scope.declared.entries()].map(([k, ps]) => [k, ps?.type ?? null, ps?.enum ?? null]).sort((x, y) => String(x[0]).localeCompare(String(y[0])));
-  return canonicalJson({ t: text, l: scope.level, k: [...scope.kinds].sort(), i: scope.implicit === true, d: declared }) as string;
+/** The properties each rule text names, kept by the text. */
+const namedProperties = new LruMap<string, readonly string[]>(4096);
+
+/** The properties a rule's text names, by value or by presence: all that a verdict on it can read of what a type declares. None for a text that does not parse. */
+function propertiesNamedIn(text: string): readonly string[] {
+  const held = namedProperties.get(text);
+  if (held) return held;
+  const p = parsed(text);
+  // Read as a rule of a space is, whose properties are an open map: every name is taken, whoever declares it.
+  const refs = p.ok ? analyse(p.expr, { level: 'space', kinds: ALL_KINDS, declared: null }).refs : undefined;
+  const names = Object.freeze(refs === undefined ? [] : [...new Set([...refs.props, ...refs.presence])]);
+  namedProperties.set(text, names);
+  return names;
+}
+
+/**
+ * The content key of a verdict: everything the verdict depends on, and nothing else. Of the declared properties that is what the text names, and of each its
+ * type and the two allowed values a sample record holds ({@link samples}). `undefined` where it would be over {@link VERDICT_KEY_MAX}: such a verdict is
+ * found anew each time.
+ */
+function verdictKey(text: string, scope: RuleScope): string | undefined {
+  if (isOverLength(text)) return undefined;
+  const { declared } = scope;
+  const allowed = (name: string): unknown[] | null => (declared?.get(name)?.enum?.length ? samples(declared.get(name)) : null);
+  const names = declared === null ? null : propertiesNamedIn(text);
+  // Asked before the key is written, so that a long value is not written for it.
+  const letters = (names ?? []).flatMap(name => allowed(name) ?? []).reduce<number>((sum, value) => sum + (typeof value === 'string' ? value.length : 0), 0);
+  if (letters > VERDICT_KEY_MAX) return undefined;
+  const named = names?.map(name => (declared?.has(name) ? [name, declared.get(name)?.type ?? null, allowed(name)] : [name])) ?? null;
+  const key = canonicalJson({ t: text, l: scope.level, k: [...scope.kinds].sort(), i: scope.implicit === true, d: named }) as string;
+  return key.length > VERDICT_KEY_MAX ? undefined : key;
 }
 
 /** Is `text` a rule this instance can apply for `scope`, and what does it cost? Cached by content, failures included. */
 function judge(text: string, scope: RuleScope): Verdict {
   const key = verdictKey(text, scope);
-  const cached = verdicts.get(key);
+  const cached = key === undefined ? undefined : verdicts.get(key);
   if (cached) return cached;
   let verdict: Verdict;
   const p = parsed(text);
@@ -429,13 +462,14 @@ function judge(text: string, scope: RuleScope): Verdict {
       const why = patternProblem(pattern);
       if (why && !problems.includes(why)) problems.push(why);
     }
-    if (problems.length === 0) {
+    // Over the budget every caller refuses it for its cost.
+    if (problems.length === 0 && a.cost <= COST_BUDGET) {
       const why = boolProblem(p.expr, a, scope);
       if (why) problems.push(why);
     }
     verdict = { ok: problems.length === 0, problems, cost: a.cost };
   }
-  verdicts.set(key, verdict);
+  if (key !== undefined) verdicts.set(key, verdict);
   return verdict;
 }
 
@@ -541,13 +575,13 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
 
 /** A type's rule: exactly its expression and its message. The kind is the collection the type sits under. */
 export const TypeRuleZ = z.object({
-  rule: z.string().min(1).max(MAX_RULE_LENGTH),
+  rule: RuleTextZ,
   message: z.string().min(1).max(MAX_MESSAGE_LENGTH),
 }).strict();
 
 /** A space's rule: its expression, its message, and the knowledge types it governs (absent or empty: every kind). */
 export const SpaceRuleZ = z.object({
-  rule: z.string().min(1).max(MAX_RULE_LENGTH),
+  rule: RuleTextZ,
   message: z.string().min(1).max(MAX_MESSAGE_LENGTH),
   kinds: z.array(z.enum(KNOWLEDGE_TYPES)).max(KNOWLEDGE_TYPES.length).optional(),
 }).strict();
