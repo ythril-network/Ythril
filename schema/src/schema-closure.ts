@@ -504,13 +504,17 @@ export class LabelContradictions {
    * Whether a sub-label's endpoints leave its parent's: on each side the parent lists, the sub-label lists types too, each one of the parent's or a
    * subtype of one. A side the parent leaves open binds nothing; a sub-label that lists none under a parent that lists some leaves it. While the entity
    * types inherit too much to be read, or the labels do, nobody can say what a type lies below, so an end the parent does not list is not judged.
+   * The types are asked for such an end only: to ask whether they can be read is to read them all.
    */
   private endpointsOutside(label: string, parent: string): boolean {
     if (this.leavesASideOpen(label, parent)) return true;
-    if (this.tooLarge || this.entityAncestorsOf.areTooLarge?.() === true) return false;
     return SIDES.some((side) => {
       const within = this.endsOf(parent, side), mine = within && this.endsOf(label, side);
-      for (const t of mine ?? []) if (typeof t === 'string' && !within!.has(t) && !this.entityAncestorsOf(t).some(a => within!.has(a))) return true;
+      for (const t of mine ?? []) {
+        if (typeof t !== 'string' || within!.has(t)) continue;
+        if (this.tooLarge || this.entityAncestorsOf.areTooLarge?.() === true) return false;
+        if (!this.entityAncestorsOf(t).some(a => within!.has(a))) return true;
+      }
       return false;
     });
   }

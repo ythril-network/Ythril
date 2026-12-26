@@ -180,6 +180,16 @@ describe('the edge labels', () => {
     }
   });
 
+  it('the types are asked for nothing by a sub-label that lists no ends, or only ends its parent lists too', () => {
+    let asked = 0;
+    const types = Object.assign(() => { asked++; return []; }, { areTooLarge: () => { asked++; return false; } });
+    const all = { open: {}, all: { endpoints: { to: ['t0'] } }, bare: { subLabelOf: ['open'] }, none: { subLabelOf: ['all'] }, same: { subLabelOf: ['all'], endpoints: { to: ['t0'] } } };
+    const reasons = (edge) => schema.labelDeclarationIssues(edge, new Set(), types).map(i => [i.label, i.reason]);
+    assert.deepEqual([reasons(all), asked], [[['none', 'endpoints-outside-parent']], 0]);
+    assert.deepEqual(reasons({ all: all.all, other: { subLabelOf: ['all'], endpoints: { to: ['t1'] } } }), [['other', 'endpoints-outside-parent']]);
+    assert.ok(asked > 0, 'an end the parent does not list was not looked up');
+  });
+
   it('32 missing parents for each label are named without a search through all labels', () => {
     for (const n of [100, 200]) {
       const edge = Object.fromEntries(Array.from({ length: n }, (_, i) => [`l${i}`, { inverseOf: `i${i}`, subLabelOf: Array.from({ length: 32 }, (__, k) => `gone${i}_${k}`) }]));

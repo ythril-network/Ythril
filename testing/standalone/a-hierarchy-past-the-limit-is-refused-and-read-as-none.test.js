@@ -366,7 +366,10 @@ describe('a space that is past the limit', () => {
     const reasons = (after, from) => saved(after, from)?.causes?.labels?.map(c => [c.label, c.reason]), whole = chain(most + 1), few = chain(20);
     for (const [what, entity] of [['left past the limit', whole], ['brought under it', few]]) {
       assert.deepEqual(reasons({ entity, edge: open }, { entity: whole, edge: all }), outside, `the types ${what}`);
-      assert.deepEqual(reasons({ entity, edge: open }, { entity: whole, edge: { ...all, some: { subLabelOf: ['all'], endpoints: { to: ['t0'] } } } }), outside, `the types ${what}, a sub-label that listed one`);
+      // One of the parent's own, and one far below it, of which the types that are left know nothing.
+      for (const listed of ['t0', 't1500']) {
+        assert.deepEqual(reasons({ entity, edge: open }, { entity: whole, edge: { ...all, some: { subLabelOf: ['all'], endpoints: { to: [listed] } } } }), outside, `the types ${what}, a sub-label that listed ${listed}`);
+      }
       assert.equal(saved({ entity, edge: open }, { entity: whole, edge: open }), null, `the types ${what}, a sub-label that stood`);
     }
     const line = (n) => labelsOf(chain(n));
