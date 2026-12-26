@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.5.15] — 2026-12-26
+
+**A security patch for every instance that shares a network with others: a token made for another instance ends with an unfinished handshake and reaches only the spaces the two share, files that were created again stay, and known holes in the picture library are closed.**
+
+| Changes on upgrade | Action |
+|---|---|
+| When an instance joins two networks here for the first time at the same time, one join can be refused with `409`, or it is not added when its vote passes | Generate a new invite for that one and join again. Joins one after the other are not affected |
+| You added an instance by hand while its join by invite waited for a vote | The log of the start names its token `peer:… (handshake)`. Delete that one under Settings → Tokens. If the instance stops syncing, remove it from the networks you share and invite it again |
+| During the update, more than one join of the same instance waited for a vote, or the token of a waiting join had been renamed | When a vote passes and the instance is not added, generate a new invite for it |
+| An instance left its last network here while a join of it, entered by hand or begun before the update, waits for a vote | When the vote passes, the token it had ends. Remove it from the networks you share and invite it again |
+| You went back to an older version and update again, and an instance was voted in meanwhile | It goes on with its token. The log of the start names that token once. If the instance does not sync with it, delete the token, remove the instance from the networks you share and invite it again |
+| A token bound to another instance (`peerInstanceId`) was made or changed by hand | While the instance is a member, it reaches only shared spaces; admin rights and creating spaces stay. The start logs one with such rights, for all spaces, or hand-made for one not shared. Delete unneeded ones |
+| A script signs in with a token bound to another instance | Give it a token without that binding. Making and renewing tokens, making invites and joining a network answer `403` with a bound one |
+| `POST /api/notify` with the `instanceId` of the receiving instance answers `403` to any token but an instance administrator's; `ping` stays free | Give a tool of your own that sends such a notice an instance-admin token. Notices between members need nothing |
+| On a tree, never remove your own parent to let it join again, as 6.5.14 advised: the two then name each other as parent. This holds for the rows above too | Follow "Joining a tree again" in `08a-invite-api.md`: the child leaves and joins again, and those right below it join again |
+| Until every member runs 6.5.15, a member can still lose a file that was deleted before 6.0.0 and created again: the instance where it was created again has to leave the old deletion out, or the member has to refuse it | Update the instances that came from 5.x first, then the others |
+| A file that a member lost this way comes back in a later sync where that member shares the space with one instance only, or has `merkle` on for the network. Both sides need 6.5.15 | If it stays missing, save it with a change on the instance that has it. Saving the same content does not help |
+| A space with `softDeleteFileMeta` on, and an older file that was moved to the path, are not covered (since 6.0.0) | Save a missing file with a change on the instance that has it |
+| With an external face service, a picture with more than five channels (rare, mostly TIFF from print or measuring) is stored but not searched for faces any more | Save it with three or four channels and upload it again |
+| A restore or an import that would lose facts or links from before 5.0 is refused; a restore finds old links only after its start: abandon it then | Load the data on the version that wrote it, upgrade that instance to 6.5, start it, make a new backup or export. Tested with changed 6.5 backups |
+
+### Fixed
+
+- **Security:** the token of an unfinished handshake lives no longer than that handshake. When an instance that was in no network here becomes a member, its other unfinished invites, pairings and joins held for a vote end, except a pairing at its address on record.
+- **Security:** at every door, REST and MCP as in sync, the token of a member reaches only the spaces the two share now, and writes only where the network lets that member send. An open event stream of a space follows. Administrator rights that somebody gave it stay.
+- **Security:** a token bound to another instance makes no invite, joins no network and renews no token, as it makes no token.
+- **Security:** a notice in the name of the receiving instance itself is taken from an instance administrator's token only. Any other token gets a `403`; a `ping` stays free. What members send each other does not change.
+- **Security:** face recognition: pictures, uploaded or from a peer, are read by sharp 0.35.6, without known holes (GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w). It concerns servers with an image level of `recognition` or `auto`.
+- **Networks:** an instance whose join waited for a vote while it joined a second network can sync both networks after the vote. Before, its token did not reach the spaces of the voted one.
+- **Networks:** when this instance refuses its own join at the last step, the answer says that the inviting instance may list it as a member already. Its operator removes it there first. A new invite then works, if it comes from the address on record here for that instance.
+- **Sync:** a file that was deleted on a release before 6.0.0 and created again no longer disappears at members that receive the old deletion late, and its bytes are no longer refused there.
+- **Sync:** while a conflict on a file is open, the other member's version is kept beside yours once. Before, every sync could add the same copy and one more conflict. After any choice but "Keep incoming" it comes back once if that member still has it. Older copies stay until you resolve them.
+- **Sync:** a file transfer from another instance that breaks off always ends as a failed transfer and is tried again in the next sync.
+- **Media:** a stored file that cannot be read back always ends as a failed job for that file.
+- **Backup and import:** a restore or an import that would lose facts or links from before 5.0 is refused, and the refusal names the way out. Before, it reported success while they were missing. Repeat one that was still running during the upgrade.
+- **Upgrade from before 5.0:** when a space has facts in both `<space>_memories` and `<space>_facts`, the start's warning names the guide's steps that bring them over ("Facts in two collections", links page). Do them before a backup: a restore leaves the old ones out without a word.
+
 ## [6.5.14] — 2026-12-25
 
 **A security patch for every instance that shares a network with others: a member's address changes only by its own word or an administrator's, and a vote round passes only with the votes it needs.**
