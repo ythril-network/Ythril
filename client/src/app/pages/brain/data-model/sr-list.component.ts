@@ -14,8 +14,9 @@
  * canvas stops drawing (`canvasRings` turns false) with focus still on an item: the overlay opens at that moment. The rule is not read from `:focus-visible`
  * itself: the arrow keys move focus by script, and jsdom answers false for a script's `focus()`, so the matcher would differ from the browser.
  *
- * A large space's list is made a part at a time, one a turn of the page (Q-1121). An item asked for before its part is there (`focusItem`, the End
- * key) is made at once, with every part before it.
+ * A large space's list is made a part at a time, one a turn of the page (Q-1121). It starts empty, so its items are told the height they may take
+ * (`watchRoom`) before the first of them stands and not worked out twice. An item asked for before its part is there (`focusItem`, the End key) is
+ * made at once, with every part before it. The list of a space small enough to be placed at once (`PLACE_AT_ONCE_MAX`) stands at once too.
  *
  * What it prevents: a screen reader or keyboard reader who cannot reach the scene's boxes, a second, different order of the boxes (the
  * scene's arrow keys move in `listOrderOf`'s order), and a tab that stands still for seconds while the list of thousands of types is made.
@@ -34,6 +35,7 @@ import { KIND_KEYS, kindId, type KindKey, type SceneModel, type SceneNode } from
 import { recordKindOfBox } from './categories';
 import { PART_ROWS, partsMade } from './one-a-turn';
 import { cloudOf, listOrderOf } from './scene-geometry';
+import { PLACE_AT_ONCE_MAX } from './scene-placing';
 import type { Selection } from './selection';
 
 /** A phrase and the other ends it counts: "7 relationships: Gate 4, Flow 2". */
@@ -190,8 +192,8 @@ export class DataModelSrListComponent {
       return computed(() => some.map((n) => this.itemOf(n, about)));
     });
   });
-  /** How many parts are made, one more a turn: a list once whole stays whole when the model is read again. */
-  private readonly made = partsMade(() => this.parts().length);
+  /** How many parts are made: all of a small space's at once, else none at first and one more a turn. A list once whole stays whole when the model is read again. */
+  private readonly made = partsMade(() => this.parts().length, undefined, () => (this.order().length > PLACE_AT_ONCE_MAX ? 0 : this.parts().length));
   /** The items made so far, from the first on. */
   protected readonly items = computed<Item[]>(() => this.parts().slice(0, this.made()).flatMap((part) => part()));
   /** The one item that takes Tab: the one the arrows moved to, else the selected one, else the first. */

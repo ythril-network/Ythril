@@ -5,7 +5,7 @@
  *
  * What it prevents: a box drawn at one opacity and picked at another. `opOf` is the one place a box's opacity is decided, for the frame, the pick
  * and the hook; and a face asked of the atlas for a box off the screen, which would take a cell from one on it. And a first picture that holds the
- * page while the faces of thousands of boxes are drawn: `readyFaces` draws them ahead of it, a slice a frame (Q-1121).
+ * page while the faces of thousands of boxes are drawn: `readyFaces` draws them ahead of it, a slice a turn (Q-1121).
  */
 import { computed } from '@angular/core';
 import type { Vec3 } from './vec3';
@@ -33,8 +33,11 @@ const RASTER_STEP = 0.5;
 const KIND_TOKENS = KIND_TOKEN_NAME.filter((n): n is string => n !== null);
 /** A face is asked of the atlas for a box within this many box sizes of the view: its perspective plane may stand a little off its front rectangle. */
 const FACE_VIEW_MARGIN = 0.6;
-/** How long one frame draws faces ahead of the first picture, ms: the page answers between two frames. */
-const FACE_SLICE_MS = 50;
+/**
+ * How long one turn draws faces ahead of the first picture, ms. The browser may paint what a turn drew only after it, for up to twice as long again,
+ * so a turn holds the page for about three times this.
+ */
+const FACE_SLICE_MS = 25;
 
 /** What the frame is made from, which the scene owns. */
 export interface FrameHost {
