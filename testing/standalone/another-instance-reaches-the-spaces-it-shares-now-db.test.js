@@ -230,6 +230,20 @@ describe('what another instance reaches here', { skip }, () => {
     for (const { id } of [second, ...theirs]) assert.equal(await revoke(id), 204);
   });
 
+  it('where every administrator is another instance, one can be revoked while another is left, and the last one stays', async () => {
+    arrange(carrying('club', ONE, FIRST, 'both'));
+    const [asks, other] = await Promise.all([PEER, THIRD].map(id => d.mint('root by hand', {}, { peerInstanceId: id, admin: true })));
+    const own = d.loader.getConfig().tokens.find(t => t.id === admin.id);
+    d.loader.mutateConfig(cfg => { cfg.tokens = cfg.tokens.filter(t => t.id !== own.id); });
+    const revoke = async (id) => (await d.rest(asks.key, 'DELETE', `/api/tokens/${id}`)).status;
+    try {
+      assert.deepEqual([await revoke(other.id), await revoke(asks.id)], [204, 409]);
+    } finally {
+      // The other cases ask with this token.
+      d.loader.mutateConfig(cfg => { cfg.tokens.push(own); });
+    }
+  });
+
   // What makes such a token gives none either: `an-unfinished-handshake-ends-when-its-instance-joins-db.test.js`.
   it('no step of the server adds administrator rights to it: not one more space, not a new secret, not its own request', async () => {
     arrange(carrying('club', ONE, FIRST, 'both'), carrying('pubsub', TWO, NAMESAKE, 'push'));
