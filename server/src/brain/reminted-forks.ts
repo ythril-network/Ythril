@@ -30,7 +30,7 @@ export const allForkIds = (parts: readonly ForkIds[]): ForkIds => ({ gone: parts
 export async function settleRemintedForks(spaceId: string, kind: BrainEmbedRecordType, { gone, now }: ForkIds): Promise<void> {
   if (gone.length === 0) return;
   try { await retireEmbedJobs(spaceId, kind, gone); } catch (err) {
-    log.warn(`forks: ${gone.length} re-minted ${kind} fork(s) in '${peerText(spaceId)}' kept the embed jobs of their old ids: ${peerText(err)}`);
+    log.warn(`forks: ${gone.length} re-minted ${kind} forks in '${peerText(spaceId)}' kept the embed jobs of their old ids: ${peerText(err)}`);
   }
   const left = new Set(gone);
   const stored = now.filter(id => !left.has(id));

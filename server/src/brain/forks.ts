@@ -207,14 +207,14 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
     const { removeLinksFromMany } = await import('./links.js');
     await removeLinksFromMany(spaceId, ids, kind);
   } catch (err) {
-    sayMayBeLeft(spaceId, `forks: the links of ${ids.length} removed ${kind} fork(s) were not removed`, ids, err);
+    sayMayBeLeft(spaceId, `forks: the links of ${ids.length} removed ${kind} forks were not removed`, ids, err);
   }
   try {
     // No bound by time: a fork's id is made of its version and body, so no other record is ever stored under it.
     const { removeEdgesNaming } = await import('./record-removal.js');
     await removeEdgesNaming(spaceId, kind, ids, { actor });
   } catch (err) {
-    sayMayBeLeft(spaceId, `forks: the edges that name ${ids.length} removed ${kind} fork(s) were not all removed`, ids, err);
+    sayMayBeLeft(spaceId, `forks: the edges that name ${ids.length} removed ${kind} forks were not all removed`, ids, err);
   }
 }
 
