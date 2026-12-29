@@ -302,7 +302,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.
 - **Entity search:** switching between Semantic and A-Z searches again, the list opens for the next words typed after a pick, a search without a match says so, and the list never shows rows found for other words.
 - **Search:** in the web client a file that matches by its name or description says so under its name, and is not counted as a passage. It was drawn as a block of raw JSON, and so was every passage without its text; that one now shows its heading or number.
-- **Search:** an edge or an unresolved version that a merge or a resolved conflict changed is found by its new text; edges that kept their id, and versions, were still found by the old one.
+- **Search:** an edge or an unresolved version that a merge or a resolved conflict changed matches its new text; edges that kept their id, and versions, still matched the old one.
 - **Record drawer:** taking the last linked fact off a chrono entry is stored, and a saved edge still shows the names of its two ends.
 - **Record drawer:** a record opened again while its own save is still under way shows what was saved once that save is answered, and keeps what was typed since; it kept showing the old text.
 - **Record drawer:** a second save no longer removes a property that a tool, another tab or a synced instance stored while the record was open. This lost the property with no message since 6.0.0; the upgrade does not bring it back.
@@ -319,7 +319,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Graph:** a save in the JSON editor stores only the fields and properties you changed. It sent every property again, and so wrote older values over what somebody else had stored meanwhile.
 - **Graph:** the JSON editor does not save text that is not valid JSON, and keeps it on screen; it saved the last valid text instead. After a save the relation's panel shows what was stored.
 - **Graph:** a large cloud loads a third faster; its 3D layout takes a quarter less time, same positions.
-- **Merging entities:** a merge no longer fails with `409 edge_identity_taken` because an edge that kept its id holds the one another edge needs. The unresolved versions of an edge that went as a duplicate go to the edge that holds the relationship; one that says the same can be kept there.
+- **Merging entities:** a merge no longer fails with `409 edge_identity_taken` when an edge that kept its id holds the one another edge needs. The unresolved versions of an edge that went as a duplicate go to the edge that holds the relationship; one that says the same can be kept there.
 - **Edges:** an edge that names a file follows the file's move, and one this instance wrote goes with a deleted file, fact or chrono entry; both were left naming nothing, or the next file at that path. An entity with thousands of edges is deleted in less than half the time.
 - **Edges:** an edge's `type` is stored trimmed of surrounding whitespace on every door; `save_edge`, inline edges and `save_bulk` kept the spaces.
 - **Translations:** German says "Bezeichnung" (a space or token), "Label" (an edge), "Tags" and "Speicher", no longer "Etikett", "Schlagworte" or "Lagerung"; Polish says "tag" and "Pamięć", no longer "etykietka", "Składowanie" or "Magazyn", and its Refresh buttons say "Odśwież".
