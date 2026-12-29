@@ -32,6 +32,13 @@ jobs:
           # answers "no", which would silently downgrade the release checks to their mid-cycle form.
           fetch-depth: 0
 
+      # The checkout writes a pushed annotated tag as a plain pointer to its commit, so git answers with the commit's date. The gate
+      # below asks for the day the tag was cut, which is another day when the commit was merged before midnight. Fetched again, the
+      # tag is itself.
+      - name: Fetch the tag itself
+        if: github.ref_type == 'tag'
+        run: git fetch --no-tags --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+
       # ── The documentation release gate ────────────────────────────────────
       #
       # Owner rule, 2026-08-04: the documentation lens is a release gate. It runs FIRST, before login and before
