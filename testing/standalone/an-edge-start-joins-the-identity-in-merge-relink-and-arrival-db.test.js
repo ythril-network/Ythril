@@ -7,7 +7,7 @@
  * `edgeIdFor(from, to, label, fromKind, toKind, validFrom)` and the index `edge_identity_period` make two periods of one relationship two edges. Four
  * further sites derive the same identity by hand (they key two edges as "one relationship" when their triplets are equal) and each had to take the
  * start into the key: the merge plan's duplicate warnings (`brain/merge.ts` `survivorTriplets`), the relink's duplicate deletion
- * (`brain/relink-references.ts` `survivorKeys` and `postKey`), the arrival planner's unique key (`sync/upsert-plan.ts` `uniqueKey`) and the arrival's
+ * (`brain/relink-references.ts` `holders` and the spellings asked of it), the arrival planner's unique key (`sync/upsert-plan.ts` `uniqueKey`) and the arrival's
  * carry of the write guards (`sync/arrivals.ts` `guardCarry`). The sweep in `an-edge-period-start-joins-its-identity` checks only that a sixth argument
  * is PASSED; it cannot see a site that compares triplets some other way, nor that the sixth argument is the right field. Each case here drives the site
  * and fails with the start dropped from it (each was checked by editing the start out of that site and back).

@@ -10,12 +10,12 @@
 import { inChunks } from '../util/chunks.js';
 import { log, peerList, peerText, NAME_QUOTED } from '../util/log.js';
 
-/** The ids one line names: this many of the longest a list shows (`NAME_QUOTED`) stay under the length one line can have, so none is cut off. */
+/** The ids one line names: this many of the longest a list shows (`NAME_QUOTED`) stay under the length one line can have. */
 const IDS_PER_LINE = 15;
 
-/** Warn that `what` happened in the space, naming every one of `ids` and the failure. */
+/** Warn that `what` happened in the space, naming every one of `ids` and the failure. An id longer than a list shows (a peer chooses its ids) gets a line of its own. */
 export function sayMayBeLeft(spaceId: string, what: string, ids: readonly string[], err: unknown): void {
-  for (const part of inChunks(ids, IDS_PER_LINE)) {
-    log.warn(`${what} in '${peerText(spaceId)}', and nothing tries again: ${peerList(part, ', ', { each: NAME_QUOTED })}: ${peerText(err)}`);
-  }
+  const isLong = (id: string): boolean => peerText(id).length > NAME_QUOTED;
+  const lines = [...inChunks(ids.filter(id => !isLong(id)), IDS_PER_LINE), ...ids.filter(isLong).map(id => [id])];
+  for (const line of lines) log.warn(`${what} in '${peerText(spaceId)}', and nothing tries again: ${peerList(line)}: ${peerText(err)}`);
 }
