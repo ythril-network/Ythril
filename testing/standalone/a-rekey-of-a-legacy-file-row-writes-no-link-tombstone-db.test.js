@@ -24,6 +24,7 @@
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { elapse } from '../_shared/sleep.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors } from './_file-act-doors.mjs';
@@ -116,7 +117,7 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
   it('the commit landed and its answer was lost at the end of the time an arriving page has: the links follow all the same (Q-1141)', async () => {
     await plantLegacy();
     await d.links.put(LEGACY, E_OWN, 'self');
-    const lost = await loseNextCommitReply(d.door.mongo, { meanwhile: () => new Promise(resolve => setTimeout(resolve, PAGE_MS)) });
+    const lost = await loseNextCommitReply(d.door.mongo, { meanwhile: () => elapse(PAGE_MS, 'ttl elapses: the time the page has for all its writes runs out before the answer comes') });
     // What the page does after its time is up fails, and is not the question here.
     try { await withinWriteBoundOf(PAGE_MS, rekey).catch(() => {}); } finally { lost.restore(); }
     assert.ok(lost.fired(), 'fixture: no commit was made, so no reply was lost');
@@ -146,7 +147,7 @@ describe('the re-key of a legacy file row writes no tombstone of any kind', { sk
         if (this.collectionName === `${S}_links` && args[1]?.session === undefined) linksBoundMs = args[1]?.maxTimeMS;
         // A delete inside a transaction is bounded with it.
         if (args[1]?.session === undefined && args[1]?.maxTimeMS === undefined) unbounded.push(this.collectionName);
-        if (this.collectionName === coll.collectionName) { slowed++; await new Promise(resolve => setTimeout(resolve, PAGE_MS * 0.6)); }
+        if (this.collectionName === coll.collectionName) { slowed++; await elapse(PAGE_MS * 0.6, 'simulated latency: each delete takes over half of the time one hold has'); }
         return await deleteMany.apply(this, args);
       };
       try { await withWriteBound({ holdDeadlineMs: PAGE_MS }, act); } finally { proto.deleteMany = deleteMany; }
