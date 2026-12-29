@@ -147,6 +147,8 @@ const EXEMPT = {
     'brain/links.ts:sourceDoc',
     // The read-back of a removal whose commit reply was lost: by the `_id`s the removal named, so a fork row (a different id) is never counted.
     'brain/tombstones.ts:removeWithTombstones',
+    // The same for a relink: one row it wrote itself, by its `_id`, and the position that row has in the relink's own transaction. A fork it re-minted counts.
+    'brain/relink-references.ts:witnessOfRelinks', 'brain/relink-references.ts:relinkLanded',
   ]),
   // ── it names a computed collection that is never edges, or reads rows that no fork can be
   ...reasoned('its collection name is computed from a record kind that is not `edge` (an edge cannot be the endpoint of an edge or a link), or it reads rows no fork can be', [
