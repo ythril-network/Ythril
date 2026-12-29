@@ -28,7 +28,7 @@
 import {
   relinkEdgesOfRecord, relinkLanded, settleRekeyedEmbeds, warnOfRelinkBreaks, witnessOfRelinks, type EdgeRelink, type RelinkedEdges, type RelinkWitness,
 } from '../brain/relink-references.js';
-import { allForkIds } from '../brain/forks.js';
+import { allForkIds } from '../brain/reminted-forks.js';
 import { countFileEdgeEnds, fileEdgeEndsOf } from '../brain/file-edge-ends.js';
 import { inHeldTransaction } from '../brain/held-transaction.js';
 import type { EdgeRekey } from '../brain/edge-rekey.js';

@@ -41,7 +41,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { inHeldTransaction } from './held-transaction.js';
 import { removeWithTombstones, stampTombstones } from './tombstones.js';
-import { retireEmbedJobs, enqueueEmbedJob, enqueueWriteEmbedJobs, EMBED_PRIORITY } from './embed-queue.js';
+import { retireEmbedJobs, enqueueEmbedJob, EMBED_PRIORITY } from './embed-queue.js';
 import { listReadMaxMs } from './tag-filter.js';
 import { LANDING_ORDER } from './list-sort.js';
 import { PROXY_PAGE_CEILING } from './query.js';
@@ -72,6 +72,7 @@ import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { limitRefusal, skipRefusal } from '../util/strict-limit.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { sayMayBeLeft } from './may-be-left.js';
+import { NO_FORK_IDS, allForkIds, type ForkIds } from './reminted-forks.js';
 import type { AuditChange } from '../audit/audit-changes.js';
 import { convertedOpNow, ownedUnitsNow } from '../spaces/schema-stamp.js';
 import { landedEraOf } from './unit-stamp-on-touch.js';
@@ -243,35 +244,8 @@ export interface ForkRemint {
   rekeyed: Array<import('./edge-rekey.js').EdgeRekey>;
   deletedDuplicateEdgeIds: string[];
   relinkedIds: string[];
-  /** The forks of EDGES that followed an edge naming a removed fork; the forks this re-mint was asked for are {@link forkIdsOf}'s. */
+  /** The forks of EDGES that followed an edge naming a removed fork; the forks this re-mint was asked for are `forkIdsOf`'s. */
   edgeForks: ForkIds;
-}
-
-/** Forks that were re-minted, by id: the ones that are gone (one whose body was held already included) and the ones they have now. */
-export interface ForkIds { readonly gone: readonly string[]; readonly now: readonly string[] }
-export const NO_FORK_IDS: ForkIds = Object.freeze({ gone: [], now: [] });
-
-/** What `remintForks` did to the forks it was asked for, by id. */
-export const forkIdsOf = ({ reminted, alreadyHeld }: Pick<ForkRemint, 'reminted' | 'alreadyHeld'>): ForkIds =>
-  ({ gone: [...reminted.map(r => r.from), ...alreadyHeld], now: reminted.map(r => r.to) });
-
-/** Several of them as one, in the order they happened. */
-export const allForkIds = (parts: readonly ForkIds[]): ForkIds => ({ gone: parts.flatMap(p => p.gone), now: parts.flatMap(p => p.now) });
-
-/**
- * The embed work of re-minted forks, once their transaction has COMMITTED: the job under an id that is gone is retired (one that failed for good is
- * claimed by nobody, so it would outlive its row), and the fork is queued under the id it has now, because the text it is found by names its ends and
- * because a job still waiting under the old id was the only word that it has no vector. An id that was only passed through is queued for nobody.
- * Every caller of {@link remintForks} runs it, itself or through `settleRekeyedEmbeds`. Never thrown: the re-mint is stored.
- */
-export async function settleRemintedForks(spaceId: string, kind: ForkKind, { gone, now }: ForkIds): Promise<void> {
-  if (gone.length === 0) return;
-  try { await retireEmbedJobs(spaceId, kind, gone); } catch (err) {
-    log.warn(`forks: ${gone.length} re-minted ${kind} fork(s) in '${peerText(spaceId)}' kept the embed jobs of their old ids: ${peerText(err)}`);
-  }
-  const left = new Set(gone);
-  const stored = now.filter(id => !left.has(id));
-  if (stored.length > 0) await enqueueWriteEmbedJobs(spaceId, stored.map(recordId => ({ recordType: kind, recordId })), { priority: EMBED_PRIORITY.background });
 }
 
 /**
