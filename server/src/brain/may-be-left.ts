@@ -17,5 +17,5 @@ const IDS_PER_LINE = 15;
 export function sayMayBeLeft(spaceId: string, what: string, ids: readonly string[], err: unknown): void {
   const isLong = (id: string): boolean => peerText(id).length > NAME_QUOTED;
   const lines = [...inChunks(ids.filter(id => !isLong(id)), IDS_PER_LINE), ...ids.filter(isLong).map(id => [id])];
-  for (const line of lines) log.warn(`${what} in '${peerText(spaceId)}', and nothing tries again: ${peerList(line)}: ${peerText(err)}`);
+  for (const line of lines) log.warn(`${peerText(what)} in '${peerText(spaceId)}', and nothing tries again: ${peerList(line)}: ${peerText(err)}`);
 }
