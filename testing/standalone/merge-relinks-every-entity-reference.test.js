@@ -306,10 +306,10 @@ describe('executeMerge relinks every collection that can reference an entity', (
     const edgeWriter = bodyOf(relink, 'relinkEdgesOfRecord');
     const linkWriter = bodyOf(relink, 'relinkLinksOfRecord');
     // Under ANY spelling of the relationship (`spellingsOf`, pre-ship R4): the survivor may hold it as the symmetric reverse or under the inverse name.
-    assert.match(edgeWriter, /if \(spellingsOf\(readings, postRelink\(\w+\)\)\.some\(s => survivorKeys\.has\([^\n]*\)\) duplicates\.push\(/,
+    assert.match(edgeWriter, /const spelled = spellingsOf\(readings, postRelink\(\w+\)\)[^\n]*\s*const at = spelled\.findIndex\(s => holders\.has\(s\.key\)\);[\s\S]*?\bduplicates\.push\(\{[^}]*\bholder: holders\.get\(/,
       'an absorbed edge whose relinked identity the survivor already holds is not routed to the duplicates, so it '
       + 'is relinked into the unique identity index and the merge fails on it, or holds the survivor twice');
-    assert.match(edgeWriter, /else\s*\{[^}]*\btoRelink\.push\([^}]*\bsurvivorKeys\.add\(/,
+    assert.match(edgeWriter, /if \(at < 0\) \{[^}]*\btoRelink\.push\([^}]*\bholders\.set\(/,
       'an identity this merge relinks is not recorded as held, so a second absorbed edge onto it is relinked as '
       + 'well and the survivor holds it twice');
     assert.match(edgeWriter, /removeWithTombstones\(spaceId, 'edges',\s*duplicates\.map\(/,

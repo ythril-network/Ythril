@@ -45,7 +45,7 @@ import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
 import { remintForks, type ForkRepoint } from './forks.js';
 import { rekeyedRow, UNSET_GUARD } from '../sync/local-only-fields.js';
 import { UNSTAMP, labelReadingsOfSpace } from '../spaces/schema-stamp.js';
-import { spellingsOf } from './write-plan/edge-declared-form.js';
+import { spellingsOf, turnedRound } from './write-plan/edge-declared-form.js';
 import { resolveEdgeEndsOfPage } from './write-plan/plan-edge.js';
 import { getSpaceMeta, validateEdge } from '../spaces/schema-validation.js';
 import { recordViewOf } from './record-view.js';
@@ -115,7 +115,9 @@ export async function storedLinkRowIds(spaceId: string, ids: readonly string[]):
 const IDENTITIES_PER_READ = 200;
 
 /**
- * Which of the identities a relink would produce are already held by a stored edge — as `edgeIdFor` keys.
+ * Which of the identities a relink would produce are already held by a stored edge, and by which: its id by the `edgeIdFor` key. The holder is answered
+ * here with the identity and never looked up again: a second look-up asked by one spelling and without the period's start, so the unresolved versions of
+ * a duplicate were left naming the edge that went, or were given to another period (Q-1141).
  *
  * Read by the five identity fields, never by `_id` (see the module docblock), and only for the tuples asked: the cost is the relink's, not the
  * survivor's degree. An absent kind is stored for an entity end, so an `entity` end matches both. A fork edge holding the tuple is not a holder: it would
@@ -124,9 +126,9 @@ const IDENTITIES_PER_READ = 200;
 async function storedEdgeIdentities(
   edgeColl: ReturnType<typeof col<EdgeDoc>>, spaceId: string,
   relinked: ReadonlyArray<{ edge: EdgeDoc; from: string; to: string }>, session: ClientSession, readings: LabelReadings,
-): Promise<Set<string>> {
+): Promise<Map<string, string>> {
   // The dedupe the collision rule rests on: one key per identity, however many stored edges hold it.
-  const keys: Set<string> = new Set();
+  const holders = new Map<string, string>();
   for (let i = 0; i < relinked.length; i += IDENTITIES_PER_READ) {
     // Every spelling of each relationship the relink produces (`spellingsOf`): the survivor may hold it as the symmetric reverse or under the
     // inverse name, and a duplicate kept beside it would be the relationship stored twice.
@@ -140,10 +142,17 @@ async function storedEdgeIdentities(
         { session, projection: { _id: 1, from: 1, to: 1, label: 1, fromKind: 1, toKind: 1, validFrom: 1 } })
       .toArray() as EdgeDoc[];
     // The start of the period too (Q-879): a stored period of the relationship is a duplicate only of the same period.
-    for (const e of found) keys.add(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, e.validFrom));
+    for (const e of found) holders.set(edgeIdFor(e.from, e.to, e.label, e.fromKind, e.toKind, e.validFrom), e._id);
   }
-  return keys;
+  return holders;
 }
+
+/**
+ * An edge that goes because its relationship is stored already: `holder` is the id of the edge that holds it (the id from before the relink, where that
+ * one is relinked too). `turnedTo` is the label the holder says it under when it is stored from the other end: the reverse of a symmetric label, or the
+ * other name of a label with an inverse. Every spelling but an edge's own is one from the other end (`spellingsOf`).
+ */
+interface Duplicate { edge: EdgeDoc; holder: string; turnedTo: string | undefined }
 
 /** The triplet a relinked edge would hold: its new ends, its label, the kinds it carries and the start of its period (Q-879). */
 const postRelink = (r: { edge: EdgeDoc; from: string; to: string }) =>
@@ -190,20 +199,23 @@ export async function relinkEdgesOfRecord(
    * whole edge set (bundle-30 I8): a survivor hub of eighty thousand edges was read inside the transaction, past the one batch a read there may take.
    */
   const readings = labelReadingsOfSpace(spaceId);
-  const survivorKeys = await storedEdgeIdentities(edgeColl, spaceId, relinked, session, readings);
-  const duplicates: EdgeDoc[] = [];
+  const holders = await storedEdgeIdentities(edgeColl, spaceId, relinked, session, readings);
+  const duplicates: Duplicate[] = [];
   const toRelink: typeof relinked = [];
   for (const r of relinked) {
-    const postKey = edgeIdFor(r.from, r.to, r.edge.label, r.edge.fromKind, r.edge.toKind, r.edge.validFrom);
     // A survivor edge holds this relationship under any spelling, or an absorbed edge relinked earlier in this loop now does: the absorbed one is a
     // duplicate, deleted with its tombstone rather than relinked into the unique index (or beside a spelling the index cannot see).
-    if (spellingsOf(readings, postRelink(r)).some(s => survivorKeys.has(edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind, s.validFrom)))) duplicates.push(r.edge);
-    else { toRelink.push(r); survivorKeys.add(postKey); }
+    const spelled = spellingsOf(readings, postRelink(r)).map(s => ({ label: s.label, key: edgeIdFor(s.from, s.to, s.label, s.fromKind, s.toKind, s.validFrom) }));
+    // The first is the edge's own spelling, asked first.
+    const at = spelled.findIndex(s => holders.has(s.key));
+    if (at < 0) { toRelink.push(r); holders.set(spelled[0]!.key, r.edge._id); continue; }
+    const { key, label } = spelled[at]!;
+    duplicates.push({ edge: r.edge, holder: holders.get(key)!, turnedTo: at === 0 ? undefined : label });
   }
 
   // The duplicates: one delete, and their tombstones in one block, each carrying the seq of the edge it deletes.
   await removeWithTombstones(spaceId, 'edges',
-    duplicates.map(e => ({ _id: e._id, type: 'edge' as const, deletedAt: now, originalSeq: e.seq })), { session });
+    duplicates.map(({ edge }) => ({ _id: edge._id, type: 'edge' as const, deletedAt: now, originalSeq: edge.seq })), { session });
 
   /*
    * RE-KEYED rather than `$set`: relinking an endpoint changes what the edge IS, and its `_id` is derived from its identity — a `$set` left it under an id
@@ -236,8 +248,8 @@ export async function relinkEdgesOfRecord(
   }
 
   /*
-   * The FORK edges follow what their subject became (Q-624, design rev 4 §7): the re-keyed id, the surviving holder when the
-   * subject was deleted as a duplicate, or the subject's own id when it was written in place. They were partitioned out of the read above (a fork is
+   * The FORK edges follow what their subject became (Q-624, design rev 4 §7): the re-keyed id, the holder its duplicate was found by when the
+   * subject was deleted as one, or the subject's own id when it was written in place. They were partitioned out of the read above (a fork is
    * not a relationship of the record), and they are never edited in place: `remintForks` inserts each under an id that derives from its new subject,
    * version and body, and removes the old id behind a tombstone, in this transaction. Past the fork cap it throws, and the transaction writes nothing.
    *
@@ -256,23 +268,26 @@ export async function relinkEdgesOfRecord(
   if (subjects.size > 0) {
     const becameOf = new Map<string, string>();
     toRelink.forEach((r, i) => becameOf.set(r.edge._id, moved[i]?.edge._id ?? r.edge._id));
-    for (const d of duplicates.filter(x => subjects.has(x._id))) {
-      // The holder is the stored edge of the SAME identity: the relinked ends, and the kinds the duplicate carries (a holder of another end kind is no holder).
-      const ends = relinkedEnds(d, absorbedId, survivorId, kind);
-      const holder = await edgeColl.findOne(asFilter<EdgeDoc>({
-        spaceId, label: d.label, ...endIsRecord('from', ends.from, edgeEndpointKind(d.fromKind)), ...endIsRecord('to', ends.to, edgeEndpointKind(d.toKind)), ...CHOSEN_VERSION_ROWS,
-      }), { session, projection: { _id: 1 } });
-      if (holder) becameOf.set(d._id, holder._id);
-    }
-    const patch: ForkRepoint['patch'] = (fork) => {
-      const ends = endsOfRecord(fork as unknown as EdgeDoc, absorbedId, kind);
-      return { ...(ends.from ? { from: survivorId } : {}), ...(ends.to ? { to: survivorId } : {}) };
+    for (const { edge, holder } of duplicates) becameOf.set(edge._id, becameOf.get(holder) ?? holder);
+    /** By the id of a duplicate whose holder says the relationship from the other end: the label it goes under there, and the holder's. */
+    const turned = new Map(duplicates.flatMap(({ edge, turnedTo }) => turnedTo === undefined ? [] : [[edge._id, { from: edge.label, to: turnedTo }] as const]));
+    const patch: ForkRepoint['patch'] = (version) => {
+      const fork = version as unknown as EdgeDoc;
+      const is = endsOfRecord(fork, absorbedId, kind);
+      const ends = { ...(is.from ? { from: survivorId } : {}), ...(is.to ? { to: survivorId } : {}) };
+      // A version that says the relationship under its subject's label says it the way its new subject does: with other ends or another label than its
+      // subject it could never be kept (`EDGE_IDENTITY_FIELDS`). One under a label of its own says something else, and is left to say it.
+      const turn = turned.get(String(fork.forkOf));
+      if (turn?.from !== fork.label) return ends;
+      const { from, to, fromKind, toKind, label } = turnedRound({ ...fork, ...ends }, turn.to);
+      return { from, to, fromKind, toKind, label };
     };
+    // A subject this relink did not deal with keeps its id; every other one is in `becameOf`.
     await remintForks(spaceId, 'edge', [...subjects].map(id => ({ oldSubject: id, newSubject: becameOf.get(id) ?? id, patch })), { session, now });
   }
   const rekeyed = moved.filter((m): m is EdgeRekey => m !== null);
   return {
-    rekeyed, deletedDuplicateEdgeIds: duplicates.map(e => e._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)],
+    rekeyed, deletedDuplicateEdgeIds: duplicates.map(d => d.edge._id), relinkedIds: [...rekeyed.map(m => m.edge._id), ...inPlace.map(r => r.edge._id)],
     taken: ids.length + alone.length,
   };
 }

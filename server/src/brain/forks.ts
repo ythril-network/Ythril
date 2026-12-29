@@ -223,8 +223,8 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
 
 /**
  * One subject that moved: its forks follow it. `patch` answers what changes in the body of ONE fork (an edge's endpoints), asked of each: two versions of
- * an edge can end at different records. A relabel states none, so a fork keeps its own label. A fork whose subject keeps its id and whose patch is empty
- * stays as it is.
+ * an edge can end at different records. A field it answers as `undefined` is one the fork has no more. A relabel states none, so a fork keeps its own
+ * label. A fork whose subject keeps its id and whose patch is empty stays as it is.
  */
 export interface ForkRepoint {
   readonly oldSubject: string;
@@ -291,7 +291,8 @@ export async function remintForks(
   /** Per removed id whose body was already held: the row that held it (a planned fork is named by its old id here, and followed to its new one below). */
   const holders = new Map<string, string>();
   for (const { row, newSubject, patch } of forks) {
-    const body = { ...row, ...patch };
+    // Without the undefined fields: the driver would store each as null.
+    const body = Object.fromEntries(Object.entries({ ...row, ...patch }).filter(([, v]) => v !== undefined));
     const hash = authoredContentHash(family, body).hash;
     const held = heldBodies.get(newSubject)!;
     if (held.has(hash)) { out.alreadyHeld.push(row._id); holders.set(row._id, held.get(hash)!); continue; }
