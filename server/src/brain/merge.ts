@@ -29,8 +29,7 @@ import { mergeTags, mergeProperties, languageKeyOf, languagesOf } from './merge-
 import { companionOf, ucumComparable } from '@ythril-network/schema';
 import { quantityMarks, quantityInUsualUnit } from '../spaces/quantities-in-usual-unit.js';
 import { edgeIdFor } from './edge-id.js';
-import type { EdgeRekey } from './edge-rekey.js';
-import { relinkEdgesOfRecord, relinkLinksOfRecord, settleRekeyedEmbeds, edgesOfRecord, relationshipEdgesOfRecord, linksOfRecord } from './relink-references.js';
+import { relinkEdgesOfRecord, relinkLinksOfRecord, settleRekeyedEmbeds, edgesOfRecord, relationshipEdgesOfRecord, linksOfRecord, type RelinkedEdges } from './relink-references.js';
 import { endsOfRecord, relinkedEnds } from './edge-ends-of-record.js';
 import { spellingsOf, declaredRow } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
@@ -59,7 +58,8 @@ import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
-import { refuseForkEdit, assertForksFitTogether, remintForks, settleRemintedForks, forkIdsOf, allForkIds, type ForkIds } from './forks.js';
+import { refuseForkEdit, assertForksFitTogether, remintForks } from './forks.js';
+import { settleRemintedForks, forkIdsOf, allForkIds, type ForkIds } from './reminted-forks.js';
 
 // ── Public types ───────────────────────────────────────────────────────────
 
@@ -837,14 +837,10 @@ async function relinkTally(spaceId: string, absorbedId: string): Promise<RelinkT
   return { edges: edges + forkEdges, links: links + forkLinks, faces };
 }
 
-/** What the merge transaction wrote, for the steps that run once it has committed. */
-interface MergeWrite {
+/** What the merge transaction wrote, for the steps that run once it has committed: the edges it relinked, and what is said here. */
+interface MergeWrite extends RelinkedEdges {
   seq: number;
-  rekeyed: EdgeRekey[];
-  deletedDuplicateEdgeIds: string[];
-  relinkedIds: string[];
-  /** The unresolved versions of the edges it relinked, and those of the absorbed entity, by the ids they left and took. */
-  forks: ForkIds;
+  /** The unresolved versions of the absorbed entity, by the ids they left and took. */
   entityForks: ForkIds;
 }
 
