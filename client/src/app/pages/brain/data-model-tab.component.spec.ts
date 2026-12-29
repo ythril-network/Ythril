@@ -15,9 +15,9 @@ import { DataModelTabComponent } from './data-model-tab.component';
 import { Scene3dComponent } from './data-model/scene-3d.component';
 import { SCENE_MIN_HEIGHT } from './data-model/scene-3d.styles';
 import { yflowsErModel } from './data-model/er-model.fixture';
-import { BOX_W, FIT_MARGIN, HEAD_H, OPEN_ZOOM_MAX } from './data-model/look-defaults';
+import { BOX_W, FIT_MARGIN, HEAD_H, OPEN_MS, OPEN_ZOOM_MAX } from './data-model/look-defaults';
 import { HALF } from './data-model/vec3';
-import { installSceneGl, stubFrames } from './data-model/scene-test-harness';
+import { installSceneGl, stubFrames, stubMotion } from './data-model/scene-test-harness';
 import { VIEW_BAR_MIN_HEIGHT } from '../../shared/view-bar';
 import { kindWordKey } from '../../core/graph-cloud/record-kinds';
 import { kindId } from './data-model/er-scene-model';
@@ -381,7 +381,7 @@ const modelOf = (spaceId: string, type: string, count: number): ErModel => ({
 
 describe('the Data model tab reads its space (the D-96 review)', () => {
   beforeEach(() => { TestBed.resetTestingModule(); localStorage.removeItem('ythril.help'); });
-  afterEach(() => { localStorage.removeItem('ythril.help'); tabEl?.remove(); tabEl = null; });
+  afterEach(() => { while (undo.length) undo.pop()!(); localStorage.removeItem('ythril.help'); tabEl?.remove(); tabEl = null; });
 
   /** The tab on space `a`, each read answered by the spec when it likes: `reads` holds one subject per call, in order, with the space it asked. */
   function mountReading(): { fixture: ComponentFixture<DataModelTabComponent>; el: HTMLElement; reads: { id: string; answer: Subject<ErModel> }[]; show: (id: string) => void } {
@@ -448,6 +448,8 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
   /** The page's store takes a new description, as it does when the space was saved in its settings. */
   const nowDescribed = (fixture: ComponentFixture<DataModelTabComponent>, meta: SpaceMetaResponse): void => { TestBed.inject(BrainStore).spaceMeta.set(meta); fixture.detectChanges(); };
   const undeclared = (type: string): ErModel => { const m = modelOf('a', type, 2); return { ...m, entityTypes: m.entityTypes.map((t) => ({ ...t, declared: false })) }; };
+  /** The model of `OnlyA` with a second type, `New`. */
+  const withNew = (): ErModel => { const m = modelOf('a', 'OnlyA', 2); return { ...m, entityTypes: [...m.entityTypes, ...modelOf('a', 'New', 1).entityTypes] }; };
 
   it('a save that changes the types reads the model again: the old one stands until the new one is there, and the selection stays, brought forward beside a box the old one did not hold', () => {
     const { fixture, el, reads } = mountReading(), sayNoSchema = (): number => [...el.querySelectorAll('.dm-right .dp-note')].filter((p) => p.textContent!.includes('stats.noSchema')).length;
@@ -460,11 +462,33 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     nowDescribed(fixture, described('a', 'OnlyA'));
     expect(reads.map((r) => r.id), 'the model was not read again').toEqual(['a', 'a']);
     expect([typesDrawn(el), el.querySelector('.dm-state.loading')], 'the model went while the new one is read').toEqual([['OnlyA'], null]);
-    const now = modelOf('a', 'OnlyA', 2);
-    reads[1]!.answer.next({ ...now, entityTypes: [...now.entityTypes, ...modelOf('a', 'New', 1).entityTypes] });
+    reads[1]!.answer.next(withNew());
     fixture.detectChanges();
     fixture.detectChanges();
     expect([sayNoSchema(), el.querySelectorAll('.dm-right app-details-panel').length], 'the selected type\'s details still say the old schema, or went').toEqual([0, 1]);
+    expect(typesDrawn(el).sort()).toEqual(['New', 'OnlyA']);
+    expect(boxOf(el, 'OnlyA')!.dataset['sel'], 'the selection was lost').toBe('1');
+  });
+
+  it('with motion on, a model read again once the boxes of a pick have moved has a scene of its own: a box the old one did not hold stands in it at once', async () => {
+    undo.push(stubMotion(false), () => vi.useRealTimers());
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    const { fixture, el, reads } = mountReading();
+    const moveEnds = async (): Promise<void> => { await vi.advanceTimersByTimeAsync(2 * OPEN_MS); fixture.detectChanges(); };
+    nowDescribed(fixture, described('a', null));
+    reads[0]!.answer.next(modelOf('a', 'OnlyA', 2));
+    fixture.detectChanges();
+    await moveEnds();
+    const before = camText(el);
+    press(boxOf(el, 'OnlyA')!);
+    fixture.detectChanges();
+    expect(camText(el), 'premise: motion is on, so the pick has moved nothing yet').toBe(before);
+    await moveEnds();
+    expect(camText(el), 'premise: the pick has moved the scene').not.toBe(before);
+    nowDescribed(fixture, described('a', 'New'));
+    reads[1]!.answer.next(withNew());
+    fixture.detectChanges();
+    fixture.detectChanges();
     expect(typesDrawn(el).sort()).toEqual(['New', 'OnlyA']);
     expect(boxOf(el, 'OnlyA')!.dataset['sel'], 'the selection was lost').toBe('1');
   });
