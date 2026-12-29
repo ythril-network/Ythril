@@ -7,8 +7,8 @@
   },
   {
     "id": "prose-repeats:server/src",
-    "max": 28,
-    "reason": "28 comments of the server repeat the value of an exported constant of their own file (a count in prose rots); each is rewritten as the rule or the constant's name, and the count may not grow meanwhile",
+    "max": 27,
+    "reason": "27 comments of the server repeat the value of an exported constant of their own file (a count in prose rots); each is rewritten as the rule or the constant's name, and the count may not grow meanwhile",
     "reviewBy": "2027-02-18"
   },
   {
