@@ -24,7 +24,7 @@ import { heldTurns } from './turn-row.fixture';
 
 /** The most rows one turn may add, and a shelf of a few such parts. */
 const A_TURN = 100, IDLE = Array.from({ length: 250 }, (_, i) => `Idle-${i}`);
-/** The y-flows model beside types that are declared and hold nothing. */
+/** The example model beside types that are declared and hold nothing. */
 const withIdle = (): ErModel => {
   const model = yflowsErModel(), nothing = { facts: 0, chrono: 0, files: 0 };
   return { ...model, entityTypes: [...model.entityTypes, ...IDLE.map((type) => ({ type, count: 0, declared: true, properties: [], linkedFrom: nothing }))] };
