@@ -61,6 +61,7 @@ import { IMPORT_REASONS, type ImportMode } from './import-reasons.js';
 import { sourceAddressRefusal } from './source-address.js';
 import { holdersOrRefusal } from './source-address-door-read.js';
 import { OWL_SAME_AS, storedSourceAddresses } from './source-address-values.js';
+import { datesAsStored, refusalsOfUpdate } from './sparql-update-dates.js';
 
 // ── Terms ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -321,9 +322,9 @@ export async function planChangeSet(
   schemaMoved: () => boolean = () => false,
 ): Promise<PlannedChangeSet> {
   const names = addressNames(meta);
-  const removed = changes.removed.map(modelQuad);
-  const inserted = changes.inserted.map(modelQuad);
-  const { stored, named } = await storedNamed(spaceId, meta, names, [...removed, ...inserted]);
+  const sent = { removed: changes.removed.map(modelQuad), inserted: changes.inserted.map(modelQuad) };
+  const { stored, named } = await storedNamed(spaceId, meta, names, [...sent.removed, ...sent.inserted]);
+  const { removed, inserted } = datesAsStored(sent, names, stored);
 
   // A record the evaluation read at one version and the store now holds at another, or read, named by the change set and gone: what it
   // concluded is stale. Judged here, so a removal the record does not hold is, below, only ever a no-op.
@@ -356,7 +357,7 @@ export async function planChangeSet(
 
   // The records are the ones the evaluation read (above), so a removal `subjectChanges` calls stale, one its record does not hold, is a no-op.
   const out = subjectChanges({ names, meta, mode, stored, eras: await erasOfStored(spaceId, meta, stored), minted, sourceAddressRefusal }, removed, inserted);
-  const refusing = out.reasons.filter(r => r.outcome === 'refused');
+  const refusing = refusalsOfUpdate(out.reasons);
   if (refusing.length > 0) return { kind: 'refused', reasons: refusing, refusals: [] };
   // A source address the change gives a record that another record already holds would make two holders (Q-967): refused, naming them. The
   // import never meets this (its index pass resolves a held address to its holder); an Update's explicit `owl:sameAs` does.

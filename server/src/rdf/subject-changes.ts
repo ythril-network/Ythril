@@ -355,7 +355,8 @@ class Run {
   private namedBy(r: Quad, g: Group, form: Form): { fields: string[]; properties: string[]; tags: boolean } | null {
     const result = this.translate([...form.identity, r], g, true);
     const op = result.ops.find(o => o.correlation === g.addressKey && o.kind === g.kind);
-    if (op === undefined || result.reasons.some(x => x.quads.includes(r)) || result.notTaken.some(x => x.quad === r)) return null;
+    // A stored date that is not clear is taken with its reason (`date-not-clear`), so its statement names its field.
+    if (op === undefined || result.reasons.some(x => x.quads.includes(r) && x.code !== 'date-not-clear') || result.notTaken.some(x => x.quad === r)) return null;
     const body = op.fields as unknown as Record<string, unknown>;
     const fields: string[] = [];
     for (const k of Object.keys(body)) {

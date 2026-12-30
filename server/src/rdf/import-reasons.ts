@@ -8,8 +8,9 @@
  *   {@link IMPORT_REASONS} (it cannot be taken) or of {@link NOT_TAKEN} (it is left out on purpose: server-owned, derived, a file, the
  *   export's own description). A row added here without a case fails `every-import-reason-is-named-and-tested.test.js`.
  * - **A mode read two ways.** Each reason names the modes it refuses in; in every other mode it is recorded and the import goes on. Every
- *   reason refuses in strict. A reason that refuses in warn and off is a quad with no Ythril form at all (two kinds on one subject, an
- *   annotation of a triple the file does not assert), which no mode can land.
+ *   reason but one refuses in strict: a date that is not clear is recorded in every mode, since who imports a file did not write each date in it
+ *   (Q-631). A reason that refuses in warn and off is a quad with no Ythril form at all (two kinds on one subject, an annotation of a triple the
+ *   file does not assert), which no mode can land.
  * - **A value leaked through a reason.** A message is a fixed sentence: it never repeats a literal or an address of the record. The quads
  *   travel beside it, for the caller to show as it may.
  *
@@ -22,6 +23,7 @@ export type ImportMode = ValidationMode;
 
 const ALL: readonly ImportMode[] = Object.freeze(['strict', 'warn', 'off']);
 const STRICT: readonly ImportMode[] = Object.freeze(['strict']);
+const NONE: readonly ImportMode[] = Object.freeze([]);
 
 /** One reason a quad cannot be taken: its stable code, a sentence with no value of the record, and the modes it refuses the import in. */
 export interface ImportReasonRow {
@@ -53,6 +55,8 @@ export const IMPORT_REASONS = Object.freeze({
   'blank-node-subject': row('blank-node-subject', ALL, 'The subject is a blank node, and the import was not asked to mint records for blank nodes.'),
   'language-tagged-literal': row('language-tagged-literal', STRICT, 'The value carries a language tag, which a field of a record (its name, title or text) does not hold.'),
   'datatype-refused': row('datatype-refused', STRICT, 'The value has a datatype, or a lexical form, the field or property cannot hold.'),
+  // Q-631: the import keeps the date as the file states it. A SPARQL Update refuses by it in every mode (`refusalsOfUpdate`, `sparql-update-dates.ts`).
+  'date-not-clear': row('date-not-clear', NONE, 'The date has no one clear meaning: a time without a zone, a day that can be read two ways, no day of the calendar or no date at all. State a day as 2026-12-24 or a time with its zone as 2026-12-24T10:00:00+01:00.'),
   'predicate-without-term': row('predicate-without-term', STRICT, 'The predicate is no term of this space, its source or the record form.'),
   'class-without-term': row('class-without-term', STRICT, 'The type is no class of this space, its source or the record form.'),
   'annotation-on-unasserted-triple': row('annotation-on-unasserted-triple', ALL, 'The edge details annotate a triple the file does not assert.'),
