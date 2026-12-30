@@ -18,6 +18,8 @@
  *    (the boot call and the interval job both say it), never answered as "nothing to clean".
  *  - The staleness threshold is unchanged: an upload older than `maxAgeMs` goes, a younger one stays, and a file lying
  *    among the directories is left alone.
+ *  - A door that drops the chunks of an upload it does not store (`discardStagedChunks`) has its answer already: a directory that cannot be removed is
+ *    reported the same way and never thrown, and it stays for this cleanup.
  *  - The step is declared, so its failure counters exist at 0 before the first failure.
  *  - The hourly timer is an `intervalJob` (and the only way `index.ts` schedules the cleanup), not a bare `setInterval`.
  *
@@ -135,6 +137,24 @@ describe('a bad chunk directory does not stop the cleanup of the others', () => 
     assert.equal(fs.existsSync(kept), false, 'the other stale upload was cleaned');
     assert.equal(cleaned, 1);
     assert.ok(!lines.some((l) => l.includes(STEP)), `a directory that is already gone is silent: ${JSON.stringify(lines)}`);
+  });
+});
+
+describe('an upload that a door drops', () => {
+  it('a directory that cannot be removed is reported once, never thrown, and stays for the cleanup', async () => {
+    const { chunksDir } = freshRoot();
+    const space = uniq('dropped');
+    const dir = seedUpload(chunksDir, space, chunks.uploadId(space, 'plan.bin', 8), 0);
+
+    const { lines } = await logLinesDuring(() =>
+      withFailing('rm', (p) => p === dir, () => chunks.discardStagedChunks(space, 'plan.bin', 8)));
+
+    const said = lines.filter((l) => l.includes(STEP) && l.includes(space));
+    assert.equal(said.length, 1, `reported once: ${JSON.stringify(lines)}`);
+    assert.match(said[0], /EACCES/, 'the line carries the reason');
+    assert.equal(fs.existsSync(dir), true);
+    await chunks.discardStagedChunks(space, 'plan.bin', 8);
+    assert.equal(fs.existsSync(dir), false, 'control: a directory that can be removed goes');
   });
 });
 

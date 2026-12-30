@@ -18,10 +18,22 @@ import { writeStored, readStored, statStored, stageStored, commitStaged, isMissi
 import type { StagedFile } from './files.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
+import { reportSpaceFailure } from '../util/space-failure.js';
 import { log } from '../util/log.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isSpaceNotWritable } from '../spaces/space-write-gate.js';
-import { RequestRefusal } from '../util/errors.js';
 import { toDocId } from '../util/paths.js';
+
+/**
+ * The staged ranges of an upload do not make a file: a gap, an overlap, or a range that holds another length than its name records.
+ *
+ * It is a statement about what is staged, never about the file: ranges of an earlier try that cut the file differently lie among the new ones. So it is no
+ * `RequestRefusal`: a member that sends a file reads a `400` as a refusal of the bytes and does not offer them again (`sync/file-push.ts`). The door
+ * answers `409` with this `code` and drops the ranges, and the file sent again from its first range is stored.
+ */
+export class UploadPartsDoNotFit extends Error {
+  override readonly name = 'UploadPartsDoNotFit';
+  readonly code = 'upload_parts_do_not_fit';
+}
 
 /** Deterministic upload ID from (spaceId, path, total). */
 export function uploadId(spaceId: string, filePath: string, total: number): string {
@@ -215,7 +227,7 @@ export async function stageAssembledChunks(
  * The staged chunks of an upload in offset order, verified to tile `[0, total)` exactly — contiguous, no gaps, no overlaps,
  * summing to `total` — before anything is written or hashed. The ONE list-and-tile step: assembly and the hash pass
  * ({@link hashStagedChunks}) both start here, so what one reads the other reads, and a set of chunks that does not tile is refused
- * the same way (`RangeError`) by either.
+ * the same way ({@link UploadPartsDoNotFit}) by either.
  */
 async function tiledChunks(dir: string, filePath: string, total: number): Promise<{ name: string; size: number }[]> {
   // List and sort chunk files by their start offset.
@@ -230,7 +242,7 @@ async function tiledChunks(dir: string, filePath: string, total: number): Promis
   const sized: { name: string; size: number }[] = [];
   for (const cf of chunkFiles) {
     if (cf.start !== expected) {
-      throw new RequestRefusal(
+      throw new UploadPartsDoNotFit(
         `Chunk coverage error for '${filePath}': expected a chunk at offset ${expected}, ` +
         `found one at ${cf.start} (gap or overlap).`,
       );
@@ -239,7 +251,7 @@ async function tiledChunks(dir: string, filePath: string, total: number): Promis
     expected += cf.size;
   }
   if (expected !== total) {
-    throw new RequestRefusal(
+    throw new UploadPartsDoNotFit(
       `Chunk coverage error for '${filePath}': assembled size ${expected} does not match ` +
       `the declared total ${total}.`,
     );
@@ -254,7 +266,7 @@ async function* verifiedChunks(dir: string, filePath: string, sized: readonly { 
     // The name promised this many bytes; a chunk that decodes to a different length would tile wrongly and
     // assemble a corrupt file whose hash is nonetheless "correct".
     if (buf.length !== cf.size) {
-      throw new RequestRefusal(`Chunk ${cf.name} of '${filePath}' holds ${buf.length} bytes, not the ${cf.size} its name records.`);
+      throw new UploadPartsDoNotFit(`Chunk ${cf.name} of '${filePath}' holds ${buf.length} bytes, not the ${cf.size} its name records.`);
     }
     yield buf;
   }
@@ -264,17 +276,25 @@ async function* verifiedChunks(dir: string, filePath: string, sized: readonly { 
  * The sha256 of what {@link assembleChunks} WOULD write, computed from the staged chunks in one streaming pass and writing
  * nothing — so a door can judge a peer's upload (is this content a delete erased?) BEFORE the target is touched. Assembled first and
  * judged after, the upload overwrote a live file and the answer then deleted it (Q-348). The same tiling and per-chunk checks as
- * assembly, so it refuses what assembly would (`RangeError`).
+ * assembly, so it refuses what assembly would ({@link UploadPartsDoNotFit}).
  */
 export async function hashStagedChunks(spaceId: string, filePath: string, total: number): Promise<string> {
   const dir = uploadDir(spaceId, uploadId(spaceId, filePath, total));
   return (await sha256OfStream(verifiedChunks(dir, filePath, await tiledChunks(dir, filePath, total)))).sha256;
 }
 
-/** Drop the staged chunks of an upload that is not to be assembled (the door's answer was `200 { tombstoned: true }`). */
+/**
+ * Drop the staged chunks of an upload that is not to be assembled. The door's answer is decided by then, so this never throws: a directory that cannot be
+ * removed is said as the clean-up says one ({@link CLEANUP_STEP}), which takes it once it is a day old.
+ */
 export async function discardStagedChunks(spaceId: string, filePath: string, total: number): Promise<void> {
-  await removeTree(uploadDir(spaceId, uploadId(spaceId, filePath, total)));
-  openSessions.delete(sessionKey(spaceId, filePath));
+  const id = uploadId(spaceId, filePath, total);
+  try {
+    await removeTree(uploadDir(spaceId, id));
+    openSessions.delete(sessionKey(spaceId, filePath));
+  } catch (err) {
+    reportSpaceFailure(CLEANUP_STEP, spaceId, err, { unit: id });
+  }
 }
 
 /** Get total received bytes for an upload. Returns 0 if upload doesn't exist. */

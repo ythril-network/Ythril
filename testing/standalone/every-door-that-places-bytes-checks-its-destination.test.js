@@ -68,7 +68,7 @@ const PRIMITIVE = () => /\b(?:writeStored|pipeToStored|moveStored|commitStaged|m
 const NOT_PLACING = Object.freeze({
   readFileWindow: 'reads', openStoredRead: 'reads', statStored: 'reads', isMissingPath: 'classifies an error',
   StoredFileUnreadable: 'an error class', getUploadReceived: 'reads the staged byte count', parseContentRange: 'parses a header',
-  hashStagedChunks: 'reads staged chunks, writes nothing', discardStagedChunks: 'removes staged chunks',
+  hashStagedChunks: 'reads staged chunks, writes nothing', discardStagedChunks: 'removes staged chunks', UploadPartsDoNotFit: 'an error class',
   deleteStoredIfPresent: 'removes bytes; a delete places nothing', recordStoredFile: 'records the row of bytes already placed by the caller',
   peerBytesShadowed: 'a question about a tombstone, writes nothing',
   ensureSpaceFilesDir: 'creates a space\'s own root, a path the instance names, never a caller\'s',
