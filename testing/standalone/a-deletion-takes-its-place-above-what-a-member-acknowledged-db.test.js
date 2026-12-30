@@ -14,10 +14,13 @@
  * (`a-position-clock-read-again-only-rises.test.js` holds the clock itself).
  *
  * Its date (`deletedAt`) is another thing than its place: the time at which it was made, which a member compares with the creation of a file at the same
- * path when the deletion names no version. So the date stays the time of now, however far ahead the place lies. A deletion that an earlier release stored
- * carries its place as its date: the start and every prune lower a date of this instance's own that lies ahead to now. The note that an act writes before
- * it touches a file is dated in the same way: what an act left undone is taken up again by that date. And a move's marker is kept for a day by the date,
- * not by the place.
+ * path when the deletion names no version. So the date stays the time of now, however far ahead the place lies. The note that an act writes before it
+ * touches a file is dated in the same way: what an act left undone is taken up again by that date. And a move's marker is kept for a day by the date, not
+ * by the place.
+ *
+ * A date that is stored is never changed, also when it lies ahead of the clock, as one can that an earlier release took from the place. Where the clock
+ * is the one that is wrong, a lowered date would lie before the creation of the file that the deletion erased, and a member would keep that file. The
+ * arrival of a deletion leaves such a date for the same reason (`files/peer-tombstone-apply.ts`).
  *
  * ## How the case is reached
  *
@@ -51,7 +54,7 @@ const ACKNOWLEDGED = {
   stored: inHours(-1), begun: inHours(1), moved: inHours(2),
 };
 const HIGHER = inHours(2);
-/** Deletions as an earlier release stored them: the place is the date. One of its own is not ahead, and the last two are another instance's. */
+/** Deletions as an earlier release stored them: the place is the date. One is not ahead, and the last two are another instance's. */
 const [AHEAD, PAST] = [inHours(1), inHours(-0.5)];
 const STORED = [
   ['marked', AHEAD, { origin: 'own' }], ['unmarked', AHEAD, {}], ['gone', AHEAD, { origin: 'own' }], ['past', PAST, { origin: 'own' }],
@@ -59,13 +62,14 @@ const STORED = [
 ].map(([id, at, extra]) => ({ _id: id, spaceId: 'stored', path: `${id}.txt`, deletedAt: at, positionAt: at, ...extra }));
 
 describe('a file deletion takes its place above what a member acknowledged', { skip }, () => {
-  let door, prune, ack;
+  let door, prune, ack, ensureQueryIndexes;
 
   before(async () => {
     // `there` is in no network, so its id is free for another space once it has a new one.
     door = await openPullDoor({ suite: 'ackedplace', spaces: SPACES, extraSpaces: ['there'], files: true, direction: 'both', lateral: ['highest'] });
     prune = await import('../../server/dist/brain/tombstone-prune.js');
     ack = await import('../../server/dist/sync/file-tombstone-ack.js');
+    ({ ensureQueryIndexes } = await import('../../server/dist/spaces/ensure-query-indexes.js'));
     const other = door.config().networks.find(n => n.id === door.LATERAL_NET).members.find(m => m.instanceId === LATERAL);
     door.member()[MARK] = { ...ACKNOWLEDGED };
     other[MARK] = { highest: HIGHER };
@@ -99,25 +103,17 @@ describe('a file deletion takes its place above what a member acknowledged', { s
   }
   const sentPaths = (space) => door.state.fileTombstonesReceived.filter(t => t.spaceId === space).map(t => t.path);
 
-  it('a stored deletion of its own that is dated ahead is dated now by a prune, so a file made again after that stays', async () => {
+  it('a start and a prune leave the date of every stored deletion as it is, also of one that lies ahead of the clock', async () => {
     const S = 'stored';
-    const self = { instanceId: door.instanceId, instanceLabel: 'Receiver' };
     // The first case of all: an exchange reads the clock of every space it carries, and a start reads the clock after such rows were stored. The rows
     // stand in no `before`, so that this case alone sends them.
     await door.coll(S, 'file_tombstones').insertMany(STORED);
-    const from = inHours(0);
+    const dates = async () => Object.fromEntries((await stored(S)).map(t => [t._id, t.deletedAt]).sort());
+    const asStored = Object.fromEntries(STORED.map(t => [t._id, t.deletedAt]).sort());
+    await ensureQueryIndexes();
+    assert.deepEqual(await dates(), asStored, 'the start changed a date');
     await pruneNow(S);
-    const rows = Object.fromEntries((await stored(S)).map(t => [t._id, t]));
-    const lowered = Object.keys(rows).filter(id => rows[id].deletedAt >= from && rows[id].deletedAt <= inHours(0)).sort();
-    assert.deepEqual(lowered, ['gone', 'marked', 'unmarked'], 'the dates that were lowered to now');
-    assert.deepEqual(STORED.map(t => rows[t._id].positionAt), STORED.map(t => t.positionAt), 'a place moved with its date');
-    assert.deepEqual(['passedon', 'passedbefore', 'past'].map(id => rows[id].deletedAt), [AHEAD, AHEAD, PAST], 'a date was changed that another clock gave, or that is not ahead');
-    await elapse(5, 'timestamps differ: the files made again are created after the date that was lowered');
-    const now = inHours(0);
-    for (const id of ['marked', 'unmarked']) await putAFile(S, `${id}.txt`, { author: self, createdAt: now, updatedAt: now });
-    await door.sync();
-    assert.deepEqual(sentPaths(S).filter(p => ['marked.txt', 'unmarked.txt', 'gone.txt'].includes(p)), ['gone.txt'],
-      'the member was sent a deletion that takes a new file');
+    assert.deepEqual(await dates(), asStored, 'the prune changed a date');
   });
 
   it('a prune before the next exchange leaves the new deletion, and the exchange sends it', async () => {

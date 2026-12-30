@@ -13,6 +13,10 @@
  *  3. **A leg that ended for another reason keeps its place**: it neither goes past a page the member refused nor falls back to the start.
  *  4. **A place the member does not know (`400`) is given up**, and the leg begins at the start at once: the member changed its release, and a place it
  *     refuses for ever would hide every deletion of its from then on.
+ *  5. **A place belongs to one space of the member.** Two networks can join one space here to two spaces of one member, and each of them is offered, and
+ *     read, every deletion.
+ *  6. **A push goes on only while the member's confirmation stands.** Without it the leg begins at the start: a confirmation given behind the kept place
+ *     would count for the deletions before it too, and the prune takes what every member has confirmed.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/every-deletion-is-offered-however-many-there-are-db.test.js
  */
@@ -21,24 +25,37 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build } from './_push-door.mjs';
-import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
+import { openPullDoor, PEER, PEER_AUTHOR, peerSide } from './_pull-door.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
 const S = 'manygone';
+/** Another space of the same member, which a second network joins to the same space here. */
+const OTHER = 'manygone-other';
+const SECOND_NET = 'manygone-second-net';
 const PAGE = 500;
 
-let door, BOUND;
+let door, BOUND, forgetMemberMarks;
 
 describe('every file deletion is offered to a member, however many there are', { skip }, () => {
   before(async () => {
-    door = await openPullDoor({ suite: 'manygone', spaces: [S], files: true });
+    // The member's side of the other space is there from the start, so that its routes answer as they do for the first one.
+    door = await openPullDoor({ suite: 'manygone', spaces: [S], extraSpaces: [peerSide(OTHER)], files: true });
     ({ MAX_TRANSFER_PAGES: BOUND } = await import('../../server/dist/sync/watermark.js'));
+    ({ forgetMemberMarks } = await import('../../server/dist/sync/receive-marks.js'));
   });
   after(async () => { await door?.close(); });
-  beforeEach(async () => { await door.reset(); });
+
+  const network = () => door.config().networks.find(n => n.id !== SECOND_NET && n.members.some(m => m.instanceId === PEER));
+  /** Join the other space of the member to the same space here, for the running case. */
+  function joinTheOther(t) {
+    const cfg = door.config();
+    cfg.networks.push({ ...structuredClone(network()), id: SECOND_NET, label: 'Second network', spaceMap: { [OTHER]: S } });
+    t.after(() => { cfg.networks = cfg.networks.filter(n => n.id !== SECOND_NET); });
+  }
 
   describe('the pull', () => {
+    beforeEach(async () => { await door.reset(); });
     /** A member with one page more than the bound. Each page is empty but the last, which deletes a file that is held here. */
     const LAST_PATH = 'behind-the-bound.txt';
     const serve = ({ refuseAt } = {}) => {
@@ -50,7 +67,7 @@ describe('every file deletion is offered to a member, however many there are', {
         res.json({ tombstones: [last()], nextCursor: null });
       };
     };
-    const last = () => ({ _id: 'last', spaceId: door.peerSide(S), path: LAST_PATH, deletedAt: '2026-08-01T00:00:00.000Z', issuer: PEER });
+    const last = () => ({ _id: 'last', spaceId: peerSide(S), path: LAST_PATH, deletedAt: '2026-08-01T00:00:00.000Z', issuer: PEER });
     const asked = () => door.state.fileTombstoneRequests.map(r => r.cursor);
     beforeEach(async () => {
       door.writeLocalFile(S, LAST_PATH, 'held here');
@@ -98,36 +115,90 @@ describe('every file deletion is offered to a member, however many there are', {
         assert.ok(!door.localFileExists(S, LAST_PATH), 'the member\'s deletion was not applied');
       }
     });
+
+    it('two spaces of one member are read each from its own place', async (t) => {
+      joinTheOther(t);
+      serve();
+      const paged = door.state.fileTombstoneGet;
+      door.state.fileTombstoneGet = (req, res) => { if (req.query.spaceId === OTHER) res.json({ tombstones: [], nextCursor: null }); else paged(req, res); };
+      const askedOf = (space) => door.state.fileTombstoneRequests.filter(r => r.spaceId === space).map(r => r.cursor);
+      await door.sync();
+      const start = askedOf(S)[0];
+      assert.equal(askedOf(S).length, BOUND, 'control: the first cycle does not stop at the bound');
+      assert.deepEqual(askedOf(OTHER), [start], 'the other space is not read from its start');
+      door.state.fileTombstoneRequests.length = 0;
+      await door.sync();
+      assert.deepEqual(askedOf(S), [`page-${BOUND + 1}`], 'the second cycle does not go on where the first one stopped');
+      assert.deepEqual(askedOf(OTHER), [start], 'the other space is not read from its start');
+    });
   });
 
   describe('the push', () => {
     const at = (i) => new Date(Date.UTC(2026, 7, 1, 0, 0, 0, i)).toISOString();
-    const sent = () => new Set(door.state.fileTombstonesReceived.map(t => t._id));
     const ownRows = (n) => Array.from({ length: n }, (_, i) => ({ _id: `own-${i}`, spaceId: S, path: `own/${i}.txt`, deletedAt: at(i), positionAt: at(i), rowSeq: 1, issuer: door.instanceId }));
 
     it('control: with fewer than the bound, every cycle offers all of them', async () => {
-      door.configure({ direction: 'both' });
+      await door.reset({ direction: 'both' });
       await door.coll(S, 'file_tombstones').insertMany(ownRows(3));
       for (const cycle of ['first', 'second']) {
         door.state.fileTombstonesReceived.length = 0;
         await door.sync();
-        assert.deepEqual([...sent()].sort(), ['own-0', 'own-1', 'own-2'], `the ${cycle} cycle does not offer every deletion`);
+        assert.deepEqual(door.state.fileTombstonesReceived.map(t => t._id).sort(), ['own-0', 'own-1', 'own-2'], `the ${cycle} cycle does not offer every deletion`);
       }
     });
 
-    it('the deletions behind the bound are offered in the next cycle', async () => {
-      door.configure({ direction: 'both' });
-      const all = BOUND * PAGE + 3;
-      for (let from = 0, rows = ownRows(all); from < all; from += 10_000) await door.coll(S, 'file_tombstones').insertMany(rows.slice(from, from + 10_000), { ordered: false });
-      // The member takes each page without storing it: what it does with a deletion is not what this case is about, and this many would take minutes.
-      door.state.fileTombstonePost = (req, res) => { res.json({ applied: req.body.tombstones.length }); };
-      await door.sync();
-      assert.equal(door.state.fileTombstonePosts.length, BOUND, 'control: the first cycle does not stop at the bound');
-      assert.ok(!sent().has(`own-${all - 1}`), 'control: the first cycle already sent the last deletion');
-      door.state.fileTombstonesReceived.length = 0;
-      await door.sync();
-      assert.deepEqual([...sent()].sort(), [`own-${all - 3}`, `own-${all - 2}`, `own-${all - 1}`], 'the second cycle does not go on where the first one stopped');
-      assert.equal(door.member().lastFileTombstoneAckedAt?.[S], at(all - 1));
+    describe('of more than the bound', () => {
+      /** How many deletions there are, and what the member was sent since the last look: the ids, by its space. */
+      let all, sentTo;
+      const confirmed = () => door.member().lastFileTombstoneAckedAt?.[S];
+
+      // Stored once for the three cases: they write nothing to the deletions. Each begins where the one before left no place kept.
+      before(async () => {
+        await door.reset({ direction: 'both' });
+        all = BOUND * PAGE + 3;
+        for (let from = 0, rows = ownRows(all); from < all; from += 10_000) await door.coll(S, 'file_tombstones').insertMany(rows.slice(from, from + 10_000), { ordered: false });
+      });
+
+      /** One cycle. The member takes a page without storing it, for that many would take minutes; a page for which `refuses` answers yes, it fails. */
+      async function cycle(refuses = () => false) {
+        sentTo = { [S]: [], [OTHER]: [] };
+        door.state.fileTombstonePost = (req, res) => {
+          const sent = sentTo[req.body.spaceId];
+          sent.push(...req.body.tombstones.map(t => t._id));
+          if (refuses(req.body.spaceId, sent.length)) res.status(500).json({ error: 'the member failed this page' });
+          else res.json({ applied: req.body.tombstones.length });
+        };
+        await door.sync();
+      }
+      const lastThree = () => [all - 3, all - 2, all - 1].map(i => `own-${i}`);
+
+      it('the deletions behind the bound are offered in the next cycle', async () => {
+        await cycle();
+        assert.equal(sentTo[S].length, BOUND * PAGE, 'control: the first cycle does not stop at the bound');
+        await cycle();
+        assert.deepEqual(sentTo[S], lastThree(), 'the second cycle does not go on where the first one stopped');
+        assert.equal(confirmed(), at(all - 1));
+      });
+
+      it('a member whose confirmation was forgotten is offered them from the first on, and confirms only what it was sent since', async () => {
+        await cycle();
+        assert.equal(sentTo[S].length, BOUND * PAGE, 'control: the first cycle does not stop at the bound');
+        assert.ok(forgetMemberMarks(network(), PEER, S), 'control: there was no confirmation to forget');
+        await cycle((_space, sent) => sent > PAGE);
+        assert.equal(sentTo[S][0], 'own-0', 'the member is not offered the first deletion');
+        assert.equal(confirmed(), at(PAGE - 1), 'the confirmation counts for deletions that the member was not sent since');
+      });
+
+      it('two spaces of one member are offered each every deletion', async (t) => {
+        joinTheOther(t);
+        const otherRefuses = (space) => space === OTHER;
+        await cycle(otherRefuses);
+        assert.equal(sentTo[S].length, BOUND * PAGE, 'control: the first cycle does not stop at the bound');
+        assert.equal(sentTo[OTHER][0], 'own-0', 'the other space is not offered the first deletion');
+        await cycle(otherRefuses);
+        assert.deepEqual(sentTo[S], lastThree(), 'the second cycle does not go on where the first one stopped');
+        assert.equal(sentTo[OTHER][0], 'own-0', 'the other space is not offered again what it refused');
+      });
     });
   });
 });
