@@ -8,8 +8,8 @@
  * refused by every writer in the same words. It is its own leaf module (it imports nothing of the server) so the shared record checks, which
  * the write planners reach, can ask it without joining the server's largest import cycle.
  *
- * It takes any text as `until`. Whether that is a clear date is asked where a caller states it (`stated-dates.ts`): the shared record checks also
- * judge an entry that was stored, or that a file states, with a date that is not clear, and such an entry is kept (Q-631).
+ * It takes any text but an empty one as `until`. Whether that is a clear date is asked where a caller states it (`stated-dates.ts`): the shared
+ * record checks also judge an entry that was stored, or that a file states, with a date that is not clear, and such an entry is kept (Q-631).
  */
 import type { ChronoEntry } from '../config/types.js';
 
@@ -54,7 +54,7 @@ export function parseRecurrence(
 
   let until: string | undefined;
   if (r['until'] !== undefined) {
-    if (typeof r['until'] !== 'string') {
+    if (typeof r['until'] !== 'string' || r['until'] === '') {
       return { ok: false, error: 'recurrence.until must be a date as text' };
     }
     until = r['until'];

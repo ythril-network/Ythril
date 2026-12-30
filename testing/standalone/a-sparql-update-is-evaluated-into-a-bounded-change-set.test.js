@@ -16,8 +16,8 @@
  * 5. **The query door is unchanged.** A query text that is an update is still `400 sparql_update_not_here`, and an update's algebra handed to
  *    the query runner (`runSparql`) is refused by its read-only context and writes nothing into its source.
  * 6. **One date is one statement.** A date of a chrono entry enters the change set as the literal of its standard form, so every part finds a
- *    date an earlier part inserted or removed, however each spelled it (Q-631). A date with no clear meaning, and the same predicate on
- *    another kind of record, stay as sent.
+ *    date an earlier part inserted or removed, however each spelled it (Q-631). A date with no clear meaning keeps its text, and the same
+ *    predicate on another kind of record stays as sent.
  *
  * ## Seen red
  *
@@ -192,7 +192,7 @@ describe('a SPARQL Update is evaluated into a bounded change set', () => {
       assert.deepEqual(got, { removed: [], inserted: ['startDate 2026-12-24', 'tag found'] });
     });
 
-    it('an unclear date, and the same predicate on another kind of record, stay as sent', async () => {
+    it('an unclear date keeps its text, and the same predicate on another kind of record stays as sent', async () => {
       const got = await datesOf([`INSERT DATA { <${ENTRY}> <${START}> "03/04/2026" . <${e('a')}> <${END}> "24.12.2026" }`]);
       assert.deepEqual(got, { removed: [], inserted: ['endDate 24.12.2026', 'startDate 03/04/2026'] });
     });

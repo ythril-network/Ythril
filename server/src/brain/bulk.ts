@@ -531,8 +531,8 @@ function prepareItems(
     // `W-22`: the recurrence rule, through the validator both single-record doors use.
     const rec = parseRecurrence(item['recurrence']);
     if (!rec.ok) { reject('chrono', i, item, rec.error); continue; }
-    // Q-631: only a clear date is stored. An `endsAt` that is no text is refused with the unclear ones, never dropped without a word.
-    const dates = turnDates({ startsAt, endsAt: item['endsAt'] ?? undefined, recurrence: rec.value });
+    // Q-631: only a clear date is stored. `endsAt` is judged as it was sent, so one that is no text is refused here, and `null` by `common`.
+    const dates = turnDates({ startsAt, endsAt: item['endsAt'], recurrence: rec.value });
     if (dates.unclear !== undefined) { reject('chrono', i, item, dates.unclear); continue; }
     const c = common('chrono', item, i);
     if (!c.ok) continue;
