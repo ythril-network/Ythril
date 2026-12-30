@@ -91,8 +91,9 @@ fact. See [Retry Safety](04-brain-api.md#retry-safety).
   Resolution is **schema > space**, matching `retention` and `suppressEmbeddings`. There is no per-record
   override: the meaning of a past date belongs to the kind of thing, not to one instance of it.
 
-  **Storing `overdue` is accepted and `status=overdue` finds it** — that filter returns both kinds, the
-  derivable ones and the ones somebody marked. It is still not worth setting: a stored `overdue` never
+  **Storing `overdue` is accepted, and a filter on `status: "overdue"` finds it.** With `deriveStatus: true` that
+  filter returns both kinds, the derivable ones and the ones somebody marked; without it, only the marked ones.
+  It is still not worth setting: a stored `overdue` never
   reverts, so an entry marked by hand stays overdue after you move its dates forward, where a derived one
   corrects itself. On a `"nothing"` type the filter returns only the stored ones, which is the same rule
   read consistently rather than a second behaviour.
@@ -127,7 +128,8 @@ the space refuses answers `400` and stores nothing, the chrono entry included ([
 An offset is not kept: `2026-12-25T00:30+01:00` is stored as `2026-12-24T23:30:00.000Z`, the same moment with another written day. When the
 day itself is what matters, send the day alone.
 
-A date without one clear meaning is a `400` that names the field and what to send, on every door that writes an entry:
+A date without one clear meaning is a `400` that names the field and what to send, on every door that writes an entry. A bulk write refuses
+that item alone, with the same words in `errors`, and names each date it stored in another form in `normalised`:
 
 | you send | why it is refused |
 |---|---|

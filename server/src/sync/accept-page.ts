@@ -36,7 +36,7 @@
  *     the divergent copy's `createdAt` and `updatedAt`: the fork holds what the other peer wrote, when it wrote it, and "now"
  *     would give it a fresh retention window and make two receivers store two documents under one derived fork id. It lands as
  *     an arrival (its own position); its embed jobs are queued after. A fork write that fails for the store's reasons fails the
- *     page (a push answers 500/503, a pull holds its watermark).
+ *     page (a push answers 500/503, a pull holds its watermark). Pages with versions of chrono entries take turns here (`sync/repeated-versions.ts`).
  *  6. **Report**: the forks dropped at their cap are named once per page (the sender moves past them), and every
  *     landed edge and link is checked for strict linkage — on every door (it was the single edge route's and the
  *     batch's links only).
@@ -73,7 +73,7 @@ import { rekeyedRow } from './local-only-fields.js';
 import { REPLICATED_FAMILIES, RECORD_TYPE_OF, familyOf, type PayloadKey, type ReplicatedFamily } from './replicated-families.js';
 import { readPageTombstones, readPushStored, readForkContext, deleteSupersededTombstones } from './push-reads.js';
 import { offerAgain } from './offered-again.js';
-import { dropRepeatedVersions, placesByContent } from './repeated-versions.js';
+import { dropRepeatedVersions, entriesTouched, inTurnOfVersions, placesByContent, versionsGone } from './repeated-versions.js';
 import { withArrivedDates } from '../brain/stated-dates.js';
 import { watchArrivals, recordedOf, sayRecorded, summarise, type ArrivalWatch, type RecordedSummary } from './arrival-recording.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
@@ -380,22 +380,26 @@ export async function acceptArrivingPage(
       }
       return notLanded;
     };
-    try {
+    const touched = entriesTouched(results.chrono.docs, results.chrono.verdicts);
+    const settleForks = async (): Promise<void> => {
       // The chrono entries that stay the entry while an arriving copy is set aside: its sender may have read past them (Q-631).
       const displaced = new Set(swaps.map(s => s.loserForkId));
-      const versions = forks.filter(f => f.key === 'chrono'), entryOf = (f: { doc: Arrived }): string => String(f.doc['forkOf']);
-      await offerAgain(spaceId, [...new Set(versions.filter(f => !displaced.has(f.doc._id)).map(entryOf))]);
-      const forkFailed = await writeForks(forks);
+      await offerAgain(spaceId, [...new Set(forks.filter(f => f.key === 'chrono' && !displaced.has(f.doc._id)).map(f => String(f.doc['forkOf'])))]);
+      // A version the plan found stored for the content a swap displaces is written again when another page removed it since: the entry was what still said it.
+      const planned = new Set(forks.map(f => f.doc._id));
+      const gone = await versionsGone(spaceId, swaps.flatMap(s => (s.key === 'chrono' && s.loserForkId !== undefined && !planned.has(s.loserForkId) ? [s.loserForkId] : [])));
+      const again = swaps.flatMap(s => (s.loserForkId === undefined || !gone.has(s.loserForkId) ? []
+        : [{ key: s.key, index: s.index, doc: rekeyedRow(s.stored, { _id: s.loserForkId, forkOf: s.doc._id, forkAt: s.doc.seq }) as unknown as Arrived }]));
+      const forkFailed = await writeForks([...forks, ...again]);
       // The parent swaps, AFTER every fork (Q-324): a swap whose loser fork did not land is not made, so the displaced text is never stored nowhere.
       const refusedSwaps = await landSwaps(spaceId, swaps.filter(s => s.loserForkId === undefined || !forkFailed.has(`${s.key}:${s.loserForkId}`)), results, landed, record, watches, { peer, deliveredBy });
       // A swap the store could not take for a reason of the record (a unique index another record holds, a body moved meanwhile) keeps today's outcome:
       // the arriving copy is kept as a fork under the id ITS body derives, so both texts are stored. Named once per page below.
       if (refusedSwaps.length > 0) await writeForks(refusedSwaps);
-      // From the verdicts and not from what landed, so that a page sent again after a failure here asks again; and from what was set aside, because a copy
-      // that a newer entry overtook is told `skipped` and has left the content it won against as an open version.
-      const { docs, verdicts } = results.chrono;
-      const brought = docs.flatMap((d, i) => (d?.forkOf ?? (verdicts[i] === 'forked' ? d?._id : undefined)) ?? []);
-      await dropRepeatedVersions(spaceId, [...new Set([...versions.map(entryOf), ...brought])]);
+      await dropRepeatedVersions(spaceId, touched);
+    };
+    try {
+      await (touched.length === 0 ? settleForks() : inTurnOfVersions(spaceId, settleForks));
     } finally {
       // Said once for the page, whatever the forks did: what landed is stored, and an operator is told what it carried.
       say();

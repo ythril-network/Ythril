@@ -33,13 +33,20 @@
  *
  * No tombstone: nothing goes that is not still said here, and each member does it for itself. A redacted version is left alone and takes its place,
  * because a member that still holds its full text would bring it back.
+ *
+ * ## Two pages at one moment
+ *
+ * What still says a content is the entry or another open version, and a second page may be about to replace that entry, relying on the very version
+ * that is removed here. The content would be stored nowhere. So the pages of a space take turns ({@link inTurnOfVersions}) from the first copy they set
+ * aside to the last version they remove, and each looks again at the versions its plan relied on ({@link versionsGone}).
  */
 import { col, asFilter } from '../db/mongo.js';
 import { readRowsById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { turnDates } from '../brain/stated-dates.js';
-import { authoredContentHash, bodyProjectionOf } from './authored-content.js';
-import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type PlacesByContent } from './upsert-plan.js';
+import { contentOf } from '../brain/stated-dates.js';
+import { keyedLock } from '../util/keyed-lock.js';
+import { bodyProjectionOf } from './authored-content.js';
+import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type ArrivalVerdict, type PlacesByContent } from './upsert-plan.js';
 
 type Row = Record<string, unknown> & ArrivalDoc;
 const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
@@ -47,6 +54,11 @@ const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
 const MOST_CONTENTS = MAX_FORKS_PER_RECORD + 2;
 /** The most open versions an entry has for the time of one page: beside each content a second copy of what it says. */
 const MOST_VERSIONS = MOST_CONTENTS + MOST_CONTENTS;
+
+const turns = keyedLock();
+
+/** Run `act` while no other page of the space sets copies aside, replaces an entry by an arriving copy or removes repeated versions. Never nested. */
+export const inTurnOfVersions = <T>(spaceId: string, act: () => Promise<T>): Promise<T> => turns.run(spaceId, act);
 
 /** What a row says that can be compared with nothing: no other row says it. */
 const itsOwn = (id: string): string => `only ${id}`;
@@ -58,7 +70,7 @@ const itsOwn = (id: string): string => `only ${id}`;
 function saidBy(row: ArrivalDoc): string {
   const at = row.forkOf === undefined ? row.seq : row.forkAt;
   if (typeof at !== 'number' || row.contentRedacted === true) return itsOwn(row._id);
-  return forkIdFor(row.forkOf ?? row._id, at, authoredContentHash('chrono', turnDates(row as Row).entry).text);
+  return forkIdFor(row.forkOf ?? row._id, at, contentOf('chrono', row as Row).text);
 }
 
 const chrono = (spaceId: string) => col<Row>(spaceCollection(spaceId, 'chrono'));
@@ -103,6 +115,27 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
       return [...contents, says].filter(content => content !== byEntry).length <= MAX_FORKS_PER_RECORD;
     },
   };
+}
+
+/**
+ * The entries whose open versions a page may leave with one content twice: those it brought a version of or set a copy of aside. By the verdicts and not
+ * by what landed, so that a page sent again after a failure asks again; and by a copy that came with a newer one of its entry, because it can have left
+ * the content it won against as an open version, whatever its verdict is now.
+ */
+export function entriesTouched(docs: ReadonlyArray<ArrivalDoc | undefined>, verdicts: readonly ArrivalVerdict[]): string[] {
+  const copies = new Map<string, number>();
+  for (const doc of docs) if (doc !== undefined) copies.set(doc._id, (copies.get(doc._id) ?? 0) + 1);
+  return [...new Set(docs.flatMap((doc, i) => {
+    if (doc === undefined) return [];
+    return doc.forkOf ?? (verdicts[i] === 'forked' || copies.get(doc._id)! > 1 ? doc._id : []);
+  }))];
+}
+
+/** Those of the open versions `ids` that are not stored any more. */
+export async function versionsGone(spaceId: string, ids: readonly string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const held = new Set((await readRowsById<Row>(spaceCollection(spaceId, 'chrono'), ids, { _id: 1 })).map(row => row._id));
+  return new Set(ids.filter(id => !held.has(id)));
 }
 
 /** Remove what is said twice under the entries `ids`, by the rule above. */

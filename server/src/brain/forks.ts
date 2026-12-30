@@ -78,7 +78,7 @@ import type { AuditChange } from '../audit/audit-changes.js';
 import { convertedOpNow, ownedUnitsNow } from '../spaces/schema-stamp.js';
 import { landedEraOf } from './unit-stamp-on-touch.js';
 import { convertedSetOf } from './converted-values.js';
-import { turnedDatesOf } from './stated-dates.js';
+import { contentOf, turnedDatesOf } from './stated-dates.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 
 export { MAX_FORKS_PER_RECORD, ForkRowReadOnly, ForkCapRefusal };
@@ -539,7 +539,7 @@ function keptBy(kind: ForkKind, mark: ResolvedElsewhereEntry, fork: Version, par
   const author = (parent['author'] as { instanceId?: string } | undefined)?.instanceId;
   if (author !== mark.by || typeof parent.seq !== 'number' || typeof fork.seq !== 'number' || parent.seq <= fork.seq) return 'not yet known';
   const family = rowOf(kind).family;
-  return bodiesDiffer(authoredContentHash(family, parent), authoredContentHash(family, fork)) ? 'original' : 'this version';
+  return bodiesDiffer(contentOf(family, parent), contentOf(family, fork)) ? 'original' : 'this version';
 }
 
 /** How many edges and links point at each fork id of one kind: one read per collection for the page, never one per row. */
@@ -716,7 +716,7 @@ export interface ForkResolution {
   parent: Record<string, unknown> | null;
   edgesRepointed: number;
   linksRepointed: number;
-  /** Forks of the same body under another id (a legacy fact fork beside a body-derived one), removed with it. */
+  /** Forks of the same body under another id (a legacy fact fork beside a body-derived one, a chrono fork with a date in another text), removed with it. */
   siblingsRemoved: string[];
 }
 
@@ -726,7 +726,8 @@ interface ResolveAudit { resolution: ForkResolution; marks: ResolvedElsewhereEnt
 /**
  * The audit entry's `changes` for a resolve, built EXPLICITLY from the resolution (R12): the diff of before and after snapshots records nothing for a
  * resolve (`kind`, `keep` and `parentId` are equal in both, and the bodies are objects). `keep: 'parent'` discards content permanently and this row is
- * then the only place it survives, so both bodies are recorded. Handed to both doors.
+ * then the only place it survives, so both bodies are recorded. A kept version of a chrono entry stands there with its dates as they were sent, because
+ * the record it became holds them in the standard form (Q-631). Handed to both doors.
  */
 export function forkResolveAuditEntry({ resolution, marks, kept, discarded }: ResolveAudit): AuditChange[] {
   return [
@@ -806,9 +807,9 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   if (!written) throw new ForkRefusal(409, `the parent '${peerText(parentId)}' of ${word.toLowerCase()} fork '${peerText(forkId)}' changed while it was being resolved; list again`);
 
   // ── 2. Siblings of the same body, what named the forks, and the forks behind tombstones issued here ─────────────────────────────────────
-  const forkHash = authoredContentHash(family, fork).hash;
+  const forkHash = contentOf(family, fork).hash;
   const siblings = (await coll.find(asFilter<{ _id: string }>({ forkOf: parentId, _id: { $ne: forkId } }), { projection: NEVER_RETURNED_PROJECTION }).toArray() as Array<Record<string, unknown> & { _id: string; seq?: number }>)
-    .filter(s => authoredContentHash(family, s).hash === forkHash);
+    .filter(s => contentOf(family, s).hash === forkHash);
   const gone = [fork, ...siblings];
   const before = await referencesTo(spaceId, kind, gone.map(g => g._id));
   const now = new Date().toISOString();
