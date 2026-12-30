@@ -25,7 +25,8 @@
  *   That one goes only where its place is needed: where the open versions say more than the entry may have beside it.
  * - **Places are counted by content**, here and in the plan of a page that can pass the limit ({@link placesByContent}): what the entry or another
  *   version says takes none. So for the time of a page an entry can have more rows than places. It keeps one content more than ten when it has moved on
- *   from one that is open beside it, because nothing else says that one here any more; and what is open already is never refused.
+ *   from one that is open beside it, because nothing else says that one here any more; and what is open already is not refused. One more stays where a
+ *   newer entry overtakes the copy that a content was set aside for, and none beyond that one ({@link MOST_CONTENTS}).
  *
  * Removed after a page that set a copy aside or brought an open version, and never by the pass over the stored dates: what was open before the upgrade
  * stays open until somebody decides, and a member whose entry has moved on meanwhile would keep what another one removed.
@@ -42,8 +43,8 @@ import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type PlacesByContent 
 
 type Row = Record<string, unknown> & ArrivalDoc;
 const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
-/** The most contents an entry has open: each it may have, and one it moved on from. */
-const MOST_CONTENTS = MAX_FORKS_PER_RECORD + 1;
+/** The most contents an entry has open: each it may have, one it moved on from, and one set aside for a copy that a newer entry then overtook. */
+const MOST_CONTENTS = MAX_FORKS_PER_RECORD + 2;
 /** The most open versions an entry has for the time of one page: beside each content a second copy of what it says. */
 const MOST_VERSIONS = MOST_CONTENTS + MOST_CONTENTS;
 
@@ -95,8 +96,9 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
       const contents = new Set(held.values());
       const says = saidBy(fork);
       const next = entryAfter && saidBy(entryAfter);
-      // A copy that becomes the entry and is open already gives up its place to the content it sets aside.
-      if (contents.has(says) || (next !== undefined && contents.has(next))) return true;
+      // A copy that becomes the entry and is open already gives up its place to the content it sets aside. Overtaken by a newer entry it never becomes the
+      // entry and keeps its place: so only while there is one to spare.
+      if (contents.has(says) || (next !== undefined && contents.has(next) && contents.size < MOST_CONTENTS)) return true;
       const byEntry = next ?? entries.get(fork.forkOf!);
       return [...contents, says].filter(content => content !== byEntry).length <= MAX_FORKS_PER_RECORD;
     },
