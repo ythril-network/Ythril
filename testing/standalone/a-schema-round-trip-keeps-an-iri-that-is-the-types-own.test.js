@@ -31,7 +31,7 @@ const { schemaGraph } = await import('../../server/dist/rdf/schema-owl-shacl.js'
 const { schemaFromRdf } = await import('../../server/dist/rdf/schema-from-rdf.js');
 const { addressNames } = await import('../../server/dist/rdf/term-reverse.js');
 const { termClashes } = await import('../../server/dist/rdf/term-iri.js');
-const drafts = await import('../../server/dist/rdf/schema-from-rdf-drafts.js');
+const { ClassLines, INHERITED_FROM_MAX } = await import('../../server/dist/rdf/schema-from-rdf-class-lines.js');
 const { Store } = await import('../../server/dist/rdf/schema-from-rdf-store.js');
 const { typeRelationIssues } = await import('../../schema/dist/internal.js');
 
@@ -46,6 +46,17 @@ const iri = (value) => ({ kind: 'iri', value });
 /** The schema export of `m` read back into an empty space with the same names. */
 function schemaBack(m) {
   return schemaFromRdf(schemaGraph(m, FP).quads, { from: ['declared', 'shacl'], mode: 'generate', names: addressNames({ rdf }) });
+}
+
+/** What the statements `quads` make a class inherit from, by the class's address: how many classes, whether one is among them, and whether the walk was cut. */
+function inheritedBy(quads) {
+  const store = new Store();
+  for (const q of quads) store.add(q);
+  const lines = new ClassLines(store);
+  return (address) => {
+    const held = lines.above(store.node(iri(address)));
+    return { size: held.size, cut: held.cut, has: (other) => held.has(store.node(iri(other))) };
+  };
 }
 
 /** `m` is a schema a space holds: no relation issue, no term clash. */
@@ -120,16 +131,15 @@ describe('L4-2 the classes a class inherits from are a bounded walk', () => {
 
   // L5-5: a time bound on the walk, and the whole chain read class by class: one `it`, since a second over the same chain would fail with the first or not at all.
   it('a chain of classes gives each class at most the bound, and its nearest ancestors; a walk that stopped at the bound says so', { timeout: 30_000 }, () => {
-    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
-    assert.equal(typeof INHERITED_FROM_MAX, 'number', 'INHERITED_FROM_MAX is not exported by schema-from-rdf-drafts: the walk has no bound');
-    const ctx = { store: new Store(chain) };
+    assert.equal(typeof INHERITED_FROM_MAX, 'number', 'INHERITED_FROM_MAX is not exported by schema-from-rdf-class-lines: the walk has no bound');
+    const above = inheritedBy(chain);
     let total = 0;
     for (let i = 0; i < DEPTH; i++) {
-      const held = classesInheritedFrom(ctx, cls(i));
+      const held = above(cls(i));
       total += held.size;
       assert.ok(held.size <= INHERITED_FROM_MAX, `C${i} inherits from ${held.size} classes, past the bound ${INHERITED_FROM_MAX}`);
       assert.ok(held.has(cls(i + 1)), `C${i} does not inherit from its parent`);
-      assert.equal(inheritedFromWasCut(held), DEPTH - i > INHERITED_FROM_MAX, `C${i}: the walk's cut is not said exactly`);
+      assert.equal(held.cut, DEPTH - i > INHERITED_FROM_MAX, `C${i}: the walk's cut is not said exactly`);
     }
     assert.ok(total <= DEPTH * INHERITED_FROM_MAX, `${total} classes inherited from in all, past ${DEPTH} times the bound`);
   });
@@ -140,21 +150,19 @@ describe('L5-1 a class whose parent has many equivalents', () => {
   const c = (name) => `https://ext.example.org/f/${name}`;
 
   it('300 equivalents of one parent give an answer of at most the bound, and the walk says it stopped', { timeout: 30_000 }, () => {
-    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
     const quads = [{ subject: iri(c('Child')), predicate: iri(`${RDFS}subClassOf`), object: iri(c('Parent')) }];
     for (let i = 0; i < 300; i++) quads.push({ subject: iri(c('Parent')), predicate: iri(OWL_EQ), object: iri(c(`E${i}`)) });
-    const held = classesInheritedFrom({ store: new Store(quads) }, c('Child'));
+    const held = inheritedBy(quads)(c('Child'));
     assert.ok(held.size <= INHERITED_FROM_MAX, `inherits from ${held.size} classes, past the bound ${INHERITED_FROM_MAX}`);
     assert.ok(held.has(c('Parent')), 'the parent is not inherited from');
-    assert.equal(inheritedFromWasCut(held), true, 'the cut is not said');
+    assert.equal(held.cut, true, 'the cut is not said');
   });
 
   it('a class with 256 ancestors exactly is no cut', { timeout: 30_000 }, () => {
-    const { classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX } = drafts;
     const quads = Array.from({ length: INHERITED_FROM_MAX }, (_, i) => ({ subject: iri(c('Child')), predicate: iri(`${RDFS}subClassOf`), object: iri(c(`P${i}`)) }));
-    const held = classesInheritedFrom({ store: new Store(quads) }, c('Child'));
+    const held = inheritedBy(quads)(c('Child'));
     assert.equal(held.size, INHERITED_FROM_MAX);
-    assert.equal(inheritedFromWasCut(held), false);
+    assert.equal(held.cut, false);
   });
 });
 

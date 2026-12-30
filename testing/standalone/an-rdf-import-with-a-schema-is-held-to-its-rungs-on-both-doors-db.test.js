@@ -9,7 +9,9 @@
  * - A networked space answers 409 `schema_rdf_networked` carrying the proposed types; its dry run answers 200 and writes nothing (5, 17).
  * - `from` without `schema` is refused 400 `rdf_import_bad_param` (15); `from: data` is held to the same `schema: write` rung (23, Q-755).
  * - REST without the second factor is refused when `schema` is set, and passes as today when it is not (18).
- * - More schema statements than the bound answer 413 before the mapping runs (20).
+ * - More schema statements than the bound answer 413 before the mapping runs (20), and schema statements that take more reading than the reader's
+ *   bound answer 413 on both doors, a dry run too: no type, no record and no import is left behind. A few statements with long addresses answer the same,
+ *   before the mapping runs.
  * - Nothing a refused call names is stored.
  *
  * Run: node --test testing/standalone/an-rdf-import-with-a-schema-is-held-to-its-rungs-on-both-doors-db.test.js (server build and the test MongoDB)
@@ -17,7 +19,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openRdfImportSchemaDoors, spaceWith, baseOf, fileOf } from './_rdf-import-schema-doors.mjs';
+import { openRdfImportSchemaDoors, spaceWith, baseOf, fileOf, dataFile, longAddresses, overTheShortRoom, SHORT_ROOM } from './_rdf-import-schema-doors.mjs';
 
 const skip = await mongoSkipReason();
 const STRICT = { validationMode: 'strict' };
@@ -136,5 +138,35 @@ describe('an RDF import with a schema is held to its rungs on both doors (real r
     } finally { act.setRdfImportKnobsForTest(null); schemaAct.setSchemaRdfImportKnobsForTest(null); }
     assert.deepEqual(d.heldTypes(BOUND), {});
     assert.deepEqual(d.actsOf(BOUND), []);
+  });
+
+  it('a few schema statements with long addresses answer 413 before the mapping runs, on both doors', async () => {
+    let mapped = 0;
+    act.setRdfImportKnobsForTest({ schemaMaxReads: SHORT_ROOM });
+    schemaAct.setSchemaRdfImportKnobsForTest({ hooks: { beforeMapping: () => { mapped += 1; } } });
+    try {
+      const answers = await d.importBoth(tokens.writer.key, BOUND, longAddresses(), { schema: 'expand', dryRun: true });
+      await refusedOnBoth(answers, BOUND, 'long addresses', { status: 413, code: 'rdf_bound_exceeded', text: /split/i });
+      for (const [door, a] of Object.entries(answers)) assert.deepEqual([a.body?.bound, a.body?.limit], ['schemaRdfMaxReads', SHORT_ROOM], `${door}: ${a.text.slice(0, 300)}`);
+      assert.equal(mapped, 0, 'every statement was held and handed to the mapping');
+    } finally { act.setRdfImportKnobsForTest(null); schemaAct.setSchemaRdfImportKnobsForTest(null); }
+  });
+
+  it('schema statements over the reading bound answer 413, a dry run too, on both doors, and nothing of the data is stored', async () => {
+    const file = dataFile() + overTheShortRoom();
+    let mapped = 0;
+    act.setRdfImportKnobsForTest({ schemaMaxReads: SHORT_ROOM });
+    schemaAct.setSchemaRdfImportKnobsForTest({ hooks: { beforeMapping: () => { mapped += 1; } } });
+    try {
+      for (const dryRun of [true, false]) {
+        mapped = 0;
+        const answers = await d.importBoth(tokens.writer.key, BOUND, file, { schema: 'expand', dryRun });
+        // In the words the bound has when the statements are not even taken in: an import that is refused imports nothing, whichever part refused it.
+        await refusedOnBoth(answers, BOUND, `dryRun ${dryRun}`, { status: 413, code: 'rdf_bound_exceeded', text: /split.*; nothing was imported/i });
+        for (const [door, a] of Object.entries(answers)) assert.deepEqual([a.body?.bound, a.body?.limit], ['schemaRdfMaxReads', SHORT_ROOM], `${door}, dryRun ${dryRun}: ${a.text.slice(0, 300)}`);
+        assert.ok(mapped >= Object.keys(answers).length, `dryRun ${dryRun}: fixture: the statements alone passed the room, so the mapping ran ${mapped} times`);
+        assert.deepEqual(d.actsOf(BOUND), [], `dryRun ${dryRun}: an import was left behind`);
+      }
+    } finally { act.setRdfImportKnobsForTest(null); schemaAct.setSchemaRdfImportKnobsForTest(null); }
   });
 });

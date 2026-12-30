@@ -103,6 +103,19 @@ describe('expand', () => {
     assert.ok(answer.changes.every(c => c.change === 'add-type' || c.change === 'add-property'), 'expand changed a stored value');
   });
 
+  for (const [predicate, field] of [['rdfs:subClassOf', 'subTypeOf'], ['owl:equivalentClass', 'equivalentTo'], ['owl:disjointWith', 'disjointWith']]) {
+    it(`names a stored type's ${field} the file states differently, and counts none of its statements as taken`, () => {
+      const file = [...['A', 'B', 'C'].map(n => Q(ex(n), 'rdf:type', 'owl:Class')), Q(ex('A'), predicate, ex('B')), Q(ex('A'), predicate, ex('C'))];
+      const was = { entity: { A: { iri: ex('A'), [field]: ['B'] }, B: { iri: ex('B') }, C: { iri: ex('C') } }, fact: {}, chrono: {}, edge: {} };
+      const answer = read(file, { from: ['declared'], mode: 'expand', stored: deepFreeze(clone(was)) });
+      assert.deepEqual(answer.refusals, []);
+      assert.deepEqual(answer.typeSchemas, was);
+      const about = (entries) => entries.filter(e => e.constraint === predicate).map(e => [e.object, e.why, e.where.type]);
+      assert.deepEqual(about(answer.taken), [], 'a statement that set nothing is counted as taken');
+      assert.deepEqual(about(answer.notTaken).sort(), [[ex('B'), 'kept-as-stored', 'A'], [ex('C'), 'kept-as-stored', 'A']]);
+    });
+  }
+
   it('lists the additions as rows and nothing else', () => {
     const answer = read(FILE, { mode: 'expand', stored: stored() });
     const added = answer.changes.map(c => `${c.change} ${c.kind}:${c.type}${c.prop ? `.${c.prop}` : ''}`);

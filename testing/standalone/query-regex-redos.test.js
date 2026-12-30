@@ -55,6 +55,58 @@ describe('hasReDoSRisk — shared heuristic', () => {
       assert.equal(hasReDoSRisk(p), false);
     });
   }
+
+  /** What a pattern is refused for, written as two expressions: a repeated group that ends in a repeat, or that holds an alternation. */
+  const REFUSED = [/\((?:\?:)?(?![-/:](?![?*{]))([^)]*[+*])\)([+*?]|\{)/, /\([^)]*\|[^)]*\)([+*?]|\{)/];
+  const isRefused = (p) => REFUSED.some(shape => shape.test(p));
+
+  it('every short text is judged by those two rules', () => {
+    const CHARACTERS = ['(', ')', '+', '*', '?', '{', '|', '-', '/', ':', 'a'];
+    const wrong = [];
+    let refused = 0;
+    const judge = (text, left) => {
+      const expected = isRefused(text);
+      if (expected) refused++;
+      if (hasReDoSRisk(text) !== expected) wrong.push(text);
+      if (left > 0) for (const c of CHARACTERS) judge(text + c, left - 1);
+    };
+    judge('', 4);
+    // A group needs more characters than that: what may stand first in it (a separator, and a repeat of the separator) shows with five after its start.
+    for (const start of ['(', '(?:']) for (const first of ['-', '/', ':', 'a', '?', '|']) judge(start + first, 4);
+    assert.ok(refused > 100, `fixture: only ${refused} of the texts are refused`);
+    assert.deepEqual(wrong.slice(0, 10), []);
+  });
+
+  /** A pattern that hands out one character at a time and counts them; `whole` counts how often it was asked for all of it, for work nobody can count. */
+  class CountedPattern {
+    #text;
+    reads = 0;
+    whole = 0;
+    constructor(text) { this.#text = text; }
+    get length() { return this.#text.length; }
+    charAt(at) { this.reads++; return this.#text.charAt(at); }
+    toString() { this.whole++; return this.#text; }
+  }
+
+  it('a pattern is read a few times over, whatever it holds: a schema has many, and each door asks this of every one', () => {
+    const PARTS = ['a', '[a-z0-9]', '\\d', '(', ')', '+', '-', '*', '?', '{2}', '(?:', '/', ':', '|', '.'];
+    let seed = 7;
+    const next = (below) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % below; };
+    let readWhole = 0;
+    for (let n = 0; n < 500; n++) {
+      // The first parts alone, then more of them with each pattern: so many are read to their end.
+      const parts = PARTS.slice(0, 1 + (n % PARTS.length));
+      let text = '';
+      while (text.length < MAX_PATTERN_LENGTH) text += parts[next(parts.length)];
+      text = text.slice(0, MAX_PATTERN_LENGTH);
+      const pattern = new CountedPattern(text);
+      assert.equal(hasReDoSRisk(pattern), isRefused(text), `another answer for ${text}`);
+      assert.equal(pattern.whole, 0, 'the pattern was handed on whole, and what that costs is not counted');
+      assert.ok(pattern.reads <= 4 * MAX_PATTERN_LENGTH, `${pattern.reads} characters read of a pattern of ${MAX_PATTERN_LENGTH}`);
+      if (pattern.reads >= MAX_PATTERN_LENGTH) readWhole++;
+    }
+    assert.ok(readWhole > 100, `fixture: only ${readWhole} patterns were read to their end`);
+  });
 });
 
 describe('the caller filter check — $regex (rejected before any db access)', () => {

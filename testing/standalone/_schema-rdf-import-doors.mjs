@@ -11,7 +11,7 @@
  * - Both answer `{ space, mode, from, format, dryRun, written, version, typeSchemas, changes, taken, notTaken, counts }` on success (MCP as
  *   `structuredContent`), and a refusal as `{ error, code, ... }` (MCP: the error result, its text ending `(<code>)`, its body as structured
  *   content where the tool carries the status).
- * - The act's test knobs: `setSchemaRdfImportKnobsForTest({ bodyMaxBytes, uploadIdleMs, maxQuads, entriesNamedMax, hooks })` in
+ * - The act's test knobs: `setSchemaRdfImportKnobsForTest({ bodyMaxBytes, uploadIdleMs, maxQuads, maxReads, entriesNamedMax, hooks })` in
  *   `server/dist/spaces/schema-rdf-import-act.js`.
  */
 import zlib from 'node:zlib';
@@ -40,6 +40,33 @@ export function mcpCode(a) {
   if (typeof a.structured?.code === 'string') return a.structured.code;
   return a.text.match(/\(([a-z][a-z0-9_]*)\)\s*$/)?.[1] ?? null;
 }
+
+/** The room the short files below pass, in the reader's count: a knob of the acts (`maxReads`, `schemaMaxReads`) sets it, so each file stays small. */
+export const SHORT_ROOM = 1_000_000;
+
+const SHARING_TYPES = 60;
+const SHARED_TEXT = 4_000;
+/**
+ * A schema in Turtle whose statements fit into {@link SHORT_ROOM} many times over and whose types do not: they share one property with a default value of
+ * some thousand characters, and each type holds it.
+ */
+export const overTheShortRoom = () => [
+  '@prefix sh:<http://www.w3.org/ns/shacl#> .',
+  '@prefix owl: <http://www.w3.org/2002/07/owl#> .',
+  '@prefix ex: <http://shapes.example/> .',
+  `_:shared sh:path ex:size ; sh:defaultValue "${'x'.repeat(SHARED_TEXT)}" .`,
+  ...Array.from({ length: SHARING_TYPES }, (_, n) => `ex:T${n} a owl:Class . ex:T${n}Shape a sh:NodeShape ; sh:targetClass ex:T${n} ; sh:property _:shared .`),
+  '',
+].join('\n');
+
+const LONG_PREFIX = 15_000;
+/** A schema in Turtle of a few thousand characters whose addresses hold more than {@link SHORT_ROOM} together: each class lies under one long prefix. */
+export const longAddresses = () => [
+  `@prefix long: <http://shapes.example/${'a'.repeat(LONG_PREFIX)}/> .`,
+  '@prefix owl: <http://www.w3.org/2002/07/owl#> .',
+  ...Array.from({ length: Math.ceil(1.5 * SHORT_ROOM / LONG_PREFIX) }, (_, n) => `long:Class${n} a owl:Class .`),
+  '',
+].join('\n');
 
 /** A network carrying `spaces`, with one peer member: a schema change of a space in it is the network's to vote on. */
 export const networkOf = (id, spaces) => ({
