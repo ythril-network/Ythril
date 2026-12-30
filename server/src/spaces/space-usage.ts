@@ -19,7 +19,7 @@
  * never held a file uses no files), and anything else that fails is incompleteness with a reason. This carries
  * that through, per space, so both doors report a total or a floor and never one disguised as the other.
  */
-import { measureFilesBySpace, measureUsageWithSpaces, LISTING_USAGE_MAX_AGE_MS, type FilesBySpace, type UsageGiB } from '../quota/quota.js';
+import { measureFilesBySpace, measureUsageWithSpaces, unreadPaths, LISTING_USAGE_MAX_AGE_MS, type FilesBySpace, type UsageGiB } from '../quota/quota.js';
 
 const GiB = 1024 ** 3;
 
@@ -92,14 +92,7 @@ function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[]): Map<
   const out = new Map<string, SpaceUsage>();
   for (const id of spaceIds) {
     const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
-    const unreadable = [...measured.unreadableOutside, ...own.unreadable];
-    out.set(id, {
-      usageGiB: own.bytes / GiB,
-      // Summarised with the COUNT kept: an unreadable tree can produce thousands of entries, and neither an
-      // API response nor a log line is a place to put them. The count is what an operator acts on and the
-      // first path is what they act on it with.
-      incomplete: unreadable.length > 0 ? [`${unreadable.length} path(s) unreadable, first: ${unreadable[0]}`] : [],
-    });
+    out.set(id, { usageGiB: own.bytes / GiB, incomplete: unreadPaths([...measured.unreadableOutside, ...own.unreadable]) });
   }
   return out;
 }
