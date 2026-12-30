@@ -237,7 +237,7 @@ describe('If-Match — both meta-writing routes check it, and check it FIRST', (
     // leave a backup of a change that never happened.
     const checkAt = src.indexOf("checkMetaPrecondition(req.get('If-Match'), space.meta?.version ?? 0)",
       src.indexOf("spacesRouter.put('/:id/schema'"));
-    const backupAt = src.indexOf('backup of the previous schema', src.indexOf("spacesRouter.put('/:id/schema'"));
+    const backupAt = src.indexOf('`_schema-backup-', src.indexOf("spacesRouter.put('/:id/schema'"));
     assert.ok(checkAt > 0, 'the schema route should check the precondition');
     assert.ok(backupAt > 0, 'expected the schema-backup step to still exist');
     assert.ok(checkAt < backupAt, 'the precondition must be evaluated before the backup is written');
