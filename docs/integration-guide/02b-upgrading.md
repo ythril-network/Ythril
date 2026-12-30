@@ -551,6 +551,20 @@ arguments that are not an object) is now a row, and so is a refused act. A write
 its space. Expect more rows with a `4xx` or `5xx` status in the log, and none with a change list; nothing already stored
 changes, and a rollback only stops writing them.
 
+**Coming from 4.x to 7.0, start your data once on the latest 6.5 release first.** That start turns the link lists of 4.x into link records;
+since 7.0 no start does ([Links API → Data from before 5.0](04g-links-api.md#data-from-before-50)).
+
+### A backup or an export from before 5.0
+
+A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
+data. Load it on an instance of the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
+A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
+
+If a 5.x or 6.x instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
+If that instance is gone and it showed the connections of every space, restore the backup on the latest 6.5 release, start that server
+once more, and make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
+The refusal was tested with backups in today's form that were changed to the old one, not with one that a 4.x server wrote.
+
 ## Rolling Back
 
 **Nothing but `config.json.pre-6.0` brings the proxies back, and that copy exists only if the upgrade converted proxies.** A rollback to 5.6.x does not need it: the 6.0 `config.json` is read by 5.6, which keeps the keys it does not know (the next section). A 5.x build does not read

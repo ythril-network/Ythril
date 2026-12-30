@@ -45,6 +45,9 @@ import { log } from '../util/log.js';
 export const OLD_SUFFIX = '_memories';
 export const NEW_SUFFIX = '_facts';
 
+/** Where a person who has facts in both finds how to bring them together; every line that names such a space ends with it. */
+export const MERGE_STEPS_AT = 'The steps that keep the links are in docs/integration-guide/04g-links-api.md, "Facts in two collections".';
+
 export interface RenameOutcome {
   renamed: string[];
   skipped: string[];
@@ -71,7 +74,7 @@ export async function renameMemoriesToFacts(): Promise<RenameOutcome> {
       out.conflicts.push(from);
       log.warn(`Rename skipped: both ${from} (${oldCount} documents) and ${to} exist. `
         + 'A previous migration did not finish, or one was created by hand. Merge them and remove '
-        + `${from} — this instance is serving ${to} and cannot see the other.`);
+        + `${from} — this instance is serving ${to} and cannot see the other. ${MERGE_STEPS_AT}`);
       continue;
     }
 

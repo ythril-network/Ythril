@@ -139,16 +139,6 @@ Three things to know before enabling it:
 Enabling it without a master secret configured fails the backup **before writing anything**, rather than leaving a
 half-plaintext directory that looks like a valid backup.
 
-### A backup from before 5.0
-
-A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
-data. Load it on an instance of the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
-A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
-If a 5.x or 6.x instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
-If that instance is gone and it showed the connections of every space, restore the backup on 6.5.14, start that server once more, and
-make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
-The refusal was tested with backups in today's form that were changed to the old one, not with one that a 4.x server wrote.
-
 ### Exporting and importing one space
 
 A whole-database backup restores everything. To move or restore **one space**, an administrator uses the space
@@ -312,7 +302,8 @@ checks the backup before anything is replaced. A backup with a missing file, or 
 does not have, is refused at once and nothing changes. A backup with a broken record is accepted at once, because reading every
 record can take long; the first space's part reads the whole backup before any space is replaced, and when a record is
 broken every space fails, nothing is replaced and the page offers to **abandon** the restore. A space the backup holds that this instance no longer serves
-(renamed or deleted since) is refused by name unless you leave it out; a space created after the backup is emptied.
+(renamed or deleted since) is refused by name unless you leave it out; a space created after the backup is emptied. A backup from before 5.0 is refused,
+and [Upgrading](../integration-guide/02b-upgrading.md#a-backup-or-an-export-from-before-50) says how to load its data.
 
 Once you confirm, the request is accepted at once and the work runs in the background, one space at a time:
 

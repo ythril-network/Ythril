@@ -82,10 +82,13 @@ or filter the `links` collection directly.
 
 ### Data from before 5.0
 
-**Since 7.0 no start converts the 4.x lists.** The starts of 5.x and 6.x did, so an instance that ran on one of them has nothing to do.
-A start asks each space that is not marked as converted whether a record still holds a link in a list. One that holds none is marked.
-One that holds a link is left as it is, and one `ERROR` line in the startup log names it. **The way out:** start the data once on the latest
-6.5 release, which converts it, and upgrade again; or run `npm run links:convert` from a source checkout of this version. **A personal view is
+**Since 7.0 no start converts the 4.x lists.** The starts of 5.x and 6.x did, so an instance that ran on one of them has nothing to do, unless
+the log there named a space it could not convert. A start asks each space that is not marked as converted whether a record still holds a link in
+a list. One that holds none is marked. One that holds a link is left as it is, and one `ERROR` line in the startup log names it. **The way out:** start the data once on the latest
+6.5 release, which converts it, and upgrade again; or run `npm run links:convert` from a source checkout of this version. **A space with two collections of facts**, `<space>_memories` from before 5.0 beside `<space>_facts`,
+gets a line of its own when the older one holds links: [merge the two](#facts-in-two-collections) and start again. A start asks a marked space as well: when a
+record lists a link that has no link record, was not removed and names a record that exists, nothing is cleared, the space loses its mark and
+the `ERROR` line names it. **A personal view is
 never asked, marked or reported:** it is not a space and holds no records of its own, and a link read through it is answered by its members.
 
 **A space that is not converted is refused rather than answered.** A walk along its links, a search that expands along them and the
@@ -103,6 +106,37 @@ second run recomputes the same ids, finds them stored, and writes nothing.
 **There is no `GET`.** Links are a queryable collection like any other — `POST /api/filter`
 with `collection: "links"` and the full filter grammar. A list endpoint here would be a second, weaker copy
 of it.
+
+### Facts in two collections
+
+A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`. When both exist and the old one holds facts, it leaves
+both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. To bring the facts over
+**with their links**, do this for each such space, while no restore or import stands on the instance:
+
+1. In `mongosh` on Ythril's database, look at `db.getCollection("ythril_counters").findOne({ _id: "<space>" })`. While it says
+   `positionsOwed: "carry"`, leave the server running: it is still giving the served facts their place in the sync, and facts that are copied
+   before that has ended can stay unsent to an instance that lacks them. Then stop the server and leave the database running. Make a copy of
+   the database (`mongodump`).
+2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
+   the links of the older copy. With the second command, the server gives the copied facts their place in the sync with other instances,
+   within a few minutes after its next start:
+
+   ```js
+   db.getCollection("<space>_memories").aggregate([
+     { $merge: { into: "<space>_facts", on: "_id", whenNotMatched: "insert", whenMatched: [
+       { $set: { entityIds: { $setUnion: [{ $ifNull: ["$entityIds", []] }, { $ifNull: ["$$new.entityIds", []] }] } } }
+     ] } }
+   ])
+   db.getCollection("ythril_counters").updateOne({ _id: "<space>" }, [
+     { $set: { positionsOwed: { $cond: [{ $eq: ["$positionsOwed", "carry"] }, "carry", "repair"] } } },
+     { $unset: "positionsReadyAt" }
+   ], { upsert: true })
+   ```
+
+3. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
+4. Start the server. When a link of the copied facts is left to convert, its `ERROR` line names the space, and the way out above converts it.
+
+A fact or a link that was deleted from `<space>_facts` and is still in the older collection can come back.
 
 ---
 

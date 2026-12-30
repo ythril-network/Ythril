@@ -338,7 +338,7 @@ spec:
 
 #### Background jobs and the spaces they walk
 
-The jobs that run on their own — the retention sweep, the embedding and media queue claims and their stall resets, the drains and prunes, the duplicate and contradiction scanners, the reindex resume, the suppression sweep, link conversion at boot — visit the spaces one at a time. **An error or a hang in one space does not stop the others**: the job reports that space and goes on with the next.
+The jobs that run on their own — the retention sweep, the embedding and media queue claims and their stall resets, the drains and prunes, the duplicate and contradiction scanners, the reindex resume, the suppression sweep — visit the spaces one at a time. **An error or a hang in one space does not stop the others**: the job reports that space and goes on with the next.
 
 Two things do stop a pass early, and each says so. **The database is not answering**: a failure that is the database's condition ends the pass at once, and a bare timeout is first checked with a short ping, so one hung space is not mistaken for a dead database (and a dead one does not cost one timeout per space). **The database is stalled**: **3** spaces in a row timing out ends the pass for that tick.
 

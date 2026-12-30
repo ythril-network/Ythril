@@ -46,6 +46,8 @@ export const BACKUP_ID = '2026-10-18T10-00-00-000Z';
 
 /** The status of a door that is closed while another act of the instance, or a rename, is not over. */
 const CONFLICT = 409;
+/** The status of a restore that is refused for what the backup holds. */
+const BAD_REQUEST = 400;
 
 export const RESTORE_ANSWERS = {
   accepted: { status: 202, body: { restoreId: 'set-1', backupId: BACKUP_ID, spaces: ['general', 'notes', 'proj'], emptied: ['proj'], leftOut: [] } },
@@ -55,8 +57,8 @@ export const RESTORE_ANSWERS = {
     body: { restoreId: 'set-2', backupId: BACKUP_ID, spaces: ['general', 'notes'], emptied: [], leftOut: ['old-notes', 'retired'] },
   },
   unserved: { status: 400, body: { error: UNSERVED_SENTENCE, code: 'backup_names_unserved_spaces', spaces: ['old-notes', 'retired'] } },
-  notWhole: { status: 400, body: { error: NOT_WHOLE_SENTENCE, code: 'backup_not_whole' } },
-  beforeFive: { status: 400, body: { error: BEFORE_FIVE_SENTENCE, code: 'backup_before_5_0' } },
+  notWhole: { status: BAD_REQUEST, body: { error: NOT_WHOLE_SENTENCE, code: 'backup_not_whole' } },
+  beforeFive: { status: BAD_REQUEST, body: { error: BEFORE_FIVE_SENTENCE, code: 'backup_before_5_0' } },
   restoring: { status: 409, body: { error: RESTORING_SENTENCE, code: 'space_being_restored' } },
   renaming: { status: CONFLICT, body: { error: RESTORE_RENAME_SENTENCE, code: 'restore_rename_stands' } },
 } satisfies Record<string, WireAnswer>;

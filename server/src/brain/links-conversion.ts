@@ -4,7 +4,7 @@
  * ## Where it runs
  *
  * Only from the script (`npm run links:convert`, from a source checkout), because link records SYNC and the rule for synced data is
- * that it migrates lazily or on demand (`_REFERENCE.md → migration-strategy`). The starts of 5.x and 6.x ran it for every space; from
+ * that it migrates lazily or on demand. The starts of 5.x and 6.x ran it for every space; from
  * 7.0 on no start does, and a start names a space that still needs it (`db/drop-link-arrays.ts`).
  *
  * ## Running it twice is a no-op, and that is load-bearing
@@ -39,6 +39,7 @@ import { LINK_CLASSES, legacyField } from './link-adjacency.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { oldFactsWithLinks } from '../db/drop-link-arrays.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 
@@ -83,7 +84,7 @@ const PAGE = 200;
  * and each would win the last-writer-wins comparison against the others in turn.
  *
  * So it rides in the script an operator already runs once after upgrading, and it is idempotent the same
- * way: a record that has a seq is left alone.
+ * way: a record that has a seq is left alone. It THROWS when an act stands for the space, asked before each record.
  *
  * The version floor does not make a start the right place: every peer in the network would stamp the same records with ITS OWN `seq`
  * counter, so the same file record would arrive at each peer with a different number and the whole document be replaced each time one wins.
@@ -95,6 +96,7 @@ const PAGE = 200;
 export async function stampFileMetaSeqs(spaceId: string): Promise<number> {
   let stamped = 0;
   for (;;) {
+    askTheGateFromDisk(spaceId);
     const doc = await col<{ _id: string }>(spaceCollection(spaceId, 'files')).findOne(
       // `LIVE_FILE_ROW`, which is the `parentFileId` half this spelled out plus the flag: stamping a seq on the audit
       // record of a deleted file advances the space counter for a row no peer is ever offered.
@@ -293,18 +295,26 @@ export function unreconciledReason(report: ConversionReport): string {
 }
 
 /**
- * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed and no act stands for it. A space that
+ * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed, no links lie in facts under the name
+ * from before 5.0 (`notMarked` says which of the two it was), and no act stands for it. A space that
  * is converted already owes nothing, so under an act it is passed over and not called failed.
  */
-async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[], unreconciled: Map<string, string>): Promise<void> {
+async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[], notMarked: Map<string, string>): Promise<void> {
   if (reloadConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true) {
     const why = spaceWriteRefusal(spaceId);
     if (why !== null) { log.info(`Link conversion: space '${peerText(spaceId)}' is converted already and was passed over, because ${why}`); return; }
   }
   const report = await convertSpaceInWalk(spaceId);
-  askTheGateFromDisk(spaceId);   // in one synchronous step with the mark: no act can be registered between the two and be missed
+  const oldFacts = await oldFactsWithLinks(spaceId);
+  // Asked last, with nothing awaited before the mark: an act registered while the space was walked is seen. The server is another process, so
+  // this narrows the moment in which one could start unseen; it does not close it.
+  askTheGateFromDisk(spaceId);
   reports.push(report);
-  if (report.failed > 0) { unreconciled.set(spaceId, unreconciledReason(report)); return; }
+  if (report.failed > 0) { notMarked.set(spaceId, unreconciledReason(report)); return; }
+  if (oldFacts !== null) {
+    notMarked.set(spaceId, `'${oldFacts}' still holds facts with links under the name from before 5.0; merge it into the space's facts first`);
+    return;
+  }
   updateSpace(spaceId, { completeLinkage: true });
 }
 
@@ -320,8 +330,8 @@ async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[],
  */
 export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): Promise<ConversionOutcome> {
   const reports: ConversionReport[] = [];
-  const unreconciled = new Map<string, string>();
-  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces, space => convertAndMarkSpace(space.id, reports, unreconciled), { when: NEXT_RUN });
+  const notMarked = new Map<string, string>();
+  const walk = await eachSpace(LINK_CONVERSION_STEP, spaces, space => convertAndMarkSpace(space.id, reports, notMarked), { when: NEXT_RUN });
 
   const threw = new Map(walk.failed.filter(f => f.unit === undefined).map(f => [f.spaceId, f.reason]));
   const reached = new Set(walk.outcomes.filter(o => o.status !== 'skipped').map(o => o.spaceId));
@@ -330,7 +340,7 @@ export async function convertAndMarkSpaces(spaces: readonly { id: string }[]): P
       : 'skipped: its position clock was not read in time, a rename of it is not over, or it ran past its time bound recently and is waiting out its quarantine';
   const failedSpaces: FailedLinkConversion[] = [];
   for (const { id } of spaces) {
-    const reason = threw.get(id) ?? unreconciled.get(id) ?? (reached.has(id) ? undefined : notReached);
+    const reason = threw.get(id) ?? notMarked.get(id) ?? (reached.has(id) ? undefined : notReached);
     if (reason !== undefined) failedSpaces.push({ spaceId: id, reason });
   }
   return { reports, failedSpaces };

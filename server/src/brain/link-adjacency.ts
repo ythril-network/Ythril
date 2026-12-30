@@ -207,7 +207,7 @@ export function linkConversionRefusal(space: { id: string; completeLinkage?: boo
   if (!space) return null;
   if (space.completeLinkage === true) return null;
   return `space '${space.id}' has no converted link records, so its connections cannot be read, and an answer without them would be wrong. `
-    + `The startup log says why. ${CONVERT_LINKS_FIRST}`;
+    + `Restart first: a start marks a space with nothing left to convert, and its log names every other one with the reason. ${CONVERT_LINKS_FIRST}`;
 }
 
 /**

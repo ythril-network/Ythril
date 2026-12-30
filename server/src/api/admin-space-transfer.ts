@@ -176,12 +176,15 @@ export const SPACE_IMPORT_UPLOAD_TOO_SLOW = 'space_import_upload_too_slow';
 export const SPACE_IMPORT_UPLOAD_COOLDOWN = 'space_import_upload_cooldown';
 /** An import the closed runner interrupted (503). */
 export const SPACE_IMPORT_SHUTTING_DOWN = 'shutting_down';
+/** An export that holds facts or links in the form from before 5.0 (400; nothing is changed). */
+export const SPACE_IMPORT_BEFORE_FIVE = 'export_before_5_0';
 /**
  * Every code the import door answers. Its older refusals (400, 413, 415, 507) answer none and are named so in the admin guide; the
  * door's busy answer is the import act kind's code.
  */
 export const SPACE_IMPORT_REFUSAL_CODES: readonly string[] = Object.freeze([
   SPACE_ACT_KINDS.import.writeRefusalCode, SPACE_IMPORT_SHUTTING_DOWN, SPACE_IMPORT_UPLOAD_STALLED, SPACE_IMPORT_UPLOAD_TOO_SLOW, SPACE_IMPORT_UPLOAD_COOLDOWN,
+  SPACE_IMPORT_BEFORE_FIVE,
 ]);
 /** The refusals of an upload's pace: the caller is cooled down after one (the cooldown answer is no pace refusal of its own). */
 export const SPACE_IMPORT_PACE_CODES: ReadonlySet<string> = new Set([SPACE_IMPORT_UPLOAD_STALLED, SPACE_IMPORT_UPLOAD_TOO_SLOW]);
@@ -223,8 +226,10 @@ function refusalOf(err: unknown, encoding: string): { status: number; error: str
     return { status: r.status, error: r.error, code: SPACE_IMPORT_UPLOAD_TOO_SLOW };
   }
   if (err instanceof OverCeiling || err instanceof ExportBodyTooLarge) return { status: 413, error: err.message };
-  if (err instanceof ExportBeforeFive) return { status: 400, error: `The import is refused: ${err.message}. Nothing was changed.`, code: 'export_before_5_0' };
-  if (err instanceof ExportBodyMalformed) return { status: 400, error: err.message };
+  if (err instanceof ExportBodyMalformed) {
+    const old = err instanceof ExportBeforeFive ? { error: `The import is refused: ${err.message}. Nothing was changed.`, code: SPACE_IMPORT_BEFORE_FIVE } : {};
+    return { status: 400, error: err.message, ...old };
+  }
   if ((err as NodeJS.ErrnoException)?.code === 'ENOSPC') return { status: 507, error: 'The disk holding the import spool is full; nothing was written.' };
   const code = String((err as { code?: unknown })?.code ?? '');
   if (code.startsWith('Z_') || code.startsWith('ERR__ERROR') || code === 'ERR_BROTLI_DECOMPRESSION_FAILED') {

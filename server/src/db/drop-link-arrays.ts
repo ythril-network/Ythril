@@ -31,12 +31,21 @@
  *
  * ## A space that is not converted
  *
- * The starts of 5.x and 6.x converted every space. No start does from 7.0 on, so a space without the mark (`completeLinkage`) is asked one
- * question: does a record of it still hold a link in an array?
+ * The starts of 5.x and 6.x converted every space they could. No start does from 7.0 on, so a space without the mark (`completeLinkage`) is
+ * asked one question: does a record of it still hold a link in an array?
  *
  * - **Yes:** the array is the only copy of that link. Nothing of the space is touched, `assertLinkRecords` refuses its link reads, and one
  *   ERROR line names it with the version whose start converts it.
+ * - **Yes, and it lies in facts under the name from before 5.0** (`<space>_memories`, left beside `<space>_facts` for a person to merge): the
+ *   same, with a line of its own that says to merge first. No conversion reads that collection, so a mark would let the start after the merge
+ *   clear those links.
  * - **No:** there is nothing to convert, so it is marked, and needs no start on an older version.
+ *
+ * ## A marked space
+ *
+ * Its lists are cleared when every link in them is settled (`brain/listed-links.ts`). One that is not is the only copy of a link: facts were
+ * copied into the space after it was converted. Then nothing of the space is cleared, the mark is taken off, and the ERROR line names it with
+ * the unconverted ones, whose way out is its own as well.
  *
  * Clearing an unmarked space without asking would lose its links silently, because an empty array and a converted array look identical to
  * everything downstream.
@@ -50,12 +59,15 @@
  * corpus behind a change that moved no data.
  */
 import { getDb } from './mongo.js';
-import { getConfig, mutateConfig } from '../config/loader.js';
+import { getConfig } from '../config/loader.js';
 import { CONVERT_LINKS_FIRST } from '../brain/link-labels.js';
+import { holdsUnsettledListedLinks } from '../brain/listed-links.js';
+import { updateSpace } from '../spaces/spaces.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { log, peerList } from '../util/log.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
+import { MERGE_STEPS_AT, NEW_SUFFIX, OLD_SUFFIX } from './rename-memories-to-facts.js';
 import { outsideWriteBound } from './write-bound.js';
 
 /** The step a failed clear is counted and said under. */
@@ -73,6 +85,8 @@ export interface LinkArrayDropOutcome {
   cleared: Record<string, number>;
   /** Spaces left alone because a record still holds a link in an array — the only copy of it. */
   unconverted: string[];
+  /** Spaces left alone because their facts under the name from before 5.0 hold a link: the two collections have to be merged first. */
+  mergeFirst: string[];
   /**
    * What could not be cleared, with the reason: a collection (`collection` set) or, when the space itself failed, the space.
    * Left as it was, so the next boot retries it; a leftover array is a wrong hash, not wrong data.
@@ -81,17 +95,31 @@ export interface LinkArrayDropOutcome {
 }
 
 /**
- * Does a record of the space hold a link in one of its arrays? A deleted file's array does not count: no conversion makes links of it.
+ * Does a record of the collection hold a link in one of `fields`? A deleted file's array does not count: no conversion makes links of it.
  *
  * Outside the housekeeping bound for the reason the clear is (below): the read ends at the first link it finds, and a space that holds none
  * is read whole once and then marked.
  */
-async function holdsArrayLinks(spaceId: string): Promise<boolean> {
+async function holdsArrayLinks(name: string, fields: readonly string[], rows: Record<string, unknown> = {}): Promise<boolean> {
+  const found = await outsideWriteBound(() => getDb().collection(name).findOne(
+    { $or: fields.map(f => ({ [`${f}.0`]: { $exists: true } })), ...rows }, { projection: { _id: 1 } },
+  ));
+  return found !== null;
+}
+
+/**
+ * The collection of the space's facts under the name from before 5.0 when a fact in it holds a link, or null. Asked before a space is marked,
+ * by a start and by the script: the walk of neither reads that collection.
+ */
+export async function oldFactsWithLinks(spaceId: string): Promise<string | null> {
+  const name = spaceId + OLD_SUFFIX;
+  return await holdsArrayLinks(name, ARRAYS_BY_SUFFIX['facts']!) ? name : null;
+}
+
+/** Does a record the space serves hold a link in one of the six arrays? */
+async function servedRecordsHoldLinks(spaceId: string): Promise<boolean> {
   for (const [suffix, fields] of Object.entries(ARRAYS_BY_SUFFIX)) {
-    const found = await outsideWriteBound(() => getDb().collection(`${spaceId}_${suffix}`).findOne(
-      { $or: fields.map(f => ({ [`${f}.0`]: { $exists: true } })), ...(suffix === 'files' ? LIVE_FILE_ROW : {}) }, { projection: { _id: 1 } },
-    ));
-    if (found) return true;
+    if (await holdsArrayLinks(`${spaceId}_${suffix}`, fields, suffix === 'files' ? LIVE_FILE_ROW : {})) return true;
   }
   return false;
 }
@@ -103,7 +131,7 @@ async function holdsArrayLinks(spaceId: string): Promise<boolean> {
  * and a leftover array is a wrong hash, not wrong data.
  */
 export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
-  const out: LinkArrayDropOutcome = { cleared: {}, unconverted: [], failed: [] };
+  const out: LinkArrayDropOutcome = { cleared: {}, unconverted: [], mergeFirst: [], failed: [] };
   const db = getDb();
 
   /*
@@ -113,8 +141,14 @@ export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
    */
   const walk = await eachSpace(LINK_ARRAY_DROP_STEP, getConfig().spaces, async (space) => {
     if (space.completeLinkage !== true) {
-      if (await holdsArrayLinks(space.id)) { out.unconverted.push(space.id); return; }
-      mutateConfig(cfg => { const mine = cfg.spaces.find(s => s.id === space.id); if (mine) mine.completeLinkage = true; });
+      if (await oldFactsWithLinks(space.id)) { out.mergeFirst.push(space.id); return; }
+      if (await servedRecordsHoldLinks(space.id)) { out.unconverted.push(space.id); return; }
+      updateSpace(space.id, { completeLinkage: true });
+    } else if (await servedRecordsHoldLinks(space.id) && await outsideWriteBound(() => holdsUnsettledListedLinks(space.id))) {
+      // The mark goes before the space is named: the next start, or the script, then treats it as what it is, a space to convert.
+      updateSpace(space.id, { completeLinkage: false });
+      out.unconverted.push(space.id);
+      return;
     }
     await eachUnit(Object.entries(ARRAYS_BY_SUFFIX), async ([suffix, fields]) => {
       const name = `${space.id}_${suffix}`;
@@ -140,6 +174,11 @@ export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
   if (out.unconverted.length > 0) {
     log.error(`${out.unconverted.length} space(s) still hold links in the form from before 5.0, which this version does not convert: `
       + `${peerList(out.unconverted)}. Nothing of them was changed, and their connections cannot be read here. ${CONVERT_LINKS_FIRST}`);
+  }
+  if (out.mergeFirst.length > 0) {
+    log.error(`${out.mergeFirst.length} space(s) hold facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}): `
+      + `${peerList(out.mergeFirst)}. Nothing of them was changed, and their connections cannot be read here. `
+      + `Merge that collection into <space>${NEW_SUFFIX}, remove it and start again; the start then says what is left to convert. ${MERGE_STEPS_AT}`);
   }
   return out;
 }

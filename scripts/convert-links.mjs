@@ -21,7 +21,8 @@
  *
  * **A space that cannot be converted does not stop the others, and the exit code says so.** Each space is converted on its
  * own; one that fails is NAMED with its reason, is not marked, and has its file seqs left unstamped, and the script exits
- * non-zero so a deploy step does not read a partial run as a clean one.
+ * non-zero so a deploy step does not read a partial run as a clean one. So does a space that is converted and whose file records could not
+ * all be given their seq.
  *
  * **It may run beside the server.** A space that a restore, an import or another space act still holds is left alone and named; run the
  * script again when that has ended.
@@ -84,6 +85,8 @@ if (preview) {
 let reports;
 // Every space this run did NOT convert, each with its reason: what the output names and the exit code answers for.
 let failedSpaces;
+// Every space that IS converted and whose file records did not all get a `seq`, each with its reason.
+const unstampedSpaces = [];
 try {
   if (only) {
     // One named space converts but is NOT marked complete: `completeLinkage` says every link in the space is
@@ -120,18 +123,27 @@ try {
    */
   const failedIds = new Set(failedSpaces.map(f => f.spaceId));
   for (const r of reports) {
-    if (!failedIds.has(r.spaceId)) r.fileSeqsStamped = await stampFileMetaSeqs(r.spaceId);
+    if (failedIds.has(r.spaceId)) continue;
+    // Each space on its own, like the conversion: one whose file rows cannot be written, or that an act took meanwhile, is named and the
+    // next one is still stamped. Its links are converted, so it is not a failed conversion.
+    try {
+      r.fileSeqsStamped = await stampFileMetaSeqs(r.spaceId);
+    } catch (err) {
+      unstampedSpaces.push({ spaceId: r.spaceId, reason: err instanceof Error ? err.message : String(err) });
+    }
   }
 } finally {
   await closeMongo();
 }
 
 const failedIds = new Set(failedSpaces.map(f => f.spaceId));
+const unstamped = new Map(unstampedSpaces.map(f => [f.spaceId, f.reason]));
 for (const r of reports) {
   if (failedIds.has(r.spaceId)) continue;
   const scanned = Object.entries(r.scanned).map(([c, n]) => `${c}=${n}`).join(' ');
-  console.log(`${r.spaceId}: ${scanned} | links added ${r.added} | failed ${r.failed}`
-    + ` | file seqs stamped ${r.fileSeqsStamped ?? 0}`);
+  const done = `${r.spaceId}: ${scanned} | links added ${r.added} | failed ${r.failed}`;
+  if (unstamped.has(r.spaceId)) console.error(`${done} | converted | file seqs NOT stamped (${unstamped.get(r.spaceId)})`);
+  else console.log(`${done} | file seqs stamped ${r.fileSeqsStamped ?? 0}`);
 }
 for (const f of failedSpaces) {
   console.error(`${f.spaceId}: FAILED (${f.reason}) | not converted, not marked | file seqs NOT stamped`);
@@ -140,7 +152,11 @@ if (failedSpaces.length > 0) {
   console.error(`\n${failedSpaces.length} space(s) were NOT converted: ${failedSpaces.map(f => f.spaceId).join(', ')}. `
     + 'Every other space was converted. No start retries them: run this again once the cause is fixed.');
 }
+if (unstampedSpaces.length > 0) {
+  console.error(`\n${unstampedSpaces.length} space(s) hold file records without a seq, which do not reach a peer: `
+    + `${unstampedSpaces.map(f => f.spaceId).join(', ')}. Run this again once the cause is fixed.`);
+}
 if (only) console.log('single space: completeLinkage was NOT set — run without an argument to mark the instance.');
 
-// A non-zero exit when a space was not converted, so a run inside a deploy step does not report success over a partial walk.
-process.exit(failedSpaces.length > 0 ? 1 : 0);
+// A non-zero exit when a space was left unfinished, so a run inside a deploy step does not report success over a partial walk.
+process.exit(failedSpaces.length > 0 || unstampedSpaces.length > 0 ? 1 : 0);

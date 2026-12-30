@@ -57,7 +57,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | `/mcp` refuses more than 100 messages sent as one batch with `400`; there was no limit | Send larger batches in parts |
 | A request body with `Content-Encoding: zstd` is read where the server's Node.js can; it got `415` | None |
 | Webhooks with empty `events` get sync, member and vote events: `network`, no `spaceId`; a create or update naming an unknown space or network id, or one twice, is refused `400` (spaces were stored) | Read `group` first; send known ids |
-| No start converts links from before 5.0. A space that still holds some is named in an `ERROR` line, and its link reads are refused | Coming from 4.x, start the data once on the latest 6.5 release before this upgrade; from 5.x or 6.x none |
+| No start converts links from before 5.0. A space that still holds some is named in an `ERROR` line, and its link reads are refused | Coming from 4.x, start the data once on the latest 6.5 release before this upgrade; from 5.x or 6.x none, unless the log there named a space |
 | A backup or an export from before 5.0 is refused; a restore that finds old links only after its start has to be abandoned | Load it on the version that wrote it, upgrade that instance to 6.5, start it once and make a new one there. Tested with new backups changed to the old form |
 | A token answer no longer carries `spaces`, `admin` or `readOnly`, and `PATCH /api/tokens/:id` refuses them `400` | Read and send `rights`: `perSpace`, `floor`, `instanceAdmin`, `spaceAdmin` |
 | Beside an unfinished rename of a space, 6.5.11 restored the other spaces; this version restores nothing and answers `409` `restore_rename_stands` | Finish the rename first: restart, or repeat it. If that cannot finish it, an admin removes its entry from `pendingSpaceOp` in `config.json` |
@@ -338,6 +338,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 
 - **Tokens page:** a token that reaches no space says "No spaces". It said "All spaces".
 - **Links:** `npm run links:convert` leaves a space alone while a restore, an import or another act holds it, and names it; run it again afterwards.
+- **Upgrade from before 5.0:** facts that were copied from `<space>_memories` into a converted space keep their links. The start leaves them as they are and names the space with the way out; it cleared the links. The links page of the integration guide has the steps for such a copy.
 - **Usage figures:** searches count again. Since 5.0 a space showed 0 recalls however often it was searched, and a call through MCP or `POST /api/<tool>` never counted. Figures from before the upgrade stay as they are.
 - **Usage figures:** resolving, merging, dismissing or reopening in Review counts as a write in the item's space. A SPARQL query counts as a read, no longer as a search.
 - **Entity search:** the A-Z mode lists an entity for any part of its name, in any case: the name typed whole first, then names that start with the words. It found only a whole, exactly typed name.

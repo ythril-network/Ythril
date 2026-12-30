@@ -10,7 +10,7 @@
  *
  * ## The rule
  *
- * A door that would lose what is stored this way refuses before it changes anything, and says which version reads it. It converts nothing:
+ * A door that would lose what is stored this way refuses before it replaces any data, and says which version reads it. It converts nothing:
  * the version that wrote the data and the 6.5 start do that.
  *
  * - **Facts under the old name** are refused where nothing lies under today's name. A database that holds both serves today's

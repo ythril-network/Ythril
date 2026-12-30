@@ -273,8 +273,9 @@ export interface SpaceConfig extends SpaceSchemaLayering {
    *  including bulk. */
   dupeRulesOnInsert?: boolean;
   /**
-   * Every link in this space is a link RECORD, not just an array entry — set by the conversion script when it
-   * has finished walking `fact.entityIds`, the two chrono arrays and the three file arrays.
+   * Every link in this space is a link RECORD, not just an array entry. Set when the space is created, by a start that finds no link left in
+   * an array of it (`db/drop-link-arrays.ts`), and by the conversion script when it has walked `fact.entityIds`, the two chrono arrays and
+   * the three file arrays.
    *
    * **Local/operational, like `dupeRules` and `recordTtlDays`, and that placement is the whole point.** The
    * flag one word away, `strictLinkage`, lives on `SpaceMeta` because it states what the space MEANS and a
