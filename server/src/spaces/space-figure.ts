@@ -35,7 +35,7 @@ import { TEXT_FORMATS } from '../files/converters/pipeline.js';
 import { NOT_A_FLAGGED_ROW } from '../files/live-file-row.js';
 import { spaceRoot } from '../files/sandbox.js';
 import { textPartsBytes, vectorBytes } from '../quota/derived-size.js';
-import { measureDirSize, unreadPaths } from '../quota/quota.js';
+import { measureDirSize, unreadPaths, type DirSize } from '../quota/quota.js';
 import type { Amount } from '../quota/room-ledger.js';
 import { log, peerText } from '../util/log.js';
 import { mapLimit } from '../util/map-limit.js';
@@ -58,11 +58,19 @@ const SIZE_READ_MS = 5_000;
 /** How many collections are asked for their size at once. */
 const SIZES_AT_ONCE = 8;
 
+/** The parts of the space's uploads that are not finished, as they stand on disk. */
+export const measureStagedUploads = (spaceId: string): Promise<DirSize> => measureDirSize(stagedUploadsRoot(spaceId));
+
+/** What the store holds for the space and what accepted writes will still derive. It throws when the store does not answer. */
+export async function measureStoredPart(spaceId: string): Promise<Pick<SpaceFigure, 'records' | 'pending'>> {
+  const [sizes, pending] = await Promise.all([collectionSizes(spaceId), pendingBytes(spaceId)]);
+  return { records: sumOfSizes(sizes), pending };
+}
+
 export async function measureSpaceFigure(spaceId: string): Promise<SpaceFigure> {
-  const [files, uploads, sizes, pending] = await Promise.all([
-    measureDirSize(spaceRoot(spaceId)), measureDirSize(stagedUploadsRoot(spaceId)), collectionSizes(spaceId), pendingBytes(spaceId),
+  const [files, uploads, { records, pending }] = await Promise.all([
+    measureDirSize(spaceRoot(spaceId)), measureStagedUploads(spaceId), measureStoredPart(spaceId),
   ]);
-  const records = sumOfSizes(sizes);
   return {
     files: files.bytes + uploads.bytes, uploads: uploads.bytes,
     brain: records + pending, records, pending,

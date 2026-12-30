@@ -33,7 +33,7 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { getDataRoot, getStorageConfig } from '../config/loader.js';
+import { getDataRoot } from '../config/loader.js';
 import { getDb } from '../db/mongo.js';
 import { READ_SPILL_COLLECTIONS } from '../brain/read-spill-store.js';
 import { log, peerList } from '../util/log.js';
@@ -94,31 +94,36 @@ export function unreadPaths(paths: readonly string[]): string[] {
 const SHOWN_DIGITS = 2;
 const MOST_DIGITS = 9;
 
+/** How sizes beside a limit are shown: MiB under 1 GiB of limit, GiB above. `gibIn` is how much of a GiB the unit is. */
+export function shownIn(limitGiB: number): { unit: 'MiB' | 'GiB'; gibIn: number; show: (gib: number) => string } {
+  const [unit, gibIn] = limitGiB < 1 ? ['MiB', 1 / 1024] as const : ['GiB', 1] as const;
+  return { unit, gibIn, show: (gib) => (gib / gibIn).toFixed(SHOWN_DIGITS) };
+}
+
 /**
- * A used size and the limit it passes, in figures that compare: MiB under 1 GiB of limit, GiB above, with digits added until the used figure reads
+ * A used size and the limit it passes, in figures that compare, with digits added until the used figure reads
  * above the limit's (`toFixed(2)` of 0.004 GiB said "0.00 GiB used of 0 GiB allowed", and 1.004 against 1 said "1.00 used of 1 allowed").
- * `inUnit` shows a third size in the same unit, with the first digits.
  */
-export function comparedSizes(usedGiB: number, limitGiB: number): { unit: 'MiB' | 'GiB'; used: string; limit: string; inUnit: (gib: number) => string } {
-  const [unit, size] = limitGiB < 1 ? ['MiB', 1 / 1024] as const : ['GiB', 1] as const;
-  const used = usedGiB / size;
-  const limit = limitGiB / size;
+export function comparedSizes(usedGiB: number, limitGiB: number): { unit: 'MiB' | 'GiB'; used: string; limit: string } {
+  const { unit, gibIn } = shownIn(limitGiB);
+  const used = usedGiB / gibIn;
+  const limit = limitGiB / gibIn;
   let digits = SHOWN_DIGITS;
   while (digits < MOST_DIGITS && Number(used.toFixed(digits)) <= Number(limit.toFixed(digits))) digits += 1;
-  return { unit, used: used.toFixed(digits), limit: String(Number(limit.toFixed(digits))), inUnit: (gib) => (gib / size).toFixed(SHOWN_DIGITS) };
+  return { unit, used: used.toFixed(digits), limit: String(Number(limit.toFixed(digits))) };
 }
 
 /** The space whose own limit refused, and how much of its figure is for vectors that are still to be computed. */
 export interface SpaceAtLimit { id: string; pendingGiB: number }
 
-/** What each of the instance's limits counts, as its refusal says it. */
-const INSTANCE_LIMIT_OF: Readonly<Record<Exclude<LimitName, 'space'>, string>> = {
+/** What each of the instance's limits counts, as a sentence about it says. */
+export const INSTANCE_LIMIT_OF: Readonly<Record<Exclude<LimitName, 'space'>, string>> = {
   total: 'for files and records together', files: 'for files', brain: 'for records',
 };
 
 function noRoomSentence(area: LimitName, usedGiB: number, limitGiB: number, space?: SpaceAtLimit): string {
-  const { unit, used, limit, inUnit } = comparedSizes(usedGiB, limitGiB);
-  const pending = inUnit(space?.pendingGiB ?? 0);
+  const { unit, used, limit } = comparedSizes(usedGiB, limitGiB);
+  const pending = shownIn(limitGiB).show(space?.pendingGiB ?? 0);
   const waiting = Number(pending) > 0 ? `, ${pending} ${unit} of it for vectors still to be computed` : '';
   const who = space ? `Space '${space.id}'` : 'This instance';
   return `${who} has no room for this: it would take ${used} ${unit} of its ${limit} ${unit}${area === 'space' ? '' : ` ${INSTANCE_LIMIT_OF[area]}`}${waiting}. `
@@ -242,11 +247,9 @@ export async function dirSizeBytes(dirPath: string): Promise<number> {
 
 // ── Usage cache ──────────────────────────────────────────────────────────────
 // measureUsage() recursively stat-sums the whole files tree AND runs a dbStats
-// command — seconds of I/O on a large store. The warning beside a soft limit is asked
-// for by EVERY write, so an uncached measure would walk all files once per write. This
-// short-TTL cache collapses that: exact callers (the question for room, metrics)
-// re-measure and refresh it, so a burst reads a fresh value instead of re-walking.
-// See measureUsage(maxAgeMs).
+// command — seconds of I/O on a large store. The question for room measures anew and
+// refreshes this copy; the storage metric and the spaces list read it, so neither
+// walks all files for a figure that was measured a moment ago.
 //
 // The same walk's per-space subtotals are kept beside it (bundle-29, Q-106), so the spaces list reads each space's usage from the
 // measurement the quota and the metric read, instead of walking every space's tree again per request.
@@ -292,6 +295,9 @@ export function invalidateUsageCache(): void {
   filesOnlyCache = null;
   usageGeneration++;
 }
+
+/** How often the kept usage was dropped. What another module keeps of a measurement is good only while this is what it was when the measurement began. */
+export const usageInvalidations = (): number => usageGeneration;
 
 /** The last files-only walk of the spaces list ({@link measureFilesBySpace}), kept under the same invalidation as {@link usageCache}. */
 let filesOnlyCache: { filesBySpace: FilesBySpace; at: number } | null = null;
@@ -506,30 +512,4 @@ async function measureUsageUncached(): Promise<UsageMeasurement> {
   const filesGiB = files.bytes / GiB;
   const brainGiB = brain.bytes / GiB;
   return { usage: { files: filesGiB, brain: brainGiB, total: filesGiB + brainGiB, incomplete }, filesBySpace };
-}
-
-// ── Soft limits ────────────────────────────────────────────────────────────
-
-/** How old the measurement behind a warning may be: every write of a burst asks for one, and each measurement walks all files. */
-const WARNING_USAGE_MAX_AGE_MS = 10_000;
-
-/** One sentence for each of the instance's soft limits that `usage` has reached: the one on everything, and the one on `area`. */
-function softLimitsReached(usage: UsageGiB, area: UsageArea): string[] {
-  const storage = getStorageConfig();
-  return ([['total', 'Storage', ' total'], ['files', 'File storage', ''], ['brain', 'Brain storage', '']] as const).flatMap(([limit, what, suffix]) => {
-    const gib = storage?.[limit]?.softLimitGiB;
-    if (gib == null || (limit !== 'total' && limit !== area) || usage[limit] < gib) return [];
-    return [`${what} soft limit reached: ${usage[limit].toFixed(2)} GiB / ${gib} GiB${suffix}`];
-  });
-}
-
-/**
- * What an answer to a write says of the instance's soft limits, or `undefined` below them. It refuses nothing: whether there is room is asked by
- * `withRoom` (`quota/space-room.ts`). Where no soft limit is set nothing is measured, and a burst of writes shares one measurement.
- */
-export async function storageWarning(area: UsageArea): Promise<string | undefined> {
-  const storage = getStorageConfig();
-  if (storage?.total?.softLimitGiB == null && storage?.[area]?.softLimitGiB == null) return undefined;
-  const reached = softLimitsReached(await measureUsage(WARNING_USAGE_MAX_AGE_MS), area);
-  return reached.length > 0 ? reached.join('; ') : undefined;
 }

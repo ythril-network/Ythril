@@ -33,7 +33,7 @@ Two of the table's columns are not self-explanatory.
 | Column | What it shows |
 |---|---|
 | **Label** / **ID** | The name you gave the space, and the identifier the API uses |
-| **Storage** | **One column, not two.** `1.20 GiB / 5 GiB` when the space has a quota, just the amount used when it does not, and `—` when it is empty and unlimited. A bar behind it turns amber past 70% of the quota and red past 90% |
+| **Storage** | **One column, not two.** `1.20 GiB / 5 GiB` when the space has a quota, just the amount used when it does not, and `—` when it is empty and unlimited. A bar behind it turns amber past 70% of the quota and red past 90%. Beneath it stands what the amount is made of: files, records, unfinished uploads, and vectors still to be computed. From 90% of the quota on the row says that the space is nearly full, and at the quota that new data is refused |
 | **Usage (7d)** | Calls in the last seven days, and the share of recalls that **found something**. A low percentage is the one number on this page worth acting on — it means people are asking that space questions it cannot answer |
 | **Networks** | Which networks share this space |
 
@@ -50,7 +50,7 @@ Click **Create New Space**. Fill in:
 
 - **Display Name** — the human-readable label shown everywhere in the UI.
 - **ID** — optional. Short lowercase identifier (auto-generated from the name if left blank).
-- **Max GiB** — optional storage quota. Leave blank for unlimited.
+- **Max GiB** — optional storage quota for everything the space holds, files and records together. A save there is no room for is refused, and nothing of it is stored; deleting always works. Leave blank for unlimited.
 - **Purpose** — optional description of what this space is for. Visible to AI assistants.
 - **Validation mode** — the schema-validation posture for the new space: `off`, `warn`, or `strict`.
 - **Strict linkage** — a tickbox, on by default. While it is on, the space refuses to delete a record that another record still points at, and refuses a link or an edge to something that is not there, whatever kind of item it points at and including an edge saved together with its record (nothing is saved then, the record included). A file is the exception: it can always be deleted, and its edges go with it. Untick it to allow both. This is the seventh field and the note below is about it as much as about validation.

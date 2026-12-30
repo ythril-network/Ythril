@@ -24,6 +24,7 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { StatusPillComponent, StatusVariant } from '../../shared/status-pill.component';
 import { SkeletonLinesComponent } from '../../shared/skeleton-lines.component';
+import { SpaceStorageDetailComponent } from '../../shared/space-storage-detail.component';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { InstantComponent } from '../../shared/instant.component';
 import { InstantPipe } from '../../core/date-format.service';
@@ -43,7 +44,7 @@ import { PluralText } from '../../core/plural-text.service';
   selector: 'app-overview-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RdfConflictLineComponent, RdfExportPanelComponent, ReindexNotesComponent, TranslocoPipe, PhIconComponent, StatusPillComponent, SkeletonLinesComponent, RouterLink, InstantComponent, InstantPipe],
+  imports: [RdfConflictLineComponent, RdfExportPanelComponent, ReindexNotesComponent, TranslocoPipe, PhIconComponent, StatusPillComponent, SkeletonLinesComponent, RouterLink, InstantComponent, InstantPipe, SpaceStorageDetailComponent],
   styles: [`
     :host { display: block; }
 
@@ -301,6 +302,7 @@ import { PluralText } from '../../core/plural-text.service';
             @if (usagePct(); as pct) {
               <div class="bar"><span [class.warn]="pct >= 80 && pct < 95" [class.err]="pct >= 95" [style.width.%]="pct"></span></div>
             }
+            <app-space-storage-detail [space]="space()" />
           </div>
         </div>
       </section>

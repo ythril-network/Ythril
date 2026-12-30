@@ -4,7 +4,7 @@
  *
  * ## The rules
  *
- *  1. `measureSpaceUsage` (the usage of `GET /api/spaces` and MCP `list_spaces`) answers each space's bytes as a serial walk of that
+ *  1. `measureSpaceUsage` (the usage of `GET /api/spaces` and MCP `list_spaces`) answers each space's bytes in files as a serial walk of that
  *     space's tree counts them: the same total, per space, whatever order the pool finished in.
  *  2. It is read from ONE walk of the files tree, the one the instance's usage cache holds (`quota.ts`), so the quota, the metric and
  *     the listing read one measurement: after the listing the cache holds a measurement, and a second listing within the cache's age
@@ -99,8 +99,9 @@ describe('the usage walk and the listing read their files pooled', () => {
     for (const s of SPACES) {
       const got = value.get(s);
       assert.ok(got, `no usage for ${s}`);
-      assert.equal(Math.round(got.usageGiB * GiB), serialBytes(filesOf(s)), `${s}: the pooled walk's subtotal differs from a serial walk's`);
-      assert.deepEqual(got.incomplete, [], `${s} read as incomplete`);
+      assert.equal(Math.round(got.usageFilesGiB * GiB), serialBytes(filesOf(s)), `${s}: the pooled walk's subtotal differs from a serial walk's`);
+      // No store runs here, so the records' part is a floor with its reason (Q-982); the files' part is what this test reads.
+      assert.deepEqual(got.incomplete.filter((why) => !why.startsWith('records')), [], `${s} read as incomplete`);
     }
     // More than one per space: spaces measured side by side, each walked one file after the other, reach at most one stat per space.
     assert.ok(most > SPACES.length, `at most ${most} stats were in flight for ${SPACES.length} spaces: each tree is walked one file after the other`);
@@ -115,18 +116,18 @@ describe('the usage walk and the listing read their files pooled', () => {
     fs.writeFileSync(path.join(filesOf('wc'), 'late.bin'), Buffer.alloc(added));
     try {
       const fromQuota = await usage.measureSpaceUsage(SPACES);
-      assert.equal(Math.round(fromQuota.get('wc').usageGiB * GiB), 0, 'a listing within the age of the quota\'s walk walked the tree again');
+      assert.equal(Math.round(fromQuota.get('wc').usageFilesGiB * GiB), 0, 'a listing within the age of the quota\'s walk walked the tree again');
     } finally { fs.rmSync(path.join(filesOf('wc'), 'late.bin'), { force: true }); }
     quota.invalidateUsageCache();
     const first = await usage.measureSpaceUsage(SPACES);
     fs.writeFileSync(path.join(filesOf('wc'), 'late.bin'), Buffer.alloc(added));
     try {
       const second = await usage.measureSpaceUsage(SPACES);
-      assert.equal(second.get('wc').usageGiB, first.get('wc').usageGiB,
+      assert.equal(second.get('wc').usageFilesGiB, first.get('wc').usageFilesGiB,
         'a file written between two listings within the cache\'s age was seen: the second listing walked the tree again');
       quota.invalidateUsageCache();
       const third = await usage.measureSpaceUsage(SPACES);
-      assert.equal(Math.round(third.get('wc').usageGiB * GiB), added, 'after an invalidation the next listing must walk and see the file');
+      assert.equal(Math.round(third.get('wc').usageFilesGiB * GiB), added, 'after an invalidation the next listing must walk and see the file');
     } finally { fs.rmSync(path.join(filesOf('wc'), 'late.bin'), { force: true }); quota.invalidateUsageCache(); }
   });
 
@@ -140,7 +141,7 @@ describe('the usage walk and the listing read their files pooled', () => {
     t.mock.method(Date, 'now', () => real + quota.LISTING_USAGE_MAX_AGE_MS + 1_000);
     try {
       const listed = await usage.measureSpaceUsage(SPACES);
-      for (const s of SPACES) assert.equal(Math.round(listed.get(s).usageGiB * GiB), serialBytes(filesOf(s)), `${s}: the listing over a stale cache is not the tree's bytes`);
+      for (const s of SPACES) assert.equal(Math.round(listed.get(s).usageFilesGiB * GiB), serialBytes(filesOf(s)), `${s}: the listing over a stale cache is not the tree's bytes`);
       const after = quota.peekUsage();
       // The whole measurement (files, chunks and the store's `dbStats`) replaces the cache; a files-only walk does not. A cache that
       // was replaced reads as young again.

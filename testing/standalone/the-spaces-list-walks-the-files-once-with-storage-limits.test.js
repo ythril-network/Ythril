@@ -77,7 +77,7 @@ describe('with storage limits set, the spaces list walks the files once per cach
     assert.ok(first.stats > 0, 'the first listing after an invalidation walked nothing');
     const { bySpace, instance } = first.value;
     assert.ok(instance && typeof instance.files === 'number', 'the listing with limits set answered no instance figure');
-    const sum = SPACES.reduce((acc, s) => acc + Math.round(bySpace.get(s).usageGiB * GiB), 0);
+    const sum = SPACES.reduce((acc, s) => acc + Math.round(bySpace.get(s).usageFilesGiB * GiB), 0);
     assert.equal(sum, Math.round(instance.files * GiB), 'the per-space subtotals do not sum to the instance files figure of the same answer');
     const second = await statsDuring(() => usage.measureListingUsage(SPACES, { instance: true }));
     assert.equal(second.stats, 0, `the second listing within ${quota.LISTING_USAGE_MAX_AGE_MS} ms walked again (${second.stats} stats)`);

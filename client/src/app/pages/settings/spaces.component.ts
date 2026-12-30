@@ -14,6 +14,7 @@ import { PhIconComponent } from '../../shared/ph-icon.component';
 import { StatusPillComponent } from '../../shared/status-pill.component';
 import { actKindKey, actStateVariant } from '../../core/space-act-view';
 import { SummaryStripComponent, type SummaryItem } from '../../shared/summary-strip.component';
+import { SpaceStorageDetailComponent } from '../../shared/space-storage-detail.component';
 import { SpaceSettingsState } from './space-settings-state.service';
 import { SpacesStore } from './spaces-store.service';
 import { SPACE_DIALOG_STYLES } from './space-dialog.styles';
@@ -27,7 +28,7 @@ import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
   standalone: true,
   imports: [CommonModule, FormsModule, TranslocoPipe, DragDropModule, PhIconComponent, StatusPillComponent, SummaryStripComponent,
     SpaceSettingsPopupComponent,
-    SpaceCreateDialogComponent, ViewsAdminPanelComponent, HscrollTopDirective],
+    SpaceCreateDialogComponent, ViewsAdminPanelComponent, HscrollTopDirective, SpaceStorageDetailComponent],
   // Provided here (not root) so each mount gets its own settings state, with a lifetime tied to
   // this component rather than the app.
   providers: [SpacesStore, SpaceSettingsState],
@@ -125,6 +126,7 @@ import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
                     @if (bar.label !== '—') {
                       <div class="st-bar"><div [class]="'st-bar-fill '+bar.cls" [style.width.%]="bar.pct"></div></div>
                       <div style="font-size:11px;color:var(--text-muted);margin-top:2px;white-space:nowrap;">{{ bar.label }}</div>
+                      <app-space-storage-detail [space]="s" />
                     } @else {
                       <span style="color:var(--text-muted)">—</span>
                     }

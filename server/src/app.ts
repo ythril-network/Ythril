@@ -1,5 +1,6 @@
 import { sendCaughtFailure, sendStoreFailure } from './api/send-failure.js';
 import { finalErrorHandler } from './api/final-error-handler.js';
+import { sayRoomLeft } from './api/say-room-left.js';
 import express from 'express';
 import compression from 'compression';
 import { shouldCompress, staticCacheControl } from './util/transfer.js';
@@ -293,6 +294,10 @@ export function createApp() {
   // When active, blocks all API traffic except /health, /ready, /metrics and
   // the /api/admin/ prefix (so admins can still toggle maintenance off).
   app.use(maintenanceMiddleware);
+
+  // ── What a save says of the room that is left ────────────────────────────
+  // Above every API route: each write that asks for room notes what is left, and this puts it on the answer.
+  app.use('/api', sayRoomLeft);
 
   /**
    * Setup (first-run only) — JSON API, and NOTHING at `/setup`.

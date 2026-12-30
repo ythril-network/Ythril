@@ -269,4 +269,8 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // walk inside, so a space that cannot be read is reported there and retried by the watcher's tick; nothing it does is awaited by the boot.
   const { resumeSchemaConvertRuns } = await import('./spaces/schema-convert-run.js');
   startInBackground('boot-resume', null, () => resumeSchemaConvertRuns().catch(err => log.warn('Schema conversion: could not resume runs:', err)));
+
+  // What each space with a storage limit holds (Q-982): said before its first save can be refused, and once the server listens.
+  const { sayWhatLimitedSpacesHold } = await import('./spaces/limits-at-start.js');
+  afterListening(() => { startInBackground('boot-sweep', null, () => sayWhatLimitedSpacesHold().catch(err => log.warn('The lines about storage limits stopped:', err))); });
 }

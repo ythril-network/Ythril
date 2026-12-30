@@ -84,12 +84,19 @@ export interface Space {
   actPending?: ActEntryView;
   folders?: string[];
   maxGiB?: number;
+  /** Everything the space holds, which is what `maxGiB` limits: the sum of the four parts below. */
   usageGiB?: number;
+  usageFilesGiB?: number;
+  usageRecordsGiB?: number;
+  /** Uploads that were begun and are not finished: their bytes are on the disk. */
+  usageUploadsGiB?: number;
+  /** The room the search vectors and text parts still to be computed will take. */
+  usagePendingGiB?: number;
   /**
    * Why `usageGiB` is a FLOOR rather than a total, absent when it is a total.
    *
-   * A directory the instance cannot read contributes nothing to the figure, which used to make an unreadable
-   * space indistinguishable from an empty one — the bar read 0% against a quota that was being approached.
+   * A directory the instance cannot read, or a store that did not say how much it holds, contributes nothing to the figure, which used to
+   * make an unreadable space indistinguishable from an empty one — the bar read 0% against a quota that was being approached.
    */
   usageIncomplete?: string[];
   meta?: SpaceMeta;

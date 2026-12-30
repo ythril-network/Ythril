@@ -42,7 +42,7 @@ import { reorderSpaces, unknownWriteFieldsToReport, spaceActPendingField } from 
 import { checkMetaPrecondition, preconditionErrorBody } from '../spaces/meta-precondition.js';
 import { gatherCompletenessFacts, scoreCompleteness } from '../spaces/completeness.js';
 import { usageIsComplete } from '../quota/quota.js';
-import { measureListingUsage } from '../spaces/space-usage.js';
+import { measureListingUsage, spaceUsageFields } from '../spaces/space-usage.js';
 import { countRecordsOfSpaces } from '../spaces/space-counts.js';
 import { readSpacesOfRequest } from '../spaces/read-scope.js';
 import { spaceMetaAnswer, META_RESOLVE_DEFAULT } from '../spaces/space-meta-answer.js';
@@ -184,7 +184,7 @@ spacesRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
     : cfg.spaces;
 
   /*
-   * Per-space file usage, through the shared measurement — so MCP's `list_spaces` reports the same figures from
+   * What each space holds, through the shared measurement — so MCP's `list_spaces` reports the same figures from
    * the same code rather than not reporting them at all, which is what it did while `help()` told callers to
    * look here for them.
    *
@@ -221,13 +221,10 @@ spacesRouter.get('/', globalRateLimit, requireAuth, async (req, res) => {
     const actPending = spaceActPendingField(cfg, id, req.authToken as Parameters<typeof spaceActPendingField>[2]);
     return {
     id, label, builtIn, folders, maxGiB, flex, ...(actPending ? { actPending } : {}),
-    usageGiB: usageBySpaceId.get(id)?.usageGiB ?? 0,
-    // Present only when the figure is a FLOOR. An absent field means the measurement was whole, which is the
+    // `usageIncomplete` is among them only when the figure is a FLOOR. An absent field means the measurement was whole, which is the
     // same convention the storage metric uses — a caller that ignores this field is not silently misled about
     // a healthy space, only about an unreadable one, and that is the case worth a field.
-    ...((usageBySpaceId.get(id)?.incomplete.length ?? 0) > 0
-      ? { usageIncomplete: usageBySpaceId.get(id)!.incomplete }
-      : {}),
+    ...spaceUsageFields(usageBySpaceId.get(id)),
     ...(indexStatus ? { indexStatus } : {}),
     // A space that is `building` because database search is not answering (Q-113): it is not failing and it is not
     // slow, it is waiting. Says so, and since when, so the badge can say why it is not moving.

@@ -9,13 +9,16 @@
  *
  * - `declareCacheMetrics`: `ythril_cache_lookups_total{cache,result}` and `ythril_cache_entries{cache}` (`cache-metrics.ts`).
  * - `declareBackgroundWorkMetrics`: `ythril_background_work_in_flight{kind}` (`background-work-metrics.ts`).
+ * - `declareStorageRoomMetrics`: `ythril_space_storage_used_ratio{space}` and `ythril_storage_refused_total{limit}` (`storage-room-metrics.ts`).
  */
 import type { Registry } from 'prom-client';
 import { declareCacheMetrics } from './cache-metrics.js';
 import { declareBackgroundWorkMetrics } from './background-work-metrics.js';
+import { declareStorageRoomMetrics } from './storage-room-metrics.js';
 
 /** Declare each leaf's metrics on `register`; called once, by the registry. */
 export function declareLeafMetrics(register: Registry): void {
   declareCacheMetrics(register);
   declareBackgroundWorkMetrics(register);
+  declareStorageRoomMetrics(register);
 }

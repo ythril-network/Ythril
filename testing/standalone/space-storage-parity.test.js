@@ -25,15 +25,16 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripComments } from './_strip-comments.mjs';
-import { balancedFrom, blockAfter } from './_structural-window.mjs';
+import { balancedFrom, blockAfter, bodyOf } from './_structural-window.mjs';
 
 const REST = stripComments(readFileSync('server/src/api/spaces.ts', 'utf8'));
 const MCP = stripComments(readFileSync('server/src/mcp/tools/spaces.ts', 'utf8'));
 const HELP = readFileSync('server/src/mcp/tools/help-sections.ts', 'utf8');
 const SHARED = 'server/src/spaces/space-usage.ts';
 
-/** The three storage fields a caller branches on. `maxGiB` is the quota, the other two qualify the usage. */
-const STORAGE_FIELDS = ['maxGiB', 'usageGiB', 'usageIncomplete'];
+/** What a caller reads beside the quota (`maxGiB`): the whole figure, its four parts (Q-982), and why it is a floor. One function names them for both doors. */
+const USAGE_FIELDS = ['usageGiB', 'usageFilesGiB', 'usageUploadsGiB', 'usageRecordsGiB', 'usagePendingGiB', 'usageIncomplete'];
+const EMITTER = 'spaceUsageFields';
 
 describe('one measurement, not two', () => {
   it('the shared module exists and is what both doors import', () => {
@@ -62,24 +63,25 @@ describe('one measurement, not two', () => {
 });
 
 describe('the same field names on both doors', () => {
-  it('REST emits all three per space', () => {
+  it('one function names every usage field', () => {
+    const body = bodyOf(stripComments(readFileSync(SHARED, 'utf8')), EMITTER, `what names the usage fields for both doors, in ${SHARED}`);
+    for (const f of USAGE_FIELDS) assert.match(body, new RegExp(`\\b${f}\\b`), `${EMITTER} does not name ${f}`);
+  });
+
+  it('REST emits the quota and the usage per space', () => {
     // Bounded to the object the route builds per space, so a field mentioned elsewhere in a 900-line route
     // cannot answer for one that is missing here.
     const at = REST.indexOf('const spaces = visibleSpaces.map(');
     assert.ok(at > -1, 'the per-space response builder is gone — re-anchor this gate');
     const builder = blockAfter(REST, at, 'the per-space response builder');
-    for (const f of STORAGE_FIELDS) {
-      assert.match(builder, new RegExp(`\\b${f}\\b`), `REST does not emit ${f} per space`);
-    }
+    for (const f of ['maxGiB', `...${EMITTER}(`]) assert.ok(builder.includes(f), `REST does not emit ${f} per space`);
   });
 
-  it('MCP emits all three per space', () => {
+  it('MCP emits the quota and the usage per space', () => {
     const at = MCP.indexOf('const result = accessibleSpaces.map(');
     assert.ok(at > -1, 'list_spaces\' response builder is gone — re-anchor this gate');
     const builder = balancedFrom(MCP, MCP.indexOf('(', at), 'list_spaces\' response builder');
-    for (const f of STORAGE_FIELDS) {
-      assert.match(builder, new RegExp(`\\b${f}\\b`), `MCP list_spaces does not emit ${f}`);
-    }
+    for (const f of ['maxGiB', `...${EMITTER}(`]) assert.ok(builder.includes(f), `MCP list_spaces does not emit ${f}`);
   });
 
   it('the instance-wide figure carries its completeness too', () => {
@@ -99,7 +101,7 @@ describe('what help() says about storage is true', () => {
     const spaces = HELP.slice(HELP.indexOf("title: 'Spaces accessible to this token'"));
     const preamble = spaces.slice(0, spaces.indexOf('\n    },'));
     assert.match(preamble, /list_spaces/, 'the spaces section must still point at the tool');
-    for (const f of ['maxGiB', 'usageGiB', 'usageIncomplete']) {
+    for (const f of ['maxGiB', ...USAGE_FIELDS]) {
       assert.ok(preamble.includes(f),
         `help() points at list_spaces for storage but never names ${f}, so a caller cannot know to read it`);
     }

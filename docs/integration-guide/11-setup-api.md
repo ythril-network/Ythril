@@ -154,6 +154,8 @@ a dashboard that wants "everything that did not reach a handler" reads `unmatche
 | `ythril_housekeeping_quarantined_spaces` | gauge | Spaces background jobs are passing over right now because a database operation on them timed out; `0` when none. A space leaves quarantine when its wait is over and the next attempt succeeds, or at once, for one attempt, when new work is queued for it. **Alert on it staying above `0`**: that space's housekeeping is not running |
 | `ythril_storage_used_bytes` | gauge | Storage used in bytes by area (brain, files, total). **From a cached measurement, not re-walked per scrape** — see `ythril_storage_usage_age_seconds` below and the note on why. |
 | `ythril_storage_limit_bytes` | gauge | Configured storage limits by area and tier (soft, hard) |
+| `ythril_space_storage_used_ratio` | gauge | The share of its own limit (`maxGiB`) that a space uses, by `space`: `0.92` is 92 %, and above `1` it holds more than its limit. Only spaces with a limit have a series; one that could not be measured yet has none. **Alert on `>= 0.9`**: at `1` its new records and files are refused. Read from the figure that writes are judged by, never measured for a scrape |
+| `ythril_storage_refused_total` | counter | Writes refused `507` because a storage limit had no room, by `limit`: `space` (the space's own), or the instance's `total`, `files` or `brain`. What a member sent and has to wait is counted too. Every limit reports `0` from start; **alert on any rise** ([Storage Quotas](17-quotas-pagination-oidc.md#storage-quotas)) |
 | `ythril_auth_attempts_total` | counter | Auth attempts by result (success, invalid) |
 | `ythril_mfa_lockouts_total` | counter | Second-factor lockouts that started, by `key`: `token` or `address` (wrong codes inside the window that lock that key, [03](03-auth-and-limits.md#wrong-second-factor-codes-lock-the-token); one increment per lock start, however many locked attempts follow). Somebody holding an admin token is guessing codes: **alert on any rise**, read the `mfa.locked` [audit row](13-audit-log-api.md) for the token and the address, and revoke the token. Both keys report `0` from start |
 | `ythril_mfa_lockout_evictions_total` | counter | Wrong second-factor codes that were refused but not recorded because the lockout table was full of running locks (its cap is on the keys it holds), so they did not count toward a lock. A count above `0` means that many distinct tokens or addresses are locked at once: investigate, and treat the table as dropping guesses. Reports `0` from start |
@@ -234,9 +236,8 @@ a dashboard that wants "everything that did not reach a handler" reads `unmatche
 >
 > `METRICS_SCRAPE_BUDGET_MS`'s sibling `METRICS_STORAGE_USAGE_MAX_AGE_MS` sets how stale the
 > cached value may get before a scrape kicks a refresh. Default **300000** (5 minutes), generous on purpose:
-> stored volume moves slowly, and during real activity every write already refreshes the cache as part of its
-> quota check — so this only governs freshness while the instance is idle, which is when it is least likely to
-> have changed.
+> stored volume moves slowly, and on an instance with a storage limit the writes refresh the cache too, whenever the
+> room for them is measured anew.
 >
 > **Watch `ythril_storage_usage_age_seconds` if you care about freshness.** A cached number with no
 > visible age is worse than a missing one, so the age is a first-class series rather than something you have

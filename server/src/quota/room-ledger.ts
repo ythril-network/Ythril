@@ -79,7 +79,8 @@ const plus = (a: Amount, b: Amount): Amount => ({ files: a.files + b.files, brai
 const minus = (a: Amount, b: Amount): Amount => ({ files: a.files - b.files, brain: a.brain - b.brain });
 const whole = (part: Partial<Amount>): Amount => ({ files: part.files ?? 0, brain: part.brain ?? 0 });
 
-const TAKES: Readonly<Record<LimitName, (a: Amount) => number>> = {
+/** The part of an amount that a limit is on. */
+export const TAKES: Readonly<Record<LimitName, (a: Amount) => number>> = {
   space: (a) => a.files + a.brain,
   total: (a) => a.files + a.brain,
   files: (a) => a.files,
@@ -122,6 +123,24 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** The kept figure, unless it was declared too low since its measurement began. */
   private get current(): F | undefined { return this.keptSince === this.outdated ? this.kept : undefined; }
+
+  /** All that is promised and may not be in the kept figure yet. */
+  private get promised(): Amount { return plus(this.open, plus(this.endedBefore, this.endedSince)); }
+
+  /** What is stored and promised of the part that `limit` is on; undefined while there is no figure that can be used. */
+  used(limit: LimitName): number | undefined {
+    return this.current && TAKES[limit](plus(this.current, this.promised));
+  }
+
+  /**
+   * Wait until there is a figure that can be used, and no longer than a question does. Behind one that stands a newer begins when it is due. A
+   * measurement that fails leaves none, and one that hangs is not waited for a second time.
+   */
+  async known(): Promise<void> {
+    if (this.current) { this.renewWhenDue(); return; }
+    const outcome = await this.cameWithin(() => this.running?.done ?? this.begin(), this.now() + ROOM_WAIT_MS);
+    if (!outcome.measured) this.deps.unmeasured(outcome.why);
+  }
 
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
   async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom }: AskOptions = {}): Promise<RoomAnswer> {
@@ -168,7 +187,7 @@ export class RoomLedger<F extends Amount = Amount> {
   }
 
   /** The first limit that has no room for `asked` beside the kept figure and `promised`. A limit stops only what makes its own part bigger. */
-  private shortOf(asked: Amount, limits: readonly RoomLimit[], promised = plus(this.open, plus(this.endedBefore, this.endedSince))): RoomShort | undefined {
+  private shortOf(asked: Amount, limits: readonly RoomLimit[], promised = this.promised): RoomShort | undefined {
     const taken = plus(plus(this.kept ?? NOTHING, promised), asked);
     for (const limit of limits) {
       const takes = TAKES[limit.name];
@@ -196,11 +215,14 @@ export class RoomLedger<F extends Amount = Amount> {
   }
 
   /** A figure whose measurement begins after this call, waited for until `until` at the longest. */
-  private async measuredFromNow(until: number): Promise<Outcome> {
+  private measuredFromNow(until: number): Promise<Outcome> { return this.cameWithin(() => this.begunFromNow(), until); }
+
+  /** Wait for `measurement` until `until` at the longest, and not at all while one hangs. */
+  private async cameWithin(measurement: () => Promise<Outcome>, until: number): Promise<Outcome> {
     const now = this.now();
     const hangs = this.running !== undefined && now - this.running.since >= ROOM_WAIT_MS;
     if (!hangs && until > now) {
-      const waited = await this.within(this.begunFromNow(), until - now);
+      const waited = await this.within(measurement(), until - now);
       if (waited.finished) return waited.value;
     }
     return { measured: false, why: new Error(`the measurement did not come back within ${ROOM_WAIT_MS} ms`) };

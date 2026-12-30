@@ -148,9 +148,10 @@ describe('a GET body PATCHed back still works — strip, THEN be strict', () => 
       await import('../../server/dist/spaces/body-schemas.js'));
   });
 
-  /** What `GET /api/spaces/:id` actually emits, taken from a live scratch instance on 2026-08-15. */
+  /** What `GET /api/spaces/:id` actually emits, taken from a live scratch instance on 2026-08-15; the parts of the usage and its reasons since Q-982. */
   const AS_RETURNED = {
     id: 'general', label: 'General', builtIn: true, folders: [], usageGiB: 0,
+    usageFilesGiB: 0, usageUploadsGiB: 0, usageRecordsGiB: 0, usagePendingGiB: 0, usageIncomplete: ['records: not measured'],
     indexStatus: 'building', meta: { purpose: 'x' },
   };
 

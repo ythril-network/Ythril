@@ -8,7 +8,7 @@
 
 **Settings → Metrics** shows how much disk space your Brain data and files are using against the configured quota. A usage bar with a **Healthy / Warning / Full** indicator shows how close total usage is to the limit; **Refresh** re-checks the current figures.
 
-When usage approaches the quota limit, writes will first return warnings and eventually be rejected. Contact your administrator to raise the quota.
+When usage comes near a quota, saves still work and their answers carry a warning. At the quota, a save that would add data is refused and nothing of it is stored; deleting something, or making a record smaller, always works. Delete what is not needed, or ask your administrator to raise the quota. A single space can have a quota of its own ([Settings → Spaces](04-settings.md)), and its row there says what fills it.
 
 **Search results kept for download do not count.** A search whose answer is too large to show whole can keep the
 rest for the person who ran it, for up to a day (see *When the answer itself does not fit* on the

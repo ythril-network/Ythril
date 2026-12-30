@@ -23,7 +23,6 @@ import { extractListingAsked, extractListingRefusal, readExtractListing } from '
 import { getFileMeta } from '../../files/file-meta.js';
 import { writeWarningFields } from '../../brain/write-validation.js';
 import { linkTargetRemovedWarnings } from '../../brain/gone-entity-references.js';
-import { storageWarning } from '../../quota/quota.js';
 import { toDocId } from '../../util/paths.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
 
@@ -233,10 +232,9 @@ export const write_fileTool: ToolHandler = {
     await assertDestinationReachable(callSpace, filePath);
     const { sha256, sizeBytes } = await storeFile(callSpace, filePath, bytes,
       { meta, inputFormat: ifFmt, ...(ctx.actor ? { actor: ctx.actor as Record<string, unknown> } : {}) });
-    const warning = await storageWarning('files');
     return {
-      content: [{ type: 'text' as const, text: `Written (sha256: ${sha256}).${warning ? `\n⚠️ Storage warning: ${warning}` : ''}` }],
-      structuredContent: { path: filePath, sha256, sizeBytes, ...(warning ? { warning } : {}) },
+      content: [{ type: 'text' as const, text: `Written (sha256: ${sha256}).` }],
+      structuredContent: { path: filePath, sha256, sizeBytes },
     };
   },
 };

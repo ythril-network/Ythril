@@ -93,7 +93,10 @@ export type ParsedLibraryEntry = SchemaLibraryEntry & { schema: ParsedTypeSchema
  * and `proxyFor` are create-only — `CreateSpaceBody` accepts them and `UpdateSpaceBody` deliberately does
  * not, since a populated proxy cannot be re-pointed by an edit.
  */
-export const SERVER_OWNED_SPACE_FIELDS = ['builtIn', 'usageGiB', 'indexStatus', 'networks'] as const;
+export const SERVER_OWNED_SPACE_FIELDS = [
+  'builtIn', 'indexStatus', 'networks',
+  'usageGiB', 'usageFilesGiB', 'usageUploadsGiB', 'usageRecordsGiB', 'usagePendingGiB', 'usageIncomplete',
+] as const;
 
 /**
  * Fields a CREATE accepts and an UPDATE does not, so they are round-trip noise only on the update path.
