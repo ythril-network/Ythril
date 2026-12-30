@@ -11,7 +11,8 @@
  *  4. A copy that was recorded for one version never counts for another, also when somebody put the other one into it by hand: the record and the page
  *     that shows it would name the wrong version.
  *  5. The version the member holds NOW is the one the conflict shows as the incoming one (`showHeldCopy`), also when the member went back to one that
- *     is kept here already: its copy takes the first place again. Two versions the member offers at once keep their places.
+ *     is kept here already: its copy takes the first place again, whatever stands at the path. Two versions the member offers at once keep their places, and
+ *     a list the member was asked for before the newest copy came changes nothing.
  *
  * Run: node --test testing/standalone/a-conflicting-version-is-copied-once-db.test.js   (requires a prior build of server/)
  */
@@ -202,11 +203,18 @@ describe('a conflicting version is stored beside the local file once', { skip },
     });
   }
 
-  it('a member that lists two spellings of one name offers two versions, and a copy of one says nothing of the other', async () => {
-    const [nfc, nfd] = ['caf\u00e9.txt', 'cafe\u0301.txt'];
-    door.writeLocalFile(S, nfc, HERE);
-    await door.coll(S, 'files').insertOne(build.filemeta(S, nfc, 8, { author: PEER_AUTHOR, createdAt: CREATED, updatedAt: CREATED, sizeBytes: HERE.length,
-      sha256: door.sha256Of(HERE) }));
+  const SPELLED = ['caf\u00e9.txt', 'cafe\u0301.txt'];
+  const STANDS_THERE = {
+    'a file': async () => {
+      door.writeLocalFile(S, SPELLED[0], HERE);
+      await door.coll(S, 'files').insertOne(build.filemeta(S, SPELLED[0], 8, { author: PEER_AUTHOR, createdAt: CREATED, updatedAt: CREATED, sizeBytes: HERE.length,
+        sha256: door.sha256Of(HERE) }));
+    },
+    'a folder': async () => { fs.mkdirSync(path.join(root(), SPELLED[0]), { recursive: true }); },
+  };
+  for (const [what, put] of Object.entries(STANDS_THERE)) it(`where ${what} stands, a member that lists two spellings of one name offers two versions, and a copy of one says nothing of the other`, async () => {
+    const [nfc, nfd] = SPELLED;
+    await put();
     const listed = [[nfc, THERE], [nfd, NEXT]];
     for (const [name, text] of listed) door.seedPeerFile(S, name, text);
     door.state.manifest = (req, res) => { res.json({ spaceId: String(req.query.spaceId), unreadable: [], unreadableTruncated: false,
@@ -240,6 +248,55 @@ describe('a conflicting version is stored beside the local file once', { skip },
     await door.coll(S, 'conflicts').insertOne({ ...at, spaceId: S, originalPath: FILE, peerInstanceId: PEER, peerInstanceLabel: 'Peer', detectedAt: CREATED, ...behind });
     await comesBack();
     assert.equal((await record()).conflictPath, first, 'control: a copy that the open conflict still names is shown');
+  });
+
+  it('where a folder stands, a version the member goes back to is the one the conflict shows', async () => {
+    fs.mkdirSync(path.join(root(), FILE), { recursive: true });
+    const shows = async (text) => {
+      door.seedPeerFile(S, FILE, text);
+      await door.sync();
+      return read((await named())[0]);
+    };
+    assert.deepEqual([await shows(THERE), await shows(NEXT)], [THERE, NEXT], 'fixture: the two versions were not stored as copies');
+    assert.equal(await shows(THERE), THERE, 'the conflict shows a version the member no longer holds');
+    assert.deepEqual(texts(), [NEXT, THERE].sort());
+  });
+
+  /** The member's list says that it holds `text`; `meanwhile` runs after it was asked for and before it is answered. */
+  const memberLists = (text, { size = text.length, meanwhile = async () => {} } = {}) => {
+    door.state.manifest = async (req, res) => {
+      await meanwhile();
+      res.json({ spaceId: String(req.query.spaceId), unreadable: [], unreadableTruncated: false, manifest: [{ path: FILE, sha256: door.sha256Of(text), size, modifiedAt: CREATED }] });
+    };
+  };
+
+  it('a version the member uploads after its list was asked for stays the one that is shown', async () => {
+    const LATEST = 'the version it saved while its list was on the way';
+    const upload = async (text) => {
+      door.seedPeerFile(S, FILE, text);
+      await DOORS['an upload of the member'](1);
+    };
+    await differ();
+    await door.sync();
+    await upload(NEXT);
+    memberLists(THERE, { meanwhile: () => upload(LATEST) });
+    await door.sync();
+    const [newest, ...older] = await named();
+    assert.deepEqual([read(newest), older.map(read)], [LATEST, [NEXT, THERE]], 'a list from before the upload changed what is shown');
+    memberLists(THERE);
+    await door.sync();
+    assert.equal(read((await named())[0]), THERE, 'control: a list that was asked for after the upload is not followed');
+  });
+
+  it('the conflict names the size of the copy, whatever size the member lists', async () => {
+    await differ();
+    await door.sync();
+    door.seedPeerFile(S, FILE, NEXT);
+    await door.sync();
+    memberLists(THERE, { size: 1 });
+    await door.sync();
+    const { sha256, size } = await record();
+    assert.deepEqual([sha256, size], [door.sha256Of(THERE), THERE.length]);
   });
 
   it('a sync fetches a version once while it is kept here', async () => {

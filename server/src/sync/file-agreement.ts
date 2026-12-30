@@ -175,7 +175,7 @@ export const KEY_WRITE_ATTEMPTS = 3;
 
 /**
  * A stored record's newest copy as one copy of `olderCopies` (the top-level fields it keeps its newest in), as an update pipeline reads it:
- * the ONE spelling both the writer that pushes the newest down (`setNewestCopy`) and the close that lists a row's copies (`closeHandledCopies`) use.
+ * the ONE spelling both the write that pushes the newest down ({@link asNewestCopy}) and the close that lists a row's copies (`closeHandledCopies`) use.
  */
 export const NEWEST_COPY = { path: '$conflictPath', detectedAt: '$detectedAt', size: '$size', sha256: '$sha256' } as const;
 
@@ -297,13 +297,17 @@ export async function recordFileConflict(
  *
  * Written only while the record still names the copy and no resolution is to delete it: a conflict resolved since the look stays closed. It is no new
  * conflict and no new copy, so no event is sent.
+ *
+ * `askedAt`: when the peer was asked for the list that names the version. A copy that became the newest after that shows what the peer held later, by an
+ * upload of its own, and stays. An upload brings the version it names, so that door gives no such time.
  */
 export async function showHeldCopy(
-  spaceId: string, originalPath: string, held: HeldCopy, peer: { instanceId: string; label: string }, facts: ConflictCopyFacts,
+  spaceId: string, originalPath: string, held: HeldCopy, peer: { instanceId: string; label: string }, facts: ConflictCopyFacts, askedAt?: string,
 ): Promise<void> {
   if (held.shown) return;
   const written = await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(
-    asFilter<ConflictDoc>({ _id: fileConflictIdFor(spaceId, originalPath, peer.instanceId), 'olderCopies.path': held.path, deleteOnlyPaths: { $ne: held.path } }),
+    asFilter<ConflictDoc>({ _id: fileConflictIdFor(spaceId, originalPath, peer.instanceId), 'olderCopies.path': held.path, deleteOnlyPaths: { $ne: held.path },
+      ...(askedAt !== undefined ? { detectedAt: { $lt: askedAt } } : {}) }),
     asNewestCopy(spaceId, peer.instanceId, held.path, new Date().toISOString(), facts),
   );
   if (written.modifiedCount === 0) return;
