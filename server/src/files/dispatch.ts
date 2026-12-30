@@ -22,7 +22,7 @@ import { getMediaEmbeddingConfig, DEFAULT_MEDIA_MAX_FILE_SIZE_BYTES } from '../c
 import { sameKnownHash } from './same-known-hash.js';
 import { resolveInputFormat, deleteConversionArtifacts, isMediaFormat, type ResolvedFormat } from './converters/pipeline.js';
 import { replaceContent, cancelMediaJob, reportDoorFailure } from './media/job-queue.js';
-import { setFileProcessingState, type FileProcessingState } from './derived-fields.js';
+import { setFileProcessingState, NO_PROCESSING_STATE, type FileProcessingState } from './derived-fields.js';
 import { documentsAreOff } from './converters/extraction-level.js';
 import { mediaIsOff } from './converters/media-level.js';
 import { mimeTypeForPath } from './mime.js';
@@ -69,10 +69,12 @@ async function readPriorProcessing(spaceId: string, filePath: string): Promise<P
 
 /**
  * The cancel form of the write door, for bytes that replace a file's and are NOT analysed (over the size cap, the class off for the
- * space, documents off): revoke the job of the old bytes, then remove the rows and sidecars made from them, and only then record the
- * terminal `row`. With no new run, nothing would ever clear them: recall would keep finding the replaced picture by the caption of the
- * one before, and the face gallery would keep matching a person the new file may not show. The job goes FIRST, so nothing is claimable
- * at the path to write a row after the delete (the removal is `deleteConversionArtifacts`: chunked by `READ_CHUNK` at every level).
+ * space, documents off, stored as plain text): revoke the job of the old bytes, then remove the rows and sidecars made from them, and only
+ * then record the terminal `row`. With no new run, nothing would ever clear them: recall would keep finding the replaced picture by the
+ * caption of the one before, and the face gallery would keep matching a person the new file may not show. The job goes FIRST, so nothing is
+ * claimable at the path to write a row after the delete (the removal is `deleteConversionArtifacts`: chunked by `READ_CHUNK` at every level).
+ *
+ * `row` is all the file's record says of its processing afterwards: whatever it does not name was said of the replaced bytes, and goes.
  *
  * A FIRST write (`prior` is `null`: the door read no row) with no job at the path has nothing of older bytes to remove, so the removal is
  * skipped; an unknown `prior` (absent) removes, which is the direction that fails safe.
@@ -88,9 +90,8 @@ async function declineReplacement(spaceId: string, id: string, row: FileProcessi
     await reportDoorFailure(spaceId, id, 'removing the job and the rows of the replaced bytes', err);
     return false;
   }
-  // Through the one writer of a file's processing state (`files/derived-fields.ts`): it stamps no `updatedAt` and no `seq`. What a run said about
-  // the replaced bytes goes too.
-  await setFileProcessingState(spaceId, id, { mediaJobError: undefined, ...row });
+  // Through the one writer of a file's processing state (`files/derived-fields.ts`): it stamps no `updatedAt` and no `seq`.
+  await setFileProcessingState(spaceId, id, { ...NO_PROCESSING_STATE, ...row });
   return true;
 }
 
@@ -162,14 +163,14 @@ export interface DispatchResult {
  * (the cancel form, `declineReplacement`), does not fail the write itself, so a transient worker or queue error cannot lose bytes: it is
  * logged at ERROR and the file's row reads `failed` with the reason, never `pending` with no job behind it (that row would make the
  * re-upload of the same bytes look like work under way, and skip it). The answer then carries no `embeddingStatus`. A failure to clear a
- * document's stale conversion artifacts is logged and swallowed. The processing STATE of the plain-text row (the terminal `skipped`) is written with an awaited write
- * (`setFileProcessingState`) and is NOT guarded: a store failure there throws out of this function. That is deliberate — a row left with
- * no state is one the pull's lazy repair would offer for ever — and the caller is the door's record step (`recordAndDispatchFile`),
- * whose failure takes the bytes back (`removeUnrecordedBytes`) and is answered or retried by that door.
+ * document's stale conversion artifacts is logged and swallowed. The processing STATE of a class it declines (the terminal `skipped`) is
+ * written with an awaited write (`setFileProcessingState`) and is NOT guarded: a store failure there throws out of this function. That is
+ * deliberate — a row left with no state is one the pull's lazy repair would offer for ever — and the caller is the door's record step
+ * (`recordAndDispatchFile`), whose failure takes the bytes back (`removeUnrecordedBytes`) and is answered or retried by that door.
  *
- * Every class it declines is left in a terminal state (`skipped`: an unknown extension, a media file over the size cap, a media
- * class or the documents turned off for the space), and identical bytes whose processing settled are not processed again
- * ({@link DispatchInput.prior}).
+ * Every class it declines is left in a terminal state (`skipped`: an unknown extension or a caller who asks for plain text, a media file
+ * over the size cap, a media class or the documents turned off for the space), with nothing left of the bytes it replaces
+ * ({@link declineReplacement}); identical bytes whose processing settled are not processed again ({@link DispatchInput.prior}).
  */
 export async function dispatchFileProcessing(
   spaceId: string,
@@ -261,7 +262,10 @@ export async function dispatchFileProcessing(
   // run on a class that processes" and cannot tell a file nothing will ever process from one whose processing never ran;
   // an unstamped row would be offered to it for ever (bundle-48, P9). The ANSWER is unchanged (no status for plain text: the
   // write responses and the tools have never carried one for it); the row says it.
-  await setFileProcessingState(spaceId, normId, { embeddingStatus: 'skipped' });
+  // The rule of the two branches above for the same bytes sent again, when nobody named a format: this time neither the name nor the type says
+  // what they are, and that is no reason to take away what was made of them. A caller who names plain text gets it.
+  if ((input.inputFormat ?? 'auto') === 'auto' && settledAndIdentical(input.prior, input.sha256)) return { resolvedFormat };
+  await declineReplacement(spaceId, normId, { embeddingStatus: 'skipped' }, input.prior);
   return { resolvedFormat };
 }
 
