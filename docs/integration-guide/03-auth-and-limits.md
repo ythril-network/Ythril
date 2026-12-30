@@ -33,6 +33,7 @@ ignored, so a token you read can be sent back: `id`, `hash`, `prefix`, `rateLimi
 | Space-scoped | Only endpoints for listed spaces; admin routes blocked |
 | Read-only | Read/search only — all mutations (create, update, delete) blocked |
 | Admin | Full-access + admin-only routes (networks, tokens, config) |
+| Library access | Read the published schema library, `GET /api/schema-library/public*`, and nothing else ([Tokens API](07-tokens-api.md#library-access-tokens)) |
 
 **A space id is `^[a-z0-9-]+$`; an id with a leading `@` is a personal view, never a space.** A view is read through
 by a read door and answered as a missing space by every write and configuration door

@@ -339,6 +339,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Tokens page:** a token that reaches no space says "No spaces". It said "All spaces".
 - **Links:** `npm run links:convert` leaves a space alone while a restore, an import or another act holds it, and names it; run it again afterwards.
 - **Upgrade from before 5.0:** facts that were copied from `<space>_memories` into a converted space keep their links. The start ends and names the space with the way out; it cleared the links. The links page of the integration guide has the steps for such a copy.
+- **Upgrade from before 5.0:** a link in a list to a fact that is only in `<space>_memories` is kept: the start ends and names the space, and `npm run links:convert` leaves the space as it is and names it. A start removed such a link from a converted space.
 - **Entities page:** deleting an entity says why when the server cannot list what hangs on it. The entity stayed, with no message.
 - **Space overview:** the list of tokens that reach a space shows "all spaces" for an administrator of every space, and no longer for a token whose rights for all spaces are empty.
 - **Usage figures:** searches count again. Since 5.0 a space showed 0 recalls however often it was searched, and a call through MCP or `POST /api/<tool>` never counted. Figures from before the upgrade stay as they are.
@@ -376,6 +377,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Embedding:** `?embedded=1` on a link that first lands on the sign-in page is kept through the sign-in, as the integration guide said; it was read only after the redirect had dropped it.
 - **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
 - **Data model:** type counts on the Data model and Overview no longer count fork rows. An edge to a fact, chrono entry or file that exists no longer counts as dangling; `danglingByKind` splits the count by the kind of record gone, and the panel names it.
+- **Tokens:** a reload of `config.json` gives a token from before 3.1 the rights that a start gives it. Until the next start such a token reached nothing.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
 - **Tokens:** a token that holds more than you could grant can be renamed, in the token editor and with `PATCH /api/tokens/:id`: an unchanged `rights`, `mfa` or `rateLimitPerMinute` is no edit. It answered `403`. A name of spaces only is refused `400`.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
@@ -424,6 +426,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Networks:** a space that one member does not carry, or has not accepted yet, no longer fails that member's whole sync: its other spaces sync, its failure count stays at 0, and the cycle is `partial`. The sync history, the sync answers, `network_peers` and the network page name the space and why.
 - **Networks:** files of a space that a subscriber left in one network arrive again through another network that carries it, once that subscriber runs this version.
 - **Networks:** a join that cannot create a space, because its id cannot be used, answers `409` with the reason. It answered `500` and named the server log.
+- **Networks:** accepting a pending space under an id that cannot be used answers `409` with the reason, on REST and MCP, and the space goes on waiting. It answered `500`.
 - **Networks:** a network that is created with a sync schedule runs on it at once. Before, the schedule began with the next start of the server, or when it was set again.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
