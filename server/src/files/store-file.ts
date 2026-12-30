@@ -19,7 +19,9 @@ import { toDocId } from '../util/paths.js';
 import type { AuthorRef } from '../config/types.js';
 import { recordAndDispatchFile, type DispatchResult } from './dispatch.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
-import { removeUnrecordedBytes } from './unrecorded-bytes.js';
+import { recordNaming, removeUnrecordedBytes } from './unrecorded-bytes.js';
+import { hashStoredFile } from './manifest.js';
+import { stampPlaced, type PlacedStep } from './stored-bytes.js';
 import type { InputFormat } from './converters/pipeline.js';
 import { checkQuota } from '../quota/quota.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
@@ -66,6 +68,45 @@ type StoreOpts = {
 };
 
 /**
+ * The record of a person's file whose bytes lie at `key`: the row, the processing queue, the webhook. The one sequence for an upload and
+ * for a conflict copy that somebody keeps ({@link recordOfAKeptCopy}), so that neither can leave a part out.
+ */
+async function recordAuthoredFile(
+  spaceId: string, key: string, sizeBytes: number, sha256: string, opts: Pick<StoreOpts, 'meta' | 'inputFormat' | 'contentType' | 'actor'>,
+): Promise<DispatchResult> {
+  // The row is read BEFORE it is written and handed to the dispatcher, inside the one function both doors go through
+  // (`recordAndDispatchFile`: its docblock says why that read is the part a hand-written sequence drops).
+  const dispatched = await recordAndDispatchFile(spaceId, key, {
+    bytes: sizeBytes, inputFormat: opts.inputFormat ?? 'auto', sha256,
+    ...(opts.contentType ? { contentType: opts.contentType } : {}),
+  }, () => upsertFileMeta(spaceId, key, sizeBytes, { ...(opts.meta ?? {}), sha256 }));
+  // A write NO ONE made — a call with no actor — emits nothing, on the bus or to a webhook: the rule every record family keeps
+  // (`if (actor) emitWebhookEvent`). A person's upload and a tool call carry one.
+  if (opts.actor) emitWebhookEvent({ event: 'file.created', spaceId, entry: { path: key, sha256 }, ...opts.actor });
+  return dispatched;
+}
+
+/**
+ * The step of a placing that makes a kept conflict copy a person's file (`placeIfFree`, asked by `api/conflicts.ts`): what an upload leaves
+ * behind, done under the placing's locks before the copy's old name goes.
+ *
+ * Hash and size are read from the file that stands at the name, under the lock, so the record names what is there. The time of the file is
+ * the time of the choice, as an upload's is the time of the upload: a deletion older than the choice does not cover it.
+ *
+ * It never removes bytes itself: a step that failed is the placing's to undo, by the answer of `namedAfter`.
+ */
+export function recordOfAKeptCopy(spaceId: string, key: string, actor: Record<string, unknown>): PlacedStep {
+  return {
+    run: async (abs) => {
+      await stampPlaced(abs);
+      const { sha256, size } = await hashStoredFile(abs);
+      await recordAuthoredFile(spaceId, key, size, sha256, { actor });
+    },
+    namedAfter: (err) => recordNaming(spaceId, key, err),
+  };
+}
+
+/**
  * The half after the bytes are on disk: metadata, the processing queue, the webhook. For a door that wrote the
  * bytes itself — the chunked upload assembles them from parts — and for `storeFile` below. A peer's arrival takes the
  * other road, `recordArrivedBytes`, the one function the manifest pull goes through as well.
@@ -94,15 +135,7 @@ export async function recordStoredFile(
       return { sha256, sizeBytes, ...dispatched };
     }
     filePath = toDocId(filePath);
-    // The row is read BEFORE it is written and handed to the dispatcher, inside the one function both doors go through
-    // (`recordAndDispatchFile`: its docblock says why that read is the part a hand-written sequence drops).
-    const dispatched = await recordAndDispatchFile(spaceId, filePath, {
-      bytes: sizeBytes, inputFormat: opts.inputFormat ?? 'auto', sha256,
-      ...(opts.contentType ? { contentType: opts.contentType } : {}),
-    }, () => upsertFileMeta(spaceId, filePath, sizeBytes, { ...(opts.meta ?? {}), sha256 }));
-    // A write NO ONE made — a call with no actor — emits nothing, on the bus or to a webhook: the rule every record family keeps
-    // (`if (actor) emitWebhookEvent`). A person's upload and a tool call carry one.
-    if (opts.actor) emitWebhookEvent({ event: 'file.created', spaceId, entry: { path: filePath, sha256 }, ...opts.actor });
+    const dispatched = await recordAuthoredFile(spaceId, filePath, sizeBytes, sha256, opts);
     return { sha256, sizeBytes, ...dispatched };
   } catch (err) {
     await removeUnrecordedBytes(spaceId, givenPath, err);

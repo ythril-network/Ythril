@@ -178,6 +178,8 @@ const EXEMPT_VIA = {
 /** The upload door: a peer's push to it is an arrival, so it is a door of this rule though it is not under api/sync. */
 const BYTE_DOOR_FILE = 'server/src/api/files-upload.ts';
 const STORE_FILE_RECORD = 'server/src/files/store-file.ts:recordStoredFile';
+/** The authored half of that function, which a kept conflict copy shares: the one caller of `upsertFileMeta` in the file. */
+const AUTHORED_RECORD = 'server/src/files/store-file.ts:recordAuthoredFile';
 
 const INDEX = moduleIndex('server/src');
 const ROUTES = mountedRoutes();
@@ -302,11 +304,14 @@ describe('an arriving record is written by one writer', () => {
   it('a peer\'s push never reaches the authored writer: the arrival branch of recordStoredFile returns before it', () => {
     // The upload door's LOCAL branch writes the row through `upsertFileMeta`, an authored write that stamps a seq. That is
     // right for a person and wrong for a peer, so the one thing that keeps the exemption above honest is the order inside
-    // the function both come through: the arrival branch, ending in a return, ahead of the first authored write.
+    // the function both come through: the arrival branch, ending in a return, ahead of the authored half, which is the
+    // file's one caller of `upsertFileMeta`.
     const body = INDEX.bodies.get(STORE_FILE_RECORD)?.body;
     assert.ok(body, `${STORE_FILE_RECORD} is not in the index — re-anchor`);
-    const authored = body.indexOf('upsertFileMeta(');
-    assert.ok(authored > -1, 'recordStoredFile no longer calls upsertFileMeta — the exemption names a write that is not here; remove it');
+    const writes = [...INDEX.bodies].filter(([k, f]) => k.startsWith('server/src/files/store-file.ts:') && f.body.includes('upsertFileMeta(')).map(([k]) => k);
+    assert.deepEqual(writes, [AUTHORED_RECORD], 'the authored write of files/store-file.ts stands in another function than the one the arrival branch is checked against');
+    const authored = body.indexOf('recordAuthoredFile(');
+    assert.ok(authored > -1, 'recordStoredFile no longer calls recordAuthoredFile — the exemption names a write that is not here; remove it');
     const arrival = body.slice(0, authored);
     assert.ok(/if \(opts\.arrivedFrom\)/.test(arrival) && arrival.includes('recordArrivedBytes(') && /\breturn\b/.test(arrival),
       'the arrival branch (opts.arrivedFrom -> recordArrivedBytes -> return) does not precede the authored write: a peer\'s bytes '

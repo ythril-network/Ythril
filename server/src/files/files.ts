@@ -4,7 +4,9 @@ import { sha256Hex } from '../util/sha256-hex.js';
 import { resolveSafePathChecked, spaceRoot } from './sandbox.js';
 import { hardenPath, mkdirPrivate } from '../util/fs-modes.js';
 import { StringDecoder } from 'node:string_decoder';
-import { openStoredRead, writeStored, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, lstatIfPresent, isMissingPath } from './stored-bytes.js';
+import {
+  openStoredRead, writeStored, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, PlacedStepFailed, lstatIfPresent, isMissingPath, type PlacedStep,
+} from './stored-bytes.js';
 import { heldSpellingOf, storedAbsOf, storedDirOf } from './held-spelling.js';
 import { markdownWindow, type MarkdownWindow } from './markdown-window.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isSpaceNotWritable } from '../spaces/space-write-gate.js';
@@ -206,7 +208,8 @@ function linkFellBack(err: unknown): void {
  * `dstDocId` is the destination as the caller named it, space-relative: it is what the refusal names. `begun` is the caller's reading of
  * whether it holds evidence that a half-made link at the destination is its OWN (a move's begun-move marker; an open conflict record for
  * the copy being placed), taken before it started: without it the same inode under two names is somebody's hard link and is refused. An
- * explicit argument at every call. `act` says whose sentence a refusal carries (`DestinationExists`).
+ * explicit argument at every call. `act` says whose sentence a refusal carries (`DestinationExists`). `step` is what has to be done for the
+ * file before its old name goes (`PlacedStep`); its failure is thrown as it was, because it is the store's or the space's and not the path's.
  *
  * The mode of what was placed is hardened here (a rename carries the source's mode, so placing a file that predates the hardening would
  * reintroduce an 0644 file into a tightened tree), by `hardenPath` and not `harden(dstAbs, FILE_MODE)`: a DIRECTORY is placed too, and
@@ -216,12 +219,13 @@ export async function placeIfFree(
   srcAbs: string,
   dstAbs: string,
   dstDocId: string,
-  { begun, act = 'move' }: { begun: boolean; act?: DestinationAct },
+  { begun, act = 'move', step }: { begun: boolean; act?: DestinationAct; step?: PlacedStep },
 ): Promise<void> {
   await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [dstDocId], 'move'); });
   // Under both paths' locks (F-43). The occupied destination is the placing's own refusal and is answered BEFORE `fsRefusalOf` sees it:
   // the kernel's ENOTEMPTY or EISDIR of a rename is a name that is taken, not a path that cannot be created.
-  await moveStoredIfFree(srcAbs, dstAbs, { begun, onLinkFallback: linkFellBack }).catch((err: unknown) => {
+  await moveStoredIfFree(srcAbs, dstAbs, { begun, onLinkFallback: linkFellBack, step }).catch((err: unknown) => {
+    if (err instanceof PlacedStepFailed) throw err.cause;
     if (err instanceof DestinationOccupied) throw new DestinationExists(dstDocId, 'bytes', { act });
     throw fsRefusalOf(err, [dstDocId], 'move');
   });

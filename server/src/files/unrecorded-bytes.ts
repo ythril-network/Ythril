@@ -31,6 +31,9 @@
  *    spun hot enough to exhaust the process (the store-failure gate's `write_file` door, bundle-48 Full run). The cause is a
  *    required argument so that a door cannot leave it out: one with no failure in hand (the pull's repair) passes `null`.
  *
+ * The question itself, "does a record name these bytes", is {@link recordNaming}: the placing of a conflict's copy asks it too, before it
+ * takes a new name off again (`PlacedStep.namedAfter`, `files/stored-bytes.ts`).
+ *
  * It answers whether it took the bytes back, so a caller that counts the removal counts only a removal.
  *
  * The path is resolved HERE (`peerFileKey`) from the caller's spelling, so a caller cannot hand over a key and an absolute path
@@ -57,6 +60,23 @@ function sayCleanupFailure(spaceId: string, key: string, err: unknown): void {
 }
 
 /**
+ * Does a live record name the bytes at `key`, after the step that was to record them failed with `cause` (`null`: no failure in hand)?
+ * `unknown` when the store does not say, and when `cause` is already the store not answering, which is then not asked. Never throws: a
+ * lookup that fails is said once per window.
+ */
+export async function recordNaming(spaceId: string, key: string, cause: unknown): Promise<'nothing' | 'a-record' | 'unknown'> {
+  // Not said here: the failure is the caller's, which rethrows or reports it, and a second line would log the store's text twice.
+  if (cause != null && storeIsNotAnswering(cause)) return 'unknown';
+  try {
+    // A lookup that throws is NOT "no row".
+    return await withinWriteBound(() => hasLiveFileRecordExactlyAt(spaceId, key)) ? 'a-record' : 'nothing';
+  } catch (err) {
+    sayCleanupFailure(spaceId, key, err);
+    return 'unknown';
+  }
+}
+
+/**
  * @param at the path as the door was given it (or the pull's key), resolved and symlink-checked here; or bytes this instance holds,
  *   already located where its manifest found them (`heldFileAt`), whose on-disk spelling can differ from their key's
  * @param cause the failure of the record step that left the bytes unrecorded, or `null` when there is none (the pull's repair)
@@ -64,14 +84,11 @@ function sayCleanupFailure(spaceId: string, key: string, err: unknown): void {
  *   failed, which is said, never thrown, and `false` when the store was not asked because `cause` is the store not answering
  */
 export async function removeUnrecordedBytes(spaceId: string, at: string | { held: string }, cause: unknown): Promise<boolean> {
-  // Not said here: the failure is the caller's, which rethrows or reports it, and a second line would log the store's text twice.
-  if (cause != null && storeIsNotAnswering(cause)) return false;
   let key = typeof at === 'string' ? at : at.held;
   try {
     const resolved = typeof at === 'string' ? await peerFileKey(spaceId, at) : await heldFileAt(spaceId, at.held);
     key = resolved.key;
-    // A lookup that throws is NOT "no row": it lands in the catch below with the bytes still on disk.
-    if (await withinWriteBound(() => hasLiveFileRecordExactlyAt(spaceId, key))) return false;
+    if (await recordNaming(spaceId, key, cause) !== 'nothing') return false;
     await deleteStoredIfPresent(resolved.abs);
   } catch (err) {
     sayCleanupFailure(spaceId, key, err);

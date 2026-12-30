@@ -12,6 +12,10 @@
  * latch), registers a wipe there, and asserts what the drain does: it WAITS for the write, the write admitted before the registration
  * completes, a write begun after is refused `409` and leaves no count.
  *
+ * A file that a person puts here is two writes, its bytes and its record, and each asks the gate. When the space closes between the two, an
+ * upload is refused and leaves nothing behind. A kept conflict copy is such a file: its placing is counted and waited for, and it ends
+ * refused, with the copy and the conflict as they were.
+ *
  * ## How a writer's first await is parked
  *
  * By the file system's own function, one shot, matched on the path the writer is working on, so an earlier step of the same request (the
@@ -77,7 +81,7 @@ describe('a file-tree writer that asks the gate is counted from its check', { sk
       park.release();
       assert.equal(await drain, 'drained', 'the drain never ended once the write did');
       const done = await writing;
-      assert.equal(outcomeOf(done), true, `the write admitted before the registration did not complete: ${done.err?.message ?? JSON.stringify(done.r)?.slice(0, 200)}`);
+      assert.equal(outcomeOf(done), true, `the write admitted before the registration did not end as it must: ${done.err?.message ?? JSON.stringify(done.r)?.slice(0, 200)}`);
       assert.equal(fence.spaceTransfersRunning(S), 0, `${name} left its count behind`);
       const late = await lateRun().then((r) => ({ r }), (err) => ({ err }));
       const refused = late.err ?? (late.r?.code === 409 ? Object.assign(new Error(JSON.stringify(late.r.body)), { code: late.r.body?.code, answered: true }) : null);
@@ -110,11 +114,11 @@ describe('a file-tree writer that asks the gate is counted from its check', { sk
     });
   });
 
-  for (const [action, input, marker] of [
-    ['keep-both', { rename: 'parked-rename.txt' }, 'parked-rename'],
-    ['keep-incoming', {}, 'parked-original'],
+  for (const [action, input, marker, code, ends] of [
+    ['keep-both', { rename: 'parked-rename.txt' }, 'parked-rename', 409, 'refused with nothing changed when the space closes before its record is written, and 409 after'],
+    ['keep-incoming', {}, 'parked-original', 200, 'answered 200 once admitted and 409 after'],
   ]) {
-    it(`a conflict resolution's placing into the tree (${action}) is counted, answered 200 once admitted and 409 after`, async () => {
+    it(`a conflict resolution's placing into the tree (${action}) is counted, ${ends}`, async () => {
       const original = action === 'keep-incoming' ? 'parked-original.txt' : 'doc.txt';
       // The copies' names carry no marker: the route resolves the copy's path before the writer resolves the destination's, and only the
       // destination's is the await being parked.
@@ -124,8 +128,12 @@ describe('a file-tree writer that asks the gate is counted from its check', { sk
         name: `a conflict's ${action}`, fsName: 'realpath', marker,
         run: () => acts.conflicts.resolve(first, action, input),
         lateRun: () => acts.conflicts.resolve(second, action, input),
-        outcomeOf: ({ r }) => r?.code === 200,
+        outcomeOf: ({ r }) => r?.code === code && (code === 200 || r.body?.code === 'space_being_wiped'),
       });
+      const refused = code !== 200;
+      assert.equal(acts.onDisk(`copy-${action}-1.conflict-peer.txt`), refused, refused ? 'the refused resolution took the copy off its name' : 'the copy was placed and still stands under its old name');
+      assert.equal((await acts.conflicts.record(first)) !== null, refused, refused ? 'the refused resolution closed the conflict' : 'the resolution is done and its conflict is open');
+      if (refused) assert.equal(acts.onDisk(input.rename), false, 'the refused resolution left a file at the new name');
     });
   }
 });
