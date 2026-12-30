@@ -21,23 +21,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import v8 from 'node:v8';
-import vm from 'node:vm';
+import { liveHeap } from '../_shared/live-heap.mjs';
 
 const merkle = await import('../../server/dist/brain/merkle.js');
 const LEAVES = 200_000;
-
-// A collection on demand, whatever flags the runner started node with: the flag is switched on and the function read
-// out of a fresh context, so the measurement never skips for want of `--expose-gc`.
-v8.setFlagsFromString('--expose-gc');
-const gc = vm.runInNewContext('gc');
-
-/** The heap after two forced collections, so what was dropped does not count. */
-function settledHeap() {
-  gc();
-  gc();
-  return process.memoryUsage().heapUsed;
-}
 
 describe('a merkle leaf costs what its ceiling says', () => {
   it('the heap holds a leaf in no more than the ceiling', () => {
@@ -45,11 +32,11 @@ describe('a merkle leaf costs what its ceiling says', () => {
     // Hashed once and thrown away: the first hash of a document flattens its strings in place, which is a change of
     // the DOCUMENTS' size (tens of megabytes at this count) that must not be read as the leaves'.
     for (const doc of docs) merkle.docLeaf('facts', doc);
-    const before = settledHeap();
+    const before = liveHeap();
     const leaves = [];
     for (const doc of docs) leaves.push(merkle.docLeaf('facts', doc));
     leaves.sort();
-    const after = settledHeap();
+    const after = liveHeap();
     const perLeaf = (after - before) / LEAVES;
     // The documents are read here so they are still alive at the second reading: only the leaves may be what grew.
     assert.equal(docs.length, leaves.length);

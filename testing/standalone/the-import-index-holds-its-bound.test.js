@@ -15,21 +15,16 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import v8 from 'node:v8';
-import vm from 'node:vm';
 import {
   spoolModule, indexModule, tempFolder, cleanupFolders, bytesIn, iri, blank, refusalOf, assertBound,
 } from './_rdf-import-spool-doors.mjs';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { liveHeap } from '../_shared/live-heap.mjs';
 
 after(cleanupFolders);
 
-v8.setFlagsFromString('--expose-gc');
-const gc = vm.runInNewContext('gc');
 const KINDS = ['entity', 'fact', 'chrono', 'edge', 'file'];
 const memory = () => importOrFail('server/dist/rdf/import-memory.js', 'the import\'s memory room and what an entry costs (Q-983)');
-
-function liveHeap() { gc(); gc(); return process.memoryUsage().heapUsed; }
 
 async function bytesPerRecord(addressOf) {
   const { ImportIndex } = await indexModule();

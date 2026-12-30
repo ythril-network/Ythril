@@ -29,15 +29,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import v8 from 'node:v8';
-import vm from 'node:vm';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { liveHeap } from '../_shared/live-heap.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
-
-v8.setFlagsFromString('--expose-gc');
-const gc = vm.runInNewContext('gc');
-const liveHeap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
 
 const memory = () => importOrFail('server/dist/rdf/import-memory.js', 'the import\'s memory room and what a holder costs (Q-983)');
 const endsModule = () => importOrFail('server/dist/rdf/import-ends.js', 'the act\'s minted ends, charged to a meter (Q-983 fix round)');

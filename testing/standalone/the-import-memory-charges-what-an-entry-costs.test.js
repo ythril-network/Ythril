@@ -19,12 +19,9 @@
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import v8 from 'node:v8';
-import vm from 'node:vm';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { liveHeap } from '../_shared/live-heap.mjs';
 
-v8.setFlagsFromString('--expose-gc');
-const gc = vm.runInNewContext('gc');
 const memory = () => importOrFail('server/dist/rdf/import-memory.js', 'the import\'s memory room and what an entry costs (Q-983)');
 const indexModule = () => importOrFail('server/dist/rdf/import-index.js', 'the import\'s index (Q-983)');
 const countModule = () => importOrFail('server/dist/rdf/import-count.js', 'the import\'s digest sets (Q-983)');
@@ -40,18 +37,6 @@ const NEAR_FULL = POWER - 64;
 const AT_LEAST = 0.65;
 /** Entries of each kind of id set once on a throwaway index before the first case, so what a first set creates once is in place. */
 const WARM_UP = 1024;
-
-/**
- * The live heap an entry's data takes: every heap space but the ones V8 compiles code into. A first set compiles the index's code once (about 170 KB,
- * seen in `code_space` and `trusted_space`), which is no entry's cost; counted, it moved the dearest case 13 B an entry whenever the process held
- * other modules (bundle-388: 146 on main, 159 with two more schema modules loaded, nothing calling them), so the charge was judged on the code
- * the runner happened to compile, not on what an import holds.
- */
-const CODE_SPACES = new Set(['code_space', 'code_large_object_space', 'trusted_space', 'trusted_large_object_space']);
-const liveHeap = () => {
-  gc(); gc();
-  return v8.getHeapSpaceStatistics().filter((s) => !CODE_SPACES.has(s.space_name)).reduce((sum, s) => sum + s.space_used_size, 0);
-};
 
 const IDS = {
   'a minted id': () => crypto.randomUUID(),
