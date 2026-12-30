@@ -23,6 +23,7 @@ import { getConfig, saveConfig, getSecrets, saveSecrets } from '../config/loader
 import { createToken, revokeToken, adoptPeerToken } from '../auth/tokens.js';
 import { peerTokenSpaces } from '../auth/peer-token-scope.js';
 import { createSpace } from '../spaces/lifecycle.js';
+import { RESERVED_SPACE_ID_STATUS, ReservedSpaceIdError } from '../spaces/unknown-space.js';
 import { throwIfStoreSide } from '../brain/store-failure.js';
 import { log, peerText, refusalOfParse, NAME_QUOTED } from '../util/log.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
@@ -266,6 +267,8 @@ export async function joinRemoteAct(caller: Caller, input: unknown): Promise<Net
         // The store's failure is answered by the door, in our words — `${err}` put the driver's text here (bundle-30 I12).
         throwIfStoreSide(err);
         log.warn(`join-remote: could not create space '${peerText(localId)}': ${peerText(err)}`);
+        // An id that cannot be used is the caller's to settle or to map to another one, and the refusal says how.
+        if (err instanceof ReservedSpaceIdError) return { status: RESERVED_SPACE_ID_STATUS, error: err.message };
         return { status: 500, error: `Failed to create space '${localId}'; the reason is in the server log.` };
       }
     }

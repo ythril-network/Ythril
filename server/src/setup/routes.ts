@@ -3,8 +3,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { authRateLimit } from '../rate-limit/middleware.js';
 import { isFirstRun, markConfigured, saveConfig, saveSecrets, loadSecrets, loadConfig } from '../config/loader.js';
 import { createToken } from '../auth/tokens.js';
+import { setupOverOldListsRefusal } from '../db/old-link-lists.js';
 import { ensureInstanceKeypair } from '../util/signing.js';
 import { startConfiguredInstanceServices } from '../bootstrap.js';
+import { RESERVED_SPACE_ID_STATUS } from '../spaces/unknown-space.js';
 import { log } from '../util/log.js';
 import type { Config, SecretsFile } from '../config/types.js';
 import { ONE_TIME_BOOT_MIGRATIONS } from '../config/migrate-space-admin-grant.js';
@@ -94,6 +96,13 @@ setupRouter.post('/json', authRateLimit, async (req, res) => {
   // Claimed here, before the first await (everything above is synchronous), and released whatever the setup does.
   setupRunning = true;
   try {
+    // Asked before anything is written: setup makes the first space after the settings file and only logs a failure of that. A database that does not
+    // answer is thrown to the app's error door, which answers 503.
+    const refusal = await setupOverOldListsRefusal();
+    if (refusal !== null) {
+      res.status(RESERVED_SPACE_ID_STATUS).json({ error: refusal });
+      return;
+    }
     const done = await completeSetup(label.trim());
     res.status(201).json(done);
   } finally {

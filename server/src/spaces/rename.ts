@@ -36,7 +36,7 @@ import {
   type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from './space-act-runner.js';
 import { RenameSpaceBody } from './body-schemas.js';
-import { assertNotRetiredSpaceId, ReservedSpaceIdError, unknownSpaceSentence } from './unknown-space.js';
+import { assertNoOldLinkLists, assertNotRetiredSpaceId, ReservedSpaceIdError, unknownSpaceSentence } from './unknown-space.js';
 import { renameSpaceInViews } from '../config/views.js';
 import { moveSpaceInToken } from '../config/move-space-in-token.js';
 import { builtInRefusal } from './built-in-space.js';
@@ -631,7 +631,10 @@ async function renameOnce(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome
   // A held rename is not resumed from here: its act ends with the refusal, or it would be tried again for ever.
   const resuming = standingSpaceOps(getConfig()).some(op => op.type === 'rename' && op.spaceId === oldId && !op.newIdTaken);
   if (!resuming) {
-    const refusal = renameRefusal(getConfig(), oldId, newId, entry.id);
+    const refused = (): Error | null => renameRefusal(getConfig(), oldId, newId, entry.id);
+    // Collections left under the new id can hold links in the form from before 5.0, which the renamed space would lose. A question that fails ends the
+    // rename as a refusal does: nothing has begun. The settings are asked once more after the wait for it.
+    const refusal = refused() ?? await assertNoOldLinkLists(newId).then(() => null, (err: unknown) => err as Error) ?? refused();
     if (refusal) return { refusal };
   }
   try {

@@ -31,12 +31,14 @@ import { isRetiredSpaceId, retiredSpaceSentence, type Reservations } from './ret
 export { isRetiredSpaceId, retiredSpaceSentence, type Reservations };
 
 /**
- * A creation named a space id that cannot be used for a new space as things stand: a pre-6.0 proxy reserved it, until an instance admin purges
+ * A creation, a join or a rename named a space id that cannot be used as things stand: a pre-6.0 proxy reserved it, until an instance admin purges
  * what it still holds, or collections of that id hold links in the form from before 5.0 ({@link assertNoOldLinkLists}).
  */
 export class ReservedSpaceIdError extends Error {
   override readonly name = 'ReservedSpaceIdError';
 }
+/** The status a door answers that refusal with. */
+export const RESERVED_SPACE_ID_STATUS = 409 as const;
 
 /**
  * Refuse a creation under a retired proxy id: the ONE check every site that brings a space id into config makes (create, rename, join, an
@@ -61,8 +63,8 @@ export function retiredSpaceIdRefusal(id: string, config: Reservations = getConf
 }
 
 /**
- * Refuse a creation of `id` when collections of that id still hold links in the form from before 5.0 ({@link oldLinkListsRefusal}). Asked before the
- * creation writes anything, so a refusal leaves the records, the collections and the settings file as they were.
+ * Refuse a creation of `id`, or a rename to it, when collections of that id still hold links in the form from before 5.0 ({@link oldLinkListsRefusal}).
+ * Asked before the creation or the rename writes or moves anything, so a refusal leaves the records, the collections and the settings file as they were.
  * @throws ReservedSpaceIdError
  */
 export async function assertNoOldLinkLists(id: string): Promise<void> {

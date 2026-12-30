@@ -1,5 +1,5 @@
 /**
- * A space is not created over collections that still hold links in the form from before 5.0.
+ * A space is not created over collections that still hold links in the form from before 5.0, and no space is renamed onto them.
  *
  * ## The defect
  *
@@ -16,7 +16,11 @@
  * - the id is free again: the same creation goes through once the list is gone.
  *
  * Collections without such a list are taken over as before. The doors asked here are the REST route, the tool, the spaces a network brings and the
- * built-in space; the last case holds that no other place writes the row of a new space, so a join and the first setup are asked too.
+ * built-in space; the last case holds that no other place puts a row into the list of spaces, by a call or by an assignment.
+ *
+ * **A rename asks the same of its new id before it moves anything.** Moving a collection onto one that stands fails or mixes the two, and a space
+ * that kept its mark over such lists would lose their links. A refused rename leaves both ids, the settings file and the list of operations as they
+ * were; a store that does not answer the question is a store failure, which leaves nothing owed.
  *
  * Run: `node --test testing/standalone/a-new-space-takes-no-collections-with-old-link-lists-db.test.js` (a Mongo the harness accepts, a prior
  * `npm run build` in server/).
@@ -24,6 +28,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { MongoNetworkError } from 'mongodb';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openB81cDoor } from './_b81c-door.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
@@ -44,7 +49,10 @@ async function held(id) {
   const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).filter(n => n.startsWith(`${id}_`)).sort();
   return Object.fromEntries(await Promise.all(names.map(async n => [n, await db.collection(n).find({}).sort({ _id: 1 }).toArray()])));
 }
-const savedRow = (id) => JSON.parse(fs.readFileSync(process.env['CONFIG_PATH'], 'utf8')).spaces.find(s => s.id === id);
+const saved = () => JSON.parse(fs.readFileSync(process.env['CONFIG_PATH'], 'utf8'));
+const savedRow = (id) => saved().spaces.find(s => s.id === id);
+/** The operations that the settings file still owes: a marker, and the acts that are registered. */
+const owed = () => { const { pendingSpaceOp, pendingSpaceActs = [] } = saved(); return { pendingSpaceOp, pendingSpaceActs }; };
 
 /** Run the creation of `id`, which is refused, and hold that nothing of the id was changed. Answers what the creation answered. */
 async function refusedWithNothingChanged(id, create) {
@@ -146,21 +154,88 @@ describe('a new space takes no collections with old link lists (real MongoDB)', 
     createdAndMarked('general');
   });
 
-  it('no other place of the server writes the row of a new space, and both ask before they write anything', () => {
-    /** What puts a row into the list of spaces of the settings. A network has a list of ids under the same name. */
+  /** Try to rename `from`, a new space with a record, to `to`, which is refused, and hold that nothing of the two was changed. Answers the refusal. */
+  async function renameRefused(from, to, rename) {
+    assert.equal((await door.rest('POST', '/api/spaces', { id: from, label: from })).status, 201);
+    await plant(from, 'entities', { name: 'E', type: 'thing' });
+    const before = { from: await held(from), to: await held(to), row: savedRow(from) };
+    const answer = await rename();
+    assert.equal(savedRow(to), undefined, `'${from}' was renamed onto the old lists: ${JSON.stringify(answer)}`);
+    assert.deepEqual({ from: await held(from), to: await held(to), row: savedRow(from) }, before, 'the refused rename moved or changed something');
+    assert.deepEqual(owed(), { pendingSpaceOp: undefined, pendingSpaceActs: [] }, 'the refused rename is still owed');
+    return answer;
+  }
+  /** The same rename once the collections of `to` are gone. */
+  async function renamedOnceFree(from, to, rename) {
+    for (const name of Object.keys(await held(to))) await db.collection(name).drop();
+    const answer = await rename();
+    assert.equal(savedRow(from), undefined, `the refused rename left something behind: ${JSON.stringify(answer)}`);
+    createdAndMarked(to);
+    assert.equal((await db.collection(`${to}_entities`).findOne({ _id: `${from}-row` }))?.name, 'E', 'the record of the space did not move');
+  }
+
+  for (const [how, from, to, collection, call, refused] of [
+    ['PATCH /api/spaces/:id/rename answers 409', 'by-patch', 'by-patch-to', 'chrono', (a, b) => door.rest('PATCH', `/api/spaces/${a}/rename`, { newId: b }),
+      answer => { assert.equal(answer.status, 409, answer.text); return answer.body?.error; }],
+    ['space_rename answers a 409', 'by-its-tool', 'by-its-tool-to', 'memories', (a, b) => door.mcp('space_rename', { space: a, newId: b }),
+      answer => { assert.equal(answer.isError, true, answer.text); assert.match(answer.text, /^Error \(409\): /); return answer.text; }],
+  ]) {
+    it(`${how} for a new id whose collections hold old lists: nothing moves, and it goes through once they are gone`, T, async () => {
+      await plant(to, collection);
+      const rename = () => call(from, to);
+      saysWhichAndWhy(refused(await renameRefused(from, to, rename)), to);
+      await renamedOnceFree(from, to, rename);
+    });
+  }
+
+  it('a store that does not answer the question of a rename: 503, nothing moved and nothing owed; the same rename then goes through', T, async () => {
+    const [from, to] = ['store-gone', 'store-gone-to'];
+    await plant(to);
+    const rename = () => door.rest('PATCH', `/api/spaces/${from}/rename`, { newId: to });
+    const proto = Object.getPrototypeOf(db.collection('probe'));
+    const real = proto.findOne;
+    let met = 0;
+    const answer = await renameRefused(from, to, async () => {
+      proto.findOne = async function asked(...args) {
+        // Only the question reads the name from before 5.0: a rename looks into the others of its new id for reasons of its own.
+        if (this.collectionName === `${to}_memories`) { met += 1; throw new MongoNetworkError('scripted: the connection is gone'); }
+        return Reflect.apply(real, this, args);
+      };
+      try { return await rename(); } finally { proto.findOne = real; }
+    });
+    assert.ok(met > 0, 'the rename did not ask what the collections of its new id hold');
+    assert.equal(answer.status, 503, answer.text);
+    await renamedOnceFree(from, to, rename);
+  });
+
+  it('no other place of the server puts a row into the list of spaces, and each that writes the mark asks before it writes anything', () => {
+    /** What changes the list of spaces of the settings, by a call or by an assignment. A network has a list of ids under the same name. */
     const writers = [];
+    /** Who has the row of the built-in space written: with the mark, or without it. */
+    const callers = [];
     for (const [file, src] of serverSources()) {
       for (const [name, { body }] of topLevelFunctionSpans(src)) {
-        for (const m of body.matchAll(/\b(\w+)\.spaces\.(?:push|unshift|splice)\(/g)) {
-          if (!/^net/.test(m[1])) writers.push({ at: `${file.replace('server/src/', '')}#${name}`, before: body.slice(0, m.index) });
-        }
+        const found = (m) => ({ at: `${file.replace('server/src/', '')}#${name}`, before: body.slice(0, m.index) });
+        for (const m of body.matchAll(/\b(\w+)\.spaces(?:\.(?:push|unshift|splice)\(|(?:\[[^\]]+\])?\s*=(?![=>]))/g)) if (!/^net/.test(m[1])) writers.push(found(m));
+        for (const m of body.matchAll(/\blistGeneralSpace\(([^)]*)\)/g)) callers.push({ ...found(m), marked: /completeLinkage/.test(m[1]) });
       }
     }
-    assert.deepEqual(writers.map(w => w.at).sort(), [
+    assert.deepEqual([...new Set(writers.map(w => w.at))].sort(), [
       'app.ts#createApp',   // a reload puts back the rows it held, which a start or a creation has asked
-      'spaces/lifecycle.ts#createClaimedSpace', 'spaces/lifecycle.ts#ensureGeneralSpace',
-    ]);
-    for (const { at, before } of writers.filter(w => w.at.startsWith('spaces/'))) {
+      // These bring no id into the list: they take rows out, or set the same rows in another order.
+      'config/migrate-proxies-to-views.ts#convertProxies', 'config/space-rows-by-id.ts#takeRepeatedSpaceRows',
+      'spaces/lifecycle.ts#removeSpaceFromConfig', 'spaces/spaces.ts#reorderSpaces',
+      // The reach of a token, which has the same name.
+      'auth/middleware.ts#requireBodyScopedSpace', 'config/move-space-in-token.ts#moveSpaceInToken',
+      'spaces/lifecycle.ts#createClaimedSpace',
+      'spaces/lifecycle.ts#listGeneralSpace',   // the one that builds the row of the built-in space: its callers are held below
+    ].sort());
+    assert.deepEqual(callers.filter(c => c.marked).map(c => c.at), ['spaces/lifecycle.ts#ensureGeneralSpace']);
+    assert.deepEqual(callers.filter(c => !c.marked).map(c => c.at.split('#')[0]), ['db/drop-link-arrays.ts'], 'the start lists the space with its old lists, without the mark');
+
+    const marking = [...writers.filter(w => w.at.endsWith('#createClaimedSpace')), ...callers.filter(c => c.marked)];
+    assert.equal(marking.length, 2);
+    for (const { at, before } of marking) {
       const asks = before.search(/\bassertNoOldLinkLists\(/);
       assert.ok(asks >= 0, `${at} writes a marked row without asking what its collections hold`);
       const writes = before.search(/\b(?:initSpace|createReadyCounter|finishPositionsOf|saveConfig)\(/);
