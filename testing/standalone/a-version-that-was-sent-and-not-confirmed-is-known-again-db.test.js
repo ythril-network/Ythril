@@ -5,7 +5,8 @@
  *
  *  1. The member lists a version that was sent to it and never confirmed: that version is the agreed one, so an edit made here since then follows it. No
  *     conflict copy is made here, and a member that is only sent files gets the edit as well.
- *  2. What counts is the version of the bytes that left, also where the file changed between the list and the upload.
+ *  2. The listed version counts before its first byte leaves. Where the file changed between the list and the upload, the version of the bytes that left counts
+ *     too, from the moment the last byte of the listed size is read: a member can answer at once, and what stands behind that size does not go.
  *  3. The member lists any other version: a conflict, as ever.
  *  4. The memory has limits, and past them, after a restart, after a wipe and in another space of the same name, a lost answer ends in a conflict copy.
  *
@@ -151,6 +152,24 @@ describe('a version that was sent and not confirmed is known again', { skip }, (
     stores(file);
     await door.sync();
     await assertFollowed(file, 'the next edit');
+  });
+
+  it('the member answers as soon as it has the last byte, before the file is read to its end: the version that left is known', async () => {
+    const { pushStoredFile, PROBE_BYTES } = await import('../../server/dist/sync/file-push.js');
+    const file = newFile(), left = 'v'.repeat(PROBE_BYTES), told = [];
+    write(file, `${left} and what was written behind it since the list`);
+    let answered = false;
+    await pushStoredFile({
+      peerId: 'a member whose limit is not known', abs: path.join(door.localFilesRoot(S), file), size: left.length, sha256: sha256('as it was listed'), onSent: h => told.push(h),
+      send: async ({ body }) => {
+        const reader = body.getReader();
+        for (let taken = 0; taken < left.length;) taken += (await reader.read()).value.length;
+        answered = true;
+        return { status: 200, json: {} };
+      },
+    });
+    assert.ok(answered, 'fixture: the member did not get the whole version');
+    assert.deepEqual(told, [sha256('as it was listed'), sha256(left)], 'the version the member may hold is not known, or another one is');
   });
 
   it('two answers in a row are lost, and the member lists the older version: the next edit follows', async () => {

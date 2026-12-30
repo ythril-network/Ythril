@@ -1,5 +1,5 @@
 /**
- * What this instance sent to a member without learning what became of it: by member, space and path, the hashes of the bytes that left.
+ * What this instance sent to a member without learning what became of it: by member, space and path, the hashes of the versions.
  *
  * ## The question it answers
  *
@@ -14,8 +14,9 @@
  *
  * ## The rule
  *
- * - The hash is of the bytes that LEFT, not of the listed file: the file may change between the two. It is noted before the answer is known, so no way in
- *   which the answer is lost is left out. A confirmed agreement takes the path's notes away (`recordSyncBase`), and so does a member that lists a version
+ * - The listed version is noted before its first byte goes, so a deletion made while the member still takes it names it. The file may change between the list
+ *   and the upload, so the bytes that LEFT are noted too, before the answer is known: no way in which the answer is lost is left out.
+ * - A confirmed agreement takes the path's notes away (`recordSyncBase`), and so does a member that lists a version
  *   which is neither one of them nor the agreed one: it has moved on. A newer version of ours that lands there after that ends in a conflict copy.
  * - A member that lists the agreed version, or none, takes nothing away: what was sent can still be on its way into its store.
  *

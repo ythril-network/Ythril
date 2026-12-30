@@ -5,7 +5,7 @@
  *
  *  1. A deletion takes along the hashes of the versions that were sent to a member and never confirmed, and of the one last agreed with each member. A member
  *     that does not carry the deletion out and still lists such a version does not bring the file back: not by its list, and not by an upload. A version counts
- *     as sent from the moment its last byte has left, before the member answers.
+ *     as sent before its first byte leaves, so it does not matter how far the member is with it.
  *  2. Any other bytes at the path are a new file, and so is an earlier version whose record is newer than the deletion.
  *  3. The hashes go with the deletion where it is written anew, are bounded, and never leave this instance. A deletion without them refuses what it erased.
  *
@@ -14,6 +14,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
@@ -155,6 +156,23 @@ describe('a deletion refuses the earlier versions a member may hold', { skip }, 
     assert.ok(known, 'the member holds the whole version, and nothing here knows that it was sent');
     assert.ok((await deletionOf()).alsoErases.includes(sha256(SENT)), 'the deletion does not name the version that was on its way');
     await assertStaysDeleted();
+  });
+
+  it('the file is changed and deleted when the version before is about to leave: that version is refused too', async () => {
+    const { pushStoredFile } = await import('../../server/dist/sync/file-push.js');
+    await edit(SENT);
+    let known;
+    await pushStoredFile({
+      peerId: PEER, abs: path.join(door.localFilesRoot(S), file), size: SENT.length, sha256: sha256(SENT), onSent: h => memory.noteSent(PEER, S, file, h),
+      send: async () => {
+        known = memory.sentTo(PEER, S, file);
+        await edit(LAST);
+        await remove();
+        return { status: 200, json: {} };
+      },
+    });
+    assert.deepEqual(known, [sha256(SENT)], 'the version can leave before anything here knows that it was sent');
+    assert.ok((await deletionOf()).alsoErases.includes(sha256(SENT)), 'the deletion does not name the version that was on its way');
   });
 
   it('a deletion whose note was dropped while its act still ran is published with them', async () => {
