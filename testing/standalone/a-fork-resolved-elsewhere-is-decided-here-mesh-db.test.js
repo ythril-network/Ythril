@@ -33,71 +33,39 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { clubNetworkOf, memberIdOf, startMember } from './_mesh-members.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q624mesh';
-const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The parent only DERIVES ids (never loads a config), but the server modules read CONFIG_PATH when imported.
 process.env.CONFIG_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'q624-mesh-parent-')), 'config.json');
 const fixtures = await import('./_fork-kinds.mjs');
 
 const NAMES = ['a', 'b', 'c'];
-const idOf = (n) => `q624t3_mesh_${n}-receiver`;
+const IDS = { a: memberIdOf('q624t3_mesh_a'), b: memberIdOf('q624t3_mesh_b'), c: memberIdOf('q624t3_mesh_c') };
+const idOf = (n) => IDS[n];
 const SCHEDULES = {
   'every pair': [['a', 'b'], ['b', 'a'], ['a', 'c'], ['c', 'a'], ['b', 'c'], ['c', 'b']],
   'A reaches C before B': [['a', 'c'], ['c', 'a'], ['a', 'b'], ['b', 'a'], ['b', 'c'], ['c', 'b']],
   'C is reached only through B': [['a', 'b'], ['b', 'a'], ['b', 'c'], ['c', 'b']],
 };
 
-/** A club network over the three instances, as instance `me` sees it: the other two are its members. */
-const networksFor = (me) => [{
-  id: 'q624-mesh-net', label: 'Mesh', type: 'club', origin: 'joined', votes: [], votingDeadlineHours: 24, spaces: [S],
-  members: NAMES.filter(n => n !== me).map(n => ({ instanceId: idOf(n), label: n.toUpperCase(), url: 'http://192.0.2.1:9', tokenHash: 'x', direction: 'both' })),
-}];
-
-class Instance {
-  constructor(name) { this.name = name; this.id = idOf(name); this.pending = new Map(); this.serial = 0; }
-  async start() {
-    this.child = spawn(process.execPath, [path.join(HERE, '_q624-mesh-instance.mjs')], {
-      env: { ...process.env, MESH_SUITE: `q624t3_mesh_${this.name}`, MESH_SPACE: S, MESH_NETWORKS: JSON.stringify(networksFor(this.name)) },
-      stdio: ['pipe', 'pipe', 'inherit'],
-    });
-    const rl = readline.createInterface({ input: this.child.stdout });
-    await new Promise((resolve, reject) => {
-      this.child.once('exit', (code) => reject(new Error(`instance ${this.name} exited ${code} before it was ready`)));
-      rl.on('line', (line) => {
-        let msg; try { msg = JSON.parse(line); } catch { return; }
-        if (msg.ready) { resolve(); return; }
-        const p = this.pending.get(msg.rid);
-        if (p) { this.pending.delete(msg.rid); if (msg.error) p.reject(new Error(`${this.name}: ${msg.error}`)); else p.resolve(msg.result); }
-      });
-    });
-  }
-  call(op, args = {}) {
-    const id = ++this.serial;
-    return new Promise((resolve, reject) => {
-      // A call that is never answered must fail by name, not hold the run until the runner's own clock.
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`instance ${this.name} did not answer '${op}' in 60 s`)); }, 60_000);
-      this.pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-      this.child.stdin.write(`${JSON.stringify({ rid: id, op, ...args })}\n`);
-    });
-  }
-  async stop() { this.child?.stdin.end(); await new Promise(r => { this.child?.once('exit', r); setTimeout(r, 5000); }); }
-}
+/** What member `n` is started with beside its database: the other two are its members in one club network. */
+const startOf = (n) => ({ name: n, space: S, networks: [clubNetworkOf('q624-mesh-net', S, IDS, n)] });
 
 describe('a fork resolved elsewhere is decided here', { skip }, () => {
   const inst = {};
   before(async () => {
     await fixtures.initForkFixtures();
-    for (const n of NAMES) inst[n] = new Instance(n);
-    await Promise.all(NAMES.map(n => inst[n].start()));
+    await Promise.all([
+      startMember({ suite: 'q624t3_mesh_a', ...startOf('a') }).then(m => { inst.a = m; }),
+      startMember({ suite: 'q624t3_mesh_b', ...startOf('b') }).then(m => { inst.b = m; }),
+      startMember({ suite: 'q624t3_mesh_c', ...startOf('c') }).then(m => { inst.c = m; }),
+    ]);
   });
   after(async () => { await Promise.all(NAMES.map(n => inst[n]?.stop())); });
 
