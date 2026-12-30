@@ -29,6 +29,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readTrackedSources } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
+import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 
 /** Opening tags whose class list holds `field-hint`, with their attribute text. */
 function hintTags(code) {
@@ -53,8 +54,7 @@ function describedExpressions(code) {
 
 /** Whether `expression` stands in `whole` as an expression of its own: not as the end of a longer name, a member of something else or a text. */
 function holdsExpression(whole, expression) {
-  const literal = expression.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\w$.'"\`])${literal}(?![\\w$.(['"\`])`).test(whole);
+  return new RegExp(`(?<![\\w$.'"\`])${escapeRegExp(expression)}(?![\\w$.(['"\`])`).test(whole);
 }
 
 /** The hints of one source that no control names, as `file: <tag attrs>` lines. */
