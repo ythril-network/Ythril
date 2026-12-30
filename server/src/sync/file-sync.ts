@@ -45,6 +45,8 @@ import { pushStoredFile, type SendUpload } from './file-push.js';
 import { transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { warnOnce } from '../util/warn-once.js';
+import { isStoreSide } from '../brain/store-failure.js';
+import { isActRefusal } from '../spaces/space-write-gate.js';
 import { adoptAllLegacyRows } from '../files/legacy-file-keys.js';
 import { peerUnreadableOf, UnreadablePaths } from '../files/unreadable-paths.js';
 import { FileLegAccumulator } from './file-legs.js';
@@ -74,6 +76,7 @@ const BODY_STEP = declareStep('File pull body');
 const OUTSIDE_STEP = declareStep('File manifest entry outside the space');
 const ENTRY_STEP = declareStep('File sync entry');
 const UNLOOKED_HERE_STEP = declareStep('File pull at a path this instance cannot look at');
+const DELETION_STEP = declareStep('File deletion pull');
 
 // What the pull reads of a space's file rows, and why a held file needs its record brought up to date, are the classifier's
 // (`files/disk-against-rows.ts`): the restore asks the same question of the same rows, and one answer serves both.
@@ -133,7 +136,7 @@ function carrying<T extends object>(answer: T | null, field: keyof T & string): 
  * that a deleted file is neither fetched from it nor given to it.
  */
 type DeletionLeg =
-  | 'whole'    // exchanged as far as one cycle goes. Also when it failed HERE: the member answered, and waiting for it would mend nothing
+  | 'whole'    // exchanged as far as one cycle goes. What could not be applied here is in `UnappliedDeletions`
   | 'passes'   // the member did not answer, or not with its own answer, and that passes by waiting: no file goes in this cycle
   | 'lasting'  // the member refuses the request itself, which waiting does not change: the files go
   | 'ended';   // held, declined, or cut by an act or a shutdown: the turn decides, as for every leg
@@ -147,6 +150,42 @@ function refusedLeg(verdict: TransferRefusal, status: number): DeletionLeg {
 
 /** A request that threw: no connection, a timeout, an answer nobody can read. It says nothing of the member when this side cut it. */
 const brokenLeg = (turn: ExchangeTurn | undefined): DeletionLeg => (turn && !turn.mayContinue()) || isShuttingDown() ? 'ended' : 'passes';
+
+/** How often one cycle cuts a page of deletions in two that fails here: enough to find some twenty of them, and an end where the disk takes none. */
+const MAX_PAGE_CUTS = 200;
+
+/** What of the member's deletions could not be applied here in this cycle. The next one asks for them again; until then their paths stay out of both directions. */
+interface UnappliedDeletions { paths: Set<string>; count: number; firstFailure: unknown; cutsLeft: number }
+
+/**
+ * Apply one page of a member's deletions. One that cannot be applied, such as that of a file this instance may not remove, holds up no other: a page that
+ * fails is applied again in two halves, down to the deletions that fail by themselves. With the cuts of the cycle used up, a part that fails counts whole.
+ *
+ * A failure of this instance's database and an act on the space are not one deletion's. They are thrown, and end the cycle's files for this member.
+ */
+async function applyPage(
+  spaceId: string, page: readonly unknown[], apply: (part: readonly unknown[]) => Promise<unknown>, left: UnappliedDeletions,
+): Promise<void> {
+  try {
+    await apply(page);
+  } catch (err) {
+    if (isActRefusal(err) || isStoreSide(err)) throw err;
+    if (page.length > 1 && left.cutsLeft > 0) {
+      left.cutsLeft--;
+      const half = page.length >> 1;
+      await applyPage(spaceId, page.slice(0, half), apply, left);
+      await applyPage(spaceId, page.slice(half), apply, left);
+      return;
+    }
+    left.count += page.length;
+    left.firstFailure ??= err;
+    for (const t of page) {
+      const path = (t as { path?: unknown } | null)?.path;
+      // A path that leaves the space has no key here. Its deletion was refused by itself, and nothing at it is exchanged.
+      try { if (typeof path === 'string') left.paths.add(fileKeyOf(spaceId, path).key); } catch { /* no key, nothing to hold back */ }
+    }
+  }
+}
 
 /** The members whose files wait for the deletions, by space and member: said once for as long as it lasts, so without a window. */
 const filesWaitSaid = warnOnce<string>();
@@ -196,7 +235,10 @@ export async function syncFiles(
     // ── 1. Apply peer's file tombstones (deletions) first ─────────────────
     // Fetch tombstones before the manifest so that files deleted on the peer
     // are removed locally before the manifest comparison runs.
-    const pulled = doPull ? await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, turn) : 'whole';
+    const unapplied: UnappliedDeletions = { paths: new Set(), count: 0, firstFailure: undefined, cutsLeft: MAX_PAGE_CUTS };
+    const pulled = doPull ? await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, unapplied, turn) : 'whole';
+    if (unapplied.count > 0) reportSpaceFailure(DELETION_STEP, spaceId, unapplied.firstFailure, { unit: member.label ?? member.instanceId, count: unapplied.count, when: 'next cycle' });
+    else if (doPull && pulled === 'whole') reportSpaceRecovered(DELETION_STEP, spaceId, member.label ?? member.instanceId);
 
     // ── 1b. Push our file tombstones to the peer ──────────────────────────
     // Files we deleted locally must be propagated to the peer so they disappear there too.
@@ -378,7 +420,7 @@ export async function syncFiles(
       !isInstanceLocalFile(a.key) && !unreadableHere(a.key) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) !== 'skip';
     const verdicts = await decideArrivals(spaceId, arriving.filter(wanted)
       .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256 })));
-    const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided]);
+    const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided, ...unapplied.paths]);
 
     // A version the open conflict with this peer keeps beside ours already is neither fetched nor stored again. What lies at a copy's path is this
     // cycle's own reading of the disk.
@@ -400,7 +442,7 @@ export async function syncFiles(
     const repairVerdicts = repairable.length > 0
       ? await decideArrivals(spaceId, repairable.map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: oursMap.get(a.key)!.sha256 })))
       : { shadowed: new Set<string>(), undecided: new Set<string>() };
-    const notRepairedNow = new Set([...repairVerdicts.shadowed, ...repairVerdicts.undecided]);
+    const notRepairedNow = new Set([...repairVerdicts.shadowed, ...repairVerdicts.undecided, ...unapplied.paths]);
 
     for (const { remote, key } of arriving) {
       // Between files: an act registered on the space stops the turn here, and the file in flight was cut by its signal.
@@ -603,6 +645,7 @@ export async function syncFiles(
       // A path the peer could not look at is not one it lacks: its upload door would refuse the push, and a list it cut may hide more of them, so
       // a path its manifest does not carry is not pushed either while the list is cut. A path it carries is judged as ever.
       if (peerUnreadable.paths.couldNotLook(localPath, peerUnreadable.truncated, peerManifestMap)) continue;
+      if (unapplied.paths.has(localPath)) continue;   // the peer deleted it, and only this side still has it
       // Push only over a copy the peer has not changed since we last agreed; see decideFilePush.
       // An answer the peer has already given to exactly this offer needs no asking again: that it holds a tombstone that erased these bytes, that it
       // refused them, or that it kept the copy it lists (`sync/told-tombstoned.ts`).
@@ -685,7 +728,7 @@ export async function syncFiles(
  * Answers `refused` when the member refused a page without a hold or a decline; an answer that cannot be read is thrown.
  */
 async function pullFileTombstones(
-  member: NetworkMember, spaceId: string, remoteSpaceId: string, networkId: string, opts: () => RequestInit, turn?: ExchangeTurn,
+  member: NetworkMember, spaceId: string, remoteSpaceId: string, networkId: string, opts: () => RequestInit, unapplied: UnappliedDeletions, turn?: ExchangeTurn,
 ): Promise<DeletionLeg> {
   const peer = peerText(member.label);
   const delivery = deliveryOfMember(spaceId, member);
@@ -721,13 +764,7 @@ async function pullFileTombstones(
       return brokenLeg(turn);
     }
     const { tombstones: page, nextCursor } = answer;
-    // The member answered. What fails now fails here, and the page is asked for again next cycle.
-    try {
-      await applyPeerFileTombstones(spaceId, page, delivery, where);
-    } catch (err) {
-      log.warn(`File tombstones from ${peer} could not be applied: ${peerText(err)}`);
-      return 'whole';
-    }
+    await applyPage(spaceId, page, part => applyPeerFileTombstones(spaceId, part, delivery, where), unapplied);
     const next = serverCursorOf(nextCursor);
     // The end, an answer without pages, or a member that names the place it was asked for: none of them is a place to go on from.
     if (next === undefined || next === null || next === cursor) pullPlaces.ended(ends);
