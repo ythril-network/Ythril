@@ -867,20 +867,17 @@ it, by asking the Files collection for records that carry a deletion time. A res
 tag or property the exported record did not have, as the export is a full copy, and the import summary
 counts those removals (`keysRemoved`).
 
-> **Coming from 4.x, start your data once on the latest 6.5 release before you upgrade to 7.0.** A connection —
-> a fact about an entity, a file about a timeline entry — used to be a list of ids kept on the record
-> itself. Since 5.0 it is a small record of its own, and the starts of 5.x and 6.x turned the old lists into
-> such records. 7.0 no longer does. If a space still holds connections in the old lists, 7.0 changes nothing of
-> it and names it in an `ERROR` line in the server log at every start. The way out is that one start on 6.5, or
-> `npm run links:convert`, from source: it converts each space on its own, names each one that failed on the error
-> output with its reason and **exits with a failure status**, so a deploy step that runs it does not report
-> success over a partial run. A space that a restore or an import still holds is left alone and named; run it
-> again when that has ended.
+> **Coming from 4.x, start your data on the latest 6.5 release before you upgrade to 7.0, until its log says that every
+> space is converted.** A connection — a fact about an entity, a file about a timeline entry — used to be a list of
+> ids kept on the record itself. Since 5.0 it is a small record of its own, and the starts of 5.x and 6.x turned the
+> old lists into such records. 7.0 no longer does, and **it does not start while a space still holds connections in
+> the old lists**: serving that space would lose them. The last line in the server log names the space, the reason
+> and what to do, and no record of the space is changed.
 >
-> **A space that is not converted refuses to answer about connections**, by name, until it has been
-> converted cleanly. That is deliberate and it is the whole reason the failure is loud: the alternative is
-> a space that answers "no connections" for records that have plenty, which every reader believes. The
-> refusal names the space and tells you what to do.
+> The way out is that start on 6.5, or `npm run links:convert`, from source: it converts each space on its own, names
+> each one that failed on the error output with its reason and **exits with a failure status**, so a deploy step that
+> runs it does not report success over a partial run. A space that a restore or an import still holds is left alone
+> and named; run it again when that has ended.
 >
 > **The old way of writing connections is refused, and the refusal says what to send instead.** A script
 > still sending `entityIds`, `memoryIds` or `chronoIds` gets an error naming `linkEntities`, `linkFacts` or

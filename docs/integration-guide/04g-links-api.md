@@ -82,19 +82,33 @@ or filter the `links` collection directly.
 
 ### Data from before 5.0
 
-**Since 7.0 no start converts the 4.x lists.** The starts of 5.x and 6.x did, so an instance that ran on one of them has nothing to do, unless
-the log there named a space it could not convert. A start asks each space that is not marked as converted whether a record still holds a link in
-a list. One that holds none is marked. One that holds a link is left as it is, and one `ERROR` line in the startup log names it. **The way out:** start the data once on the latest
-6.5 release, which converts it, and upgrade again; or run `npm run links:convert` from a source checkout of this version. **A space with two collections of facts**, `<space>_memories` from before 5.0 beside `<space>_facts`,
-gets a line of its own when the older one holds links: [merge the two](#facts-in-two-collections) and start again. A start asks a marked space as well: when a
-record lists a link that has no link record, was not removed and names a record that exists, nothing is cleared, the space loses its mark and
-the `ERROR` line names it. **A personal view is
-never asked, marked or reported:** it is not a space and holds no records of its own, and a link read through it is answered by its members.
+**Since 7.0 no start converts the 4.x lists, and the server does not start over a space that still holds links in them.** The starts of 5.x and
+6.x converted them, so an instance that ran on one of them has nothing to do, unless the log there named a space it could not convert.
 
-**A space that is not converted is refused rather than answered.** A walk along its links, a search that expands along them and the
-check for what still points at an entity return an error naming the space and the way out. Answering with an empty link set would be a lie
-every reader believes, which is the one outcome worse than an error. A `filter` over `links` lists the link records that are stored, and
-there are none yet for what the old lists hold.
+A start asks each space that is not marked as converted whether a record still holds a link in a list. One that holds none is marked. Over one
+that holds a link the start ends with exit code 1 before the server takes a request. No record of the space is changed, and **the last line in
+the log** (`FATAL`) names every such space, the reason and what to do:
+
+| The last line names | What to do |
+| --- | --- |
+| Links in lists from before 5.0 | Start this data on the latest 6.5 release until its log says `Link conversion: <space> converted`, then start 7.0 again; or run `npm run links:convert` from a source checkout of this version |
+| Facts with links under the collection name from before 5.0 (`<space>_memories` beside `<space>_facts`) | [Merge the two](#facts-in-two-collections), then start 7.0 again |
+| A space that is not marked as converted and that the database could not read | Repair what the database reports and start again; the next start asks again |
+| A rename of such a space that is not finished | Restore the backup from before the rename. Do not start the data on 6.5: it would mark the space without asking |
+| A space that the settings file still calls converted, because the file could not be written | Make `config.json` writable first and start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
+
+A start asks a marked space as well: when a record lists a link that has no link record, was not removed and names a record that exists, nothing is
+cleared, the space loses its mark, and the start ends over it as over any other. A marked space that cannot be read does not end the start; the
+log names it, and the next start asks it again. Neither does a space that is being deleted. **A personal view is never asked, marked or
+reported:** it is not a space and holds no records of its own, and a link read through it is answered by its members.
+
+**No space is created over such lists.** A space that left `config.json` leaves its collections in the database. When one of them holds a link in
+a list, a new space with that id is refused with `409`, the reason and the way out, and nothing is changed.
+
+**A space without the mark that is added to `config.json` while the server runs is refused rather than answered**, until the next start asks it. A
+walk along its links, a search that expands along them and the check for what still points at an entity return an error naming the space and the
+way out. Answering with an empty link set would be a lie every reader believes, which is the one outcome worse than an error. A `filter` over
+`links` lists the link records that are stored, and there are none yet for what the old lists hold.
 
 **There is no way to turn a converted space back.** It was an ordinary reversible setting while the arrays
 existed and both shapes could be read; with one shape left, turning it off would mean "read my links from a
@@ -110,13 +124,14 @@ of it.
 ### Facts in two collections
 
 A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`. When both exist and the old one holds facts, it leaves
-both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. To bring the facts over
+both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. When the older one holds a link and
+the space is not marked as converted, [the start ends](#data-from-before-50). To bring the facts over
 **with their links**, do this for each such space, while no restore or import stands on the instance:
 
 1. In `mongosh` on Ythril's database, look at `db.getCollection("ythril_counters").findOne({ _id: "<space>" })`. While it says
-   `positionsOwed: "carry"`, leave the server running: it is still giving the served facts their place in the sync, and facts that are copied
-   before that has ended can stay unsent to an instance that lacks them. Then stop the server and leave the database running. Make a copy of
-   the database (`mongodump`).
+   `positionsOwed: "carry"` and the server runs, leave it running: it is still giving the served facts their place in the sync, and facts that
+   are copied before that has ended can stay unsent to an instance that lacks them. When the start ends, no server can finish that; go on. Then
+   stop the server if it runs, and leave the database running. Make a copy of the database (`mongodump`).
 2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
    the links of the older copy. With the second command, the server gives the copied facts their place in the sync with other instances,
    within a few minutes after its next start:
@@ -135,7 +150,7 @@ both as they are and says so in a `WARN` line. The instance serves `<space>_fact
 
 3. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
 4. Start **this version, not 6.5**: a start of 6.5 clears the lists of a space that is marked as converted without asking what they hold, so the
-   links you just copied would be lost. When one of them is left to convert, the `ERROR` line of this start names the space, and the way out above
+   links you just copied would be lost. When one of them is left to convert, this start ends, its last line names the space, and the way out above
    converts it, also when that is a start on 6.5.
 
 A fact or a link that was deleted from `<space>_facts` and is still in the older collection can come back.

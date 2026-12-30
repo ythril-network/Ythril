@@ -284,8 +284,9 @@ one of the records is not found when the database simply could not be asked.
 
 ### Two things changed in 5.0
 
-Upgrading from 4.x: connections stored as lists of ids on the record are converted to link records by the first
-start on the latest 6.5 release. Do that start before you upgrade to 7.0, which no longer converts them. Two rules follow.
+Upgrading from 4.x: connections stored as lists of ids on the record are converted to link records by a
+start on the latest 6.5 release. Do that start before you upgrade to 7.0, which no longer converts them and does not start while a space still
+holds some. Two rules follow.
 
 **1. Deleting a record that something still points at is refused** — but only in a space with the strict
 reference setting on. Delete a fact that a timeline entry refers to and you get a message naming what refers
@@ -296,8 +297,8 @@ exists.
 the field to send instead — the same ids, a different name. The conversion turns every stored list into links
 before the lists are removed, so nothing stored is lost. Attaching a record in the tabs works as usual.
 
-**A space that was not converted says so** rather than answering that it has no connections, and names
-itself in the message. That is the one case where you have to do something, and the message says what. A personal view is never among them: it holds no records of its own, so there is nothing in it to
+**A space that was not converted keeps the server from starting**, because its connections would be lost. The last line in the server's log names
+the space and says what to do; until then nothing of it is changed. A personal view is never among them: it holds no records of its own, so there is nothing in it to
 convert, and the connections it shows are those of the spaces it reads.
 
 ---

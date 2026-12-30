@@ -551,8 +551,10 @@ arguments that are not an object) is now a row, and so is a refused act. A write
 its space. Expect more rows with a `4xx` or `5xx` status in the log, and none with a change list; nothing already stored
 changes, and a rollback only stops writing them.
 
-**Coming from 4.x to 7.0, start your data once on the latest 6.5 release first.** That start turns the link lists of 4.x into link records;
-since 7.0 no start does ([Links API → Data from before 5.0](04g-links-api.md#data-from-before-50)).
+**Coming from 4.x to 7.0, start your data on the latest 6.5 release first, until its log says that every space is converted.** That start turns the
+link lists of 4.x into link records; since 7.0 no start does. A space that still holds such a list would lose links on 7.0, so the server does not
+start: it ends with exit code 1, no record of the space is changed, and the last line in the log names the space, the reason and what to do
+([Links API → Data from before 5.0](04g-links-api.md#data-from-before-50)). A container that restarts by itself says the same again each time and changes nothing more.
 
 ### A backup or an export from before 5.0
 
