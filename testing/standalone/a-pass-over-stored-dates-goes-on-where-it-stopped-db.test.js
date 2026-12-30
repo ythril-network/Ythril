@@ -8,8 +8,9 @@
  *
  * - A space takes a member's page once ITS pass has ended, and answers `503` before that. A long pass of one space holds back no other, and its
  *   own entries are read and changed as ever.
- * - A pass that ended half-way, with the server, goes on behind the last entry it read. One that has ended reads nothing again at the next start.
- * - A change that lands between the pass's read of an entry and its write stays, whatever it changed, and the date it left alone is turned all the
+ * - A pass that ended half-way, with the server, goes on behind the last entry it read, and before one whose write failed. One that has ended reads
+ *   nothing again at the next start.
+ * - A change that lands between the pass's read of an entry and its write stays, whatever it changed, and each date it left alone is turned all the
  *   same.
  * - The mark of how far the pass came belongs to the entries of the space: it follows a rename, and a restore of an older backup starts the pass
  *   anew, also one that was abandoned half-way, that loaded entries without a position, that overtook the pass over the positions, or that was made
@@ -21,8 +22,8 @@
  * ## Why a relay
  *
  * The window between the read and the write of one entry is too short to hit by timing. The server's client goes through
- * `_delayed-write-relay.mjs`, which holds the first write of the pass until the changes beside it have been made. Whether they land before that
- * write or wait for it is the implementation's; what is asked is what the entries say in the end.
+ * `_delayed-write-relay.mjs`, which holds the first write of the pass until the changes beside it have been made. That they are made while it is held
+ * is asked too: where they wait for that write, nothing lands in the window and the case tries nothing.
  *
  * What two members make of it is `two-members-that-turn-their-stored-dates-alone-hold-one-text-db`.
  *
@@ -36,7 +37,7 @@ import { mongoSkipReason, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harn
 import { build, openPushDoor } from './_push-door.mjs';
 import { startDelayedWriteRelay } from './_delayed-write-relay.mjs';
 import { clearActEntries } from './_space-act-harness.mjs';
-import { settleWithin } from './_write-faults.mjs';
+import { settleWithin, withValidator } from './_write-faults.mjs';
 import { assertRestoreCovers, callDataDoor, restoreAsActs, restoreModules, servingOnly, settleRestoreActs, startRestoreActs, takeBackup } from './_restore-act.mjs';
 
 const skip = await mongoSkipReason();
@@ -57,10 +58,12 @@ const NAMES = Object.keys(ENTRIES);
 const TURNED = NAMES.filter(name => ENTRIES[name][0] !== ENTRIES[name][1]);
 const SENT = 0, KEPT = 1;
 const datesAs = form => Object.fromEntries(NAMES.map(name => [name, ENTRIES[name][form]]));
-/** More entries than any space here holds: a pass given this many ends. */
+/** More entries than a space made by `seed` holds: a pass given this many ends. */
 const ALL = 1_000;
-/** How long the changes beside a held write are waited for before it is let go: an implementation can make them wait for it. */
+/** How long an act beside a held write is watched before the write is let go: it is to wait for it. */
 const BESIDE_MS = 2_000;
+/** How long the changes beside a held write have to land: they are to wait for nothing, so only a slow machine needs it. */
+const LANDS_MS = 30_000;
 const WRITES = new Set(['insert', 'update', 'delete', 'findAndModify', 'findandmodify', 'bulkWrite']);
 
 describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }, () => {
@@ -85,6 +88,16 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
   }
   const storeAsOf6 = (space) => door.coll(space, 'chrono')
     .insertMany(NAMES.map((name, i) => build.chrono(space, name, i + 1, { startsAt: ENTRIES[name][SENT], pos: i + 1, posAtSeq: i + 1 })));
+  /** `space` with `count` entries of 6.x that each have a date to turn, and no mark. */
+  async function seedMany(space, count) {
+    await door.wipe(space);
+    await door.coll(space, 'chrono').insertMany(Array.from({ length: count }, (_, i) => i + 1)
+      .map(n => build.chrono(space, `entry ${n}`, n, { startsAt: ENTRIES.dots[SENT], pos: n, posAtSeq: n })));
+    await door.setCounter(space, count);
+  }
+  const untouched = (space) => door.coll(space, 'chrono').countDocuments({ startsAt: ENTRIES.dots[SENT] });
+  /** Give an entry that was read its old text back without a position of its own, as no writer leaves it: only a pass that reads it again turns it. */
+  const putBack = (space, id) => door.coll(space, 'chrono').updateOne({ _id: id }, { $set: { startsAt: ENTRIES[id][SENT] } });
   const start = () => dates.holdStoredDatesUntilRead();
   const pass = (space, rows = ALL) => dates.finishStoredDatesOf(space, { rows });
   /** Carry the positions of `space`, as its first start with 6.0 does and the end of every restore. */
@@ -143,16 +156,26 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       const first = await pass(LONG, 3);
       assert.equal(first.finished, false);
       assert.ok(first.changed > 0 && first.changed < TURNED.length, `the first part changed ${first.changed} of ${TURNED.length}, so it was not cut`);
+      await putBack(LONG, 'dots');
       start();
       const second = await pass(LONG);
       assert.deepEqual({ finished: second.finished, changed: first.changed + second.changed }, { finished: true, changed: TURNED.length });
+      assert.deepEqual(await datesOf(LONG), { ...datesAs(KEPT), dots: ENTRIES.dots[SENT] });
+    });
+
+    it('goes on before an entry whose write failed, and holds the space until that one is turned as well', async () => {
+      const refusesOne = { $or: [{ _id: { $ne: 'zone' } }, { startsAt: ENTRIES.zone[SENT] }] };
+      const failed = await withValidator(door.mongo.getDb(), `${LONG}_chrono`, refusesOne, () => pass(LONG));
+      assert.equal(failed.finished, false);
+      assert.deepEqual(await datesOf(LONG), { ...datesAs(KEPT), zone: ENTRIES.zone[SENT] });
+      assert.deepEqual(await pageTo(LONG, 'page'), { code: 503, stored: false });
+      assert.equal((await pass(LONG)).finished, true);
       assert.deepEqual(await datesOf(LONG), datesAs(KEPT));
     });
 
     it('reads nothing again once it has ended, so a start costs no more in a larger space', async () => {
       assert.equal((await pass(LONG)).finished, true);
-      // Planted behind the mark without a position of its own, as no writer leaves it: only a pass that reads the space again could turn it.
-      await door.coll(LONG, 'chrono').updateOne({ _id: 'dots' }, { $set: { startsAt: ENTRIES.dots[SENT] } });
+      await putBack(LONG, 'dots');
       start();
       assert.deepEqual(await pass(LONG), { finished: true, changed: 0 });
       assert.equal((await datesOf(LONG)).dots, ENTRIES.dots[SENT]);
@@ -196,8 +219,34 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     });
   });
 
-  it('a change that lands between the read and the write of the pass stays, and the date it left alone is turned', async () => {
+  // The server reads and writes a thousand entries at once, and ten thousand of one space before the next has its turn (`sync/stored-dates.ts`).
+  describe('a space longer than what is read at once', () => {
+    it('is read on from one part to the next, up to the number the call is given', async () => {
+      await seedMany(LONG, 2_500);
+      start();
+      assert.deepEqual(await pass(LONG, 1_500), { finished: false, changed: 1_500 });
+      assert.equal(await untouched(LONG), 1_000);
+      assert.deepEqual(await pass(LONG, Infinity), { finished: true, changed: 1_000 });
+      assert.equal(await untouched(LONG), 0);
+    });
+
+    it('lets a short one have its turn before it has ended', async () => {
+      await seedMany(LONG, 10_500);
+      await seed(SHORT);
+      start();
+      const turns = relay.record(c => c.update === `${LONG}_chrono` || c.update === `${SHORT}_chrono`);
+      await dates.runStoredDatesTick();
+      turns.stop();
+      const order = turns.commands.map(c => c.update).filter((name, i, all) => name !== all[i - 1]);
+      assert.deepEqual(order, [`${LONG}_chrono`, `${SHORT}_chrono`, `${LONG}_chrono`]);
+      assert.equal(await untouched(LONG), 0);
+      assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
+    });
+  });
+
+  it('a change that lands between the read and the write of the pass stays, and each date it left alone is turned', async () => {
     await seed(LONG);
+    await door.coll(LONG, 'chrono').updateMany({ _id: { $in: TURNED } }, { $set: { endsAt: '28.02.2027' } });
     start();
     const { held, running } = await passHeldAtItsWrite();
 
@@ -207,15 +256,17 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       ...redated.map(id => chrono.updateChrono(LONG, id, { startsAt: '2027-01-31' })),
       ...renamed.map(id => chrono.updateChrono(LONG, id, { title: `new title of ${id}` })),
     ]);
-    await settleWithin(beside, BESIDE_MS);
+    const landed = await settleWithin(beside, LANDS_MS);
     held.disarm();
     held.releaseAll();
+    assert.equal(landed.settled, true, 'the changes waited for the write of the pass, so none landed between its read and its write');
     const written = await beside;
-    await running;
-    for (let turn = 0; turn < NAMES.length && !(await pass(LONG)).finished; turn++) { /* what landed behind the mark meanwhile */ }
+    // Its own end lets the space go, so nothing is left for another pass to turn.
+    assert.equal((await running).finished, true);
 
     const rows = await rowsOf(LONG);
     assert.deepEqual(await datesOf(LONG), { ...datesAs(KEPT), ...Object.fromEntries(redated.map(id => [id, '2027-01-31'])) });
+    for (const id of TURNED) assert.equal(rows[id].endsAt, '2027-02-28', id);
     for (const id of renamed) assert.equal(rows[id].title, `new title of ${id}`);
     for (const { _id, seq } of written) assert.equal(rows[_id].seq, seq, `${_id} has the version its change gave it`);
   });
@@ -226,11 +277,12 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     start();
     const first = await pass(OLD, 3);
     assert.equal(first.finished, false);
+    await putBack(OLD, 'dots');
     await renameSpace(OLD, NEW);
     assert.deepEqual(await pageTo(NEW, 'page'), { code: 503, stored: false });
     const second = await pass(NEW);
     assert.deepEqual({ finished: second.finished, changed: first.changed + second.changed }, { finished: true, changed: TURNED.length });
-    assert.deepEqual(await datesOf(NEW), datesAs(KEPT));
+    assert.deepEqual(await datesOf(NEW), { ...datesAs(KEPT), dots: ENTRIES.dots[SENT] });
     assert.deepEqual(await pageTo(NEW, 'page'), { code: 200, stored: true });
   });
 
