@@ -498,6 +498,8 @@ export async function syncFiles(
               // them as an ordinary arrival, with its true deliverer.
               // Removed where the manifest found them (`heldFileAt`): `key` is the NFC row id, and on a file system that keeps a
               // decomposed name the bytes are not at it. The record is still looked up by the same key.
+              // Until then the file is not here, whether or not the bytes could be removed.
+              leg.refused('not_now');
               if (await removeUnrecordedBytes(spaceId, { held: local.diskPath }, null)) countFileArrival('pull', 'repaired_missing_row');
               continue;
             }

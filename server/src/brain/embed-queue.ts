@@ -577,12 +577,15 @@ export async function retireEmbedJob(
  * Retire the jobs of many records of one kind that are gone — `retireEmbedJob`'s rule for a batch: a merge's
  * re-keyed edges, a cascade's chunk. By `embedJobId`, never a hand-spelled `${kind}:${id}` (a second spelling of
  * the id is how a retire comes to match nothing), and chunked, so a hub's thousands of ids are never one `$in`.
+ * With `queuedBefore` a job stays that was queued at that time or later: it is of a record that was stored under the same id since.
  */
 export async function retireEmbedJobs(
-  spaceId: string, recordType: BrainEmbedRecordType, recordIds: readonly string[],
+  spaceId: string, recordType: BrainEmbedRecordType, recordIds: readonly string[], { queuedBefore }: { queuedBefore?: string | undefined } = {},
 ): Promise<void> {
+  // A job from before the field existed was queued before any time that is asked for.
+  const old = queuedBefore === undefined ? {} : { queuedAt: { $not: { $gte: queuedBefore } } };
   for (const batch of inChunks(recordIds, SWEEP_BATCH)) {
-    await jobs(spaceId).deleteMany(asFilter<BrainEmbedJobDoc>({ _id: { $in: batch.map(id => embedJobId(recordType, id)) } }));
+    await jobs(spaceId).deleteMany(asFilter<BrainEmbedJobDoc>({ _id: { $in: batch.map(id => embedJobId(recordType, id)) }, ...old }));
   }
 }
 

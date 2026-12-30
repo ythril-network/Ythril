@@ -11,8 +11,8 @@
  *   Each is refused with the one answer of a full space, and what was there stays as it was.
  * - **What a member sends is asked for as what it becomes.** Its version of a file we changed too is stored beside ours, so it needs room of its own; its
  *   next version of a file we did not change takes the place of the one before it. Stored in either way, it waits for room no more. A version that was kept
- *   beside ours before is not stored again, so it asks for nothing, and neither does an older one than ours. Another version that goes on in the place of
- *   such an upload is asked for as if it had come alone.
+ *   beside ours before is not stored again, so it asks for nothing, and neither does an older one than ours. That can change until the last part is here:
+ *   ours is edited, the copy is deleted, or another version goes on in the place of the first one. So the file is asked for once more by what it is then.
  * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too, one that ends without a file
  *   gives it back at once, and a part of a sender that has left begins none.
  *
@@ -41,7 +41,7 @@ const types = (n) => ({ entity: Object.fromEntries(Array.from({ length: n }, (_,
 
 const SPACES = {
   again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, kept: {}, older: {}, ended: {}, quits: {},
-  backed: {},
+  backed: {}, changes: {}, once: {},
   quiet: { suppressEmbeddings: false, typeSchemas: { fact: { quiet: { suppressEmbeddings: true } } } },
   loaded: rdfMeta('loaded', { validationMode: 'off' }),
 };
@@ -247,11 +247,104 @@ describe('a full space is asked for what a write adds (real routes, real MongoDB
     refused(await part(PATH, another, 0, whole / 2), 'another version of the same size');
     assert.equal(waitsHere('kept'), true, 'fixture: a refused file of a member is not known to wait');
 
-    for (const [goesOn, from, to] of [['from its first part', 0, whole / 2], ['with its last part', whole / 2, whole]]) {
-      const begun = await part(PATH, theirs, 0, whole / 2);
+    const FIRST = [0, whole / 2], LAST = [whole / 2, whole];
+    for (const [goesOn, sent] of [['from its first part', [FIRST, LAST]], ['with its last part', [LAST]]]) {
+      const begun = await part(PATH, theirs, ...FIRST);
       assert.equal(begun.status, 202, `fixture: the version that lies here already: ${begun.text}`);
-      refused(await part(PATH, another, from, to), `another version that goes on ${goesOn} where the one that lies here began`);
+      let answer;
+      for (const range of sent) answer = await part(PATH, another, ...range);
+      refused(answer, `another version that goes on ${goesOn} where the one that lies here began`);
+      assert.deepEqual(parts(), [], 'its parts stay');
     }
+  });
+
+  describe('a file of a member that needed no room at its first part is asked for what it is at its last one', () => {
+    const whole = 4 * KiB, theirs = 'y'.repeat(whole), edited = 'e'.repeat(whole);
+    let part, recordSyncBase;
+    before(async () => {
+      ({ part } = await sentByMember('changes'));
+      ({ recordSyncBase } = await import('../../server/dist/sync/file-agreement.js'));
+    });
+    const put = async (file, bytes) => taken(await send('POST', `/api/files/changes?path=${file}`, undefined, { raw: bytes }), `our own ${file}`);
+    const remove = async (file) => taken(await send('DELETE', `/api/files/changes?path=${encodeURIComponent(file)}`), `the deletion of ${file}`);
+    const first = (file) => part(file, theirs, 0, whole / 2), last = (file) => part(file, theirs, whole / 2, whole);
+    /** `before`: how the file comes to need no room, while there is some. `meanwhile`: what somebody does here between the two parts. */
+    const WAYS = {
+      'it was to take the place of ours, and we edited that': {
+        before: async (file) => { await put(file, text(4)); await recordSyncBase('changes', file, MEMBER, sha256(text(4))); },
+        meanwhile: async (file) => { limit('changes', MiB); await put(file, edited); limit('changes', 1); },
+      },
+      'it was kept beside ours before, and somebody deleted that copy': {
+        before: async (file) => {
+          await put(file, text(4));
+          taken(await first(file), 'the first part, while there is room');
+          const kept = await last(file);
+          assert.equal(typeof kept.body?.conflict?.path, 'string', `fixture: it was not kept beside ours: ${kept.text}`);
+          return kept.body.conflict.path;
+        },
+        meanwhile: (file, copy) => remove(copy),
+      },
+    };
+    for (const [i, [way, { before: prepare, meanwhile }]] of Object.entries(WAYS).entries()) {
+      it(way, async () => {
+        const { waitsHere } = await import('../../server/dist/sync/waits-for-room.js');
+        const file = `changes-${i}.bin`, parts = () => d.staged('changes').filter((f) => f.endsWith('.bin'));
+        limit('changes', MiB);
+        const copy = await prepare(file);
+        await isFull('changes');
+        const begun = await first(file);
+        assert.equal(begun.status, 202, `fixture: its first part asked for room: ${begun.text}`);
+        await meanwhile(file, copy);
+        refused(await last(file), 'its last part, which would store all of it');
+        assert.deepEqual(parts(), [], 'its parts stay, and nothing can complete them');
+        assert.equal(waitsHere('changes'), true, 'it is not known to wait for room');
+
+        limit('changes', MiB);
+        taken(await first(file), 'its first part once there is room');
+        const stored = await last(file);
+        taken(stored, 'its last part once there is room');
+        assert.equal(fs.readFileSync(inFiles('changes', stored.body?.conflict?.path ?? file), 'utf8'), theirs);
+      });
+    }
+
+    it('but not when we deleted it meanwhile: it is not stored, so it does not wait for room either', async () => {
+      const { waitsHere } = await import('../../server/dist/sync/waits-for-room.js');
+      const file = 'deleted.bin';
+      limit('changes', MiB);
+      await put(file, text(1));
+      await recordSyncBase('changes', file, MEMBER, sha256(theirs));
+      await isFull('changes');
+      const begun = await first(file);
+      assert.equal(begun.status, 202, `fixture: a version older than ours asked for room: ${begun.text}`);
+      await remove(file);
+      const answer = await last(file);
+      assert.deepEqual([answer.status, answer.body], [200, { tombstoned: true }], answer.text);
+      assert.equal(waitsHere('changes'), false, 'a file that nobody would store waits for room');
+    });
+
+    it('and when nothing changed it takes the place of ours in the full space', async () => {
+      const file = 'unchanged.bin';
+      limit('changes', MiB);
+      await put(file, text(4));
+      await recordSyncBase('changes', file, MEMBER, sha256(text(4)));
+      await isFull('changes');
+      taken(await first(file), 'its first part');
+      taken(await last(file), 'its last part');
+      assert.equal(fs.readFileSync(inFiles('changes', file), 'utf8'), theirs);
+    });
+  });
+
+  it('a file that was promised its room keeps it to the end, also when its hash is named with the first part only and the limit is lower by then', async () => {
+    const PATH = 'named-once.bin', bytes = text(4), half = 2 * KiB;
+    const part = (from, to, headers) => send('POST', `/api/files/once?path=${PATH}`, undefined, {
+      raw: bytes.slice(from, to), headers: { 'Content-Range': `bytes ${from}-${to - 1}/${bytes.length}`, ...headers },
+    });
+    limit('once', MiB);
+    taken(await part(0, half, { 'X-Expected-Sha256': sha256(bytes) }), 'its first part');
+    await isFull('once');
+    const last = await part(half, bytes.length);
+    taken(last, 'its last part');
+    assert.equal(last.body?.sha256, sha256(bytes), last.text);
   });
 
   it('an older version than ours that a member sends again asks for no room: it is not stored', async () => {

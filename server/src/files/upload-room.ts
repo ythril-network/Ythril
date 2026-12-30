@@ -5,17 +5,19 @@
  *
  * - **One request at a time works on an upload,** from storing its range to the end of the request that got the last one and puts the file together.
  *   The turn is taken when the body of the range is here, so a slow sender holds up nobody.
- * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room once, before its first range is staged. A limit
- *   that is set later is asked for the rest, and what it is promised under the others stands meanwhile. When nothing of it is staged it is promised nothing.
+ * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room before its first range is staged. A limit that is
+ *   set later is asked for the rest, and what it is promised under the others stands meanwhile. When nothing of it is staged it is promised nothing.
+ * - **What the file brings is worked out again when all its ranges are here,** and what goes beyond the promise is asked for.
  *
  * ## What they prevent
  *
- * - **An upload that is refused half way.** A range that fails gives back nothing the others need, so an upload that was taken is taken to its end.
- *   Ranges that a wipe removed are asked for again: their room may be somebody else's by now.
+ * - **An upload that is refused half way.** A range that fails gives back nothing the others need, so an upload that was taken is taken to its end, unless
+ *   it brings more by then. Ranges that a wipe removed are asked for again: their room may be somebody else's by now.
  * - **A limit that is passed.** The promise is made smaller by what the folder of the upload holds, which is read before and after each range, never
  *   added up from what the ranges say of themselves.
- * - **A version that comes in on another one's room.** Two versions of one length are the same upload, and one of them may need no room (it lies here
- *   already). So room that was asked for one version is given back when a range of another one comes, or of one that is not named, and that is asked for.
+ * - **A file that comes in on the room of what it was at its first range.** What it brings hangs on what stands at its path, on what lies here already and
+ *   on which version it is, since two versions of one length are the same upload. Each of them can be another one at the last range, which is the one that
+ *   decides where the file goes.
  * - **A file that is put together while another sender changes its ranges,** and one that two requests put together.
  * - **A range that was answered as staged and is gone.** Whoever cleans up asks here first ({@link UploadRooms.whenIdle}).
  * - **Room that is promised to nobody.** Every way in which the ranges go ends in giving it back: the end of the upload, a discard, a cleaning, and
@@ -54,9 +56,7 @@ export interface UploadName { readonly id: string; readonly spaceId: string }
 export interface UploadToStage extends UploadName {
   readonly path: string;
   readonly total: number;
-  /** The hash of the whole file, where the sender says it. */
-  readonly version?: string | undefined;
-  /** What the whole file brings: `version`, or any where none is stated. Asked for only where there is a limit and the upload has no room yet. */
+  /** What the whole file brings, as things stand at the call. Called only where there is a limit: before the first range, and when all of them are here. */
   readonly growth: () => Growth | Promise<Growth>;
   /** Is the sender gone, so that nobody hears an answer? Asked of a range that had to wait. */
   readonly hasLeft: () => boolean;
@@ -72,14 +72,17 @@ export interface CompleteUpload extends RoomHold {
 export type StoredRange = { received: number; complete: false } | { received: number; complete: true; room: CompleteUpload };
 
 export interface UploadRoomDeps {
-  readonly hold: (spaceId: string, growth: () => Growth | Promise<Growth>) => Promise<HeldRoom>;
+  readonly hold: (spaceId: string, growth: () => Growth | Promise<Growth>, how?: { readonly stored: { readonly files: number } }) => Promise<HeldRoom>;
   /** The bytes staged of an upload now: 0 where it has no folder. */
   readonly stagedBytes: (upload: UploadName) => Promise<number>;
   readonly removeStaged: (upload: UploadName) => Promise<void>;
 }
 
-/** An upload that is promised room. `version`: the one it was asked for, none for any. `staged`: the bytes of its ranges that are taken out of the hold. */
-interface PromisedUpload extends UploadName { readonly version: string | undefined; readonly hold: HeldRoom; staged: number }
+/** An upload that is promised room. `staged`: the bytes of its ranges that are taken out of the hold. */
+interface PromisedUpload extends UploadName { readonly hold: HeldRoom; staged: number }
+
+/** Why a request looks at its upload: its range comes next, it could not be stored, or it is stored and may have been the last one. */
+type Look = 'a range follows' | 'a range failed' | 'a range is here';
 
 export class UploadRooms {
   private readonly uploads = new Map<string, PromisedUpload>();
@@ -105,10 +108,10 @@ export class UploadRooms {
         await stage();
       } catch (err) {
         // The sender is told why its range failed. Room that this look cannot give back is given back by the cleaning.
-        await this.haveTheRestPromised(sent, 'no range follows').catch(() => undefined);
+        await this.haveTheRestPromised(sent, 'a range failed').catch(() => undefined);
         throw err;
       }
-      const upload = await this.haveTheRestPromised(sent, 'no range follows');
+      const upload = await this.haveTheRestPromised(sent, 'a range is here');
       const received = upload?.staged ?? 0;
       if (!upload || received < sent.total) return { received, complete: false };
       endsLater = true;
@@ -170,14 +173,14 @@ export class UploadRooms {
   }
 
   /** Look at what is staged, and have exactly the rest promised. Answers the upload, or nothing when nothing of it is staged and no range follows. */
-  private async haveTheRestPromised(sent: UploadToStage, next: 'a range follows' | 'no range follows'): Promise<PromisedUpload | undefined> {
+  private async haveTheRestPromised(sent: UploadToStage, look: Look): Promise<PromisedUpload | undefined> {
     const staged = await this.deps.stagedBytes(sent);
-    if (staged === 0 && next === 'no range follows') {
+    if (staged === 0 && look !== 'a range follows') {
       this.giveBack(sent);
       return undefined;
     }
     try {
-      return await this.promise(sent, staged);
+      return await this.promise(sent, staged, look === 'a range is here' && staged >= sent.total);
     } catch (err) {
       if (err instanceof QuotaError) {
         this.giveBack(sent);
@@ -188,16 +191,11 @@ export class UploadRooms {
     }
   }
 
-  private async promise({ id, spaceId, version, growth }: UploadToStage, staged: number): Promise<PromisedUpload> {
-    const rest = async (): Promise<Growth> => {
-      const whole = await growth();
-      return { ...whole, files: (whole.files ?? 0) - staged };
-    };
-    const askedFor = this.uploads.get(id)?.version;
-    if (askedFor !== undefined && askedFor !== version) this.giveBack({ id, spaceId });
+  private async promise({ id, spaceId, growth }: UploadToStage, staged: number, isWhole: boolean): Promise<PromisedUpload> {
+    const stored = { files: staged };
     const known = this.uploads.get(id);
     if (!known) {
-      const upload: PromisedUpload = { id, spaceId, version, hold: await this.deps.hold(spaceId, rest), staged };
+      const upload: PromisedUpload = { id, spaceId, hold: await this.deps.hold(spaceId, growth, { stored }), staged };
       this.uploads.set(id, upload);
       return upload;
     }
@@ -211,8 +209,8 @@ export class UploadRooms {
       known.hold.landed({ files: staged - known.staged });
     }
     known.staged = staged;
-    // A limit that was set since has not heard of it.
-    await known.hold.coverNewLimits(rest);
+    // A limit that was set since has not heard of it, and the others heard what it brought at its first range.
+    await known.hold.askMore(growth, { stored, again: isWhole });
     return known;
   }
 

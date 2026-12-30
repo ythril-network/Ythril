@@ -17,7 +17,8 @@
  *    own room between its ranges and its place, where no measurement finds it.
  *  - A range whose sender left while it waited is not stored: it would begin a new upload, whose room is promised for an hour to nobody.
  *  - A limit that is set while an upload goes on is asked for the rest of it, and until that is known the upload keeps the room it had.
- *  - Room that was asked for one version of a file is not room for another: a sender that goes on with other bytes of the same length is asked for those.
+ *  - What a file brings can change while it comes: what it was to replace is gone, or it was here already and is no more. So it is worked out again when all
+ *    ranges are here, and only what goes beyond the promise is asked for.
  *  - What a save is told of the space and of the instance is waited for at one moment, not one after the other.
  *  - Saves that find no room at one moment share the cleaning: none is refused for room that is being made.
  *
@@ -200,43 +201,79 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
     assert.deepEqual(filesBelow(folder), []);
   });
 
-  describe('room that was asked for one version of a file', () => {
-    const NAME = 'versions.bin';
-    /** What each version brings: a version that is kept here already brings nothing. Without a stated one it can be any. */
-    const BRINGS = { kept: 0, next: TOTAL, after: TOTAL };
-    const send = (space, version, data, start) => up.chunks.storeChunk(space, NAME, data, start, TOTAL, { version, growth: () => ({ files: BRINGS[version] ?? TOTAL }) });
+  describe('what a file brings is worked out again when all its ranges are here', () => {
+    const NAME = 'turns.bin';
+    /** An upload into a space of its own. Its first range is stored while the file brings `first`, and `last` stores the other one when it brings `then`. */
+    const begun = async (space, limit, first) => {
+      let growth = first;
+      const send = (data, start) => up.chunks.storeChunk(space, NAME, data, start, TOTAL, { growth: () => growth });
+      up.addSpace(space, limit);
+      assert.deepEqual(await send(FIRST, 0), { received: PART, complete: false }, 'fixture: the first range was not taken');
+      return {
+        last: (then) => { growth = then; return send(SECOND, PART); },
+        save: (bytes) => up.room.withRoom(space, { files: bytes }, async () => {}),
+        ranges: () => filesBelow(up.folderOf(space, NAME, TOTAL)),
+      };
+    };
+    const NOTHING = { files: 0 }, ALL = { files: TOTAL };
 
-    for (const [title, version, start] of [
-      ['another one that begins anew in its place', 'next', 0],
-      ['another one that comes with a later range', 'next', PART],
-      ['a range that says no longer which one it is', undefined, PART],
-    ]) {
-      it(`is no room for ${title}`, async () => {
-        const space = `kept-then-${version ?? 'unsaid'}-${start}`;
-        up.addSpace(space, TOTAL - 1);
+    it('it is refused when it brings more than at its first one and there is no room for that, and its ranges go', async () => {
+      const { last, save, ranges } = await begun('more-now', TOTAL - 1, NOTHING);
+      await logLinesDuring(async () => {
+        await assert.rejects(last(ALL), { name: 'QuotaError' }, 'the whole file came in without a question');
+        assert.deepEqual(ranges(), [], 'its ranges stay, and nothing can complete them');
+        await save(TOTAL - 1);
+      });
+    });
+
+    it('what is stored of it already is counted once, so it finds the room that is there', async () => {
+      const { last, save } = await begun('just-enough', TOTAL, NOTHING);
+      await logLinesDuring(async () => {
+        const { complete, room } = await last(ALL);
+        assert.equal(complete, true);
+        await assert.rejects(save(1), { name: 'QuotaError' }, 'it counts for nobody');
+        room.cancel();
+      });
+    });
+
+    it('what its record brings beside its bytes is promised from then on, and given back when the upload ends without it', async () => {
+      const { last, save } = await begun('with-a-record', 2 * TOTAL, NOTHING);
+      await logLinesDuring(async () => {
+        const { complete, room } = await last({ files: TOTAL, brain: PART });
+        assert.equal(complete, true);
+        await assert.rejects(save(TOTAL), { name: 'QuotaError' }, 'the room of its record was given to a save');
+        await save(TOTAL - PART);
+        room.cancel();
+        await save(TOTAL);
+      });
+    });
+
+    it('it is not asked again for what it was promised, also when the limit is lower by now', async () => {
+      const { last } = await begun('lower-now', TOTAL, ALL);
+      up.setLimit('lower-now', 1);
+      const { complete, room } = await last(ALL);
+      assert.equal(complete, true, 'a file that was taken was not taken to its end');
+      room.cancel();
+    });
+
+    for (const [title, takesTheRoom] of [['and passes while nobody took the room of that', false], ['and is refused when somebody took the room of that', true]]) {
+      it(`a file that was to take the place of another one, which is gone by now, counts as a new one, ${title}`, async () => {
+        const space = `in-its-place-${takesTheRoom}`, other = path.join(up.treeOf(space), 'other.bin');
+        const put = (file) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, WHOLE); };
+        const over = () => ({ files: TOTAL, replaced: async () => ({ files: fs.existsSync(other) ? TOTAL : 0 }) });
+        put(other);
+        const { last } = await begun(space, TOTAL, over());
         await logLinesDuring(async () => {
-          assert.deepEqual(await send(space, 'kept', FIRST, 0), { received: PART, complete: false }, 'fixture: a version that brings nothing was refused');
-          await assert.rejects(send(space, version, SECOND, start), { name: 'QuotaError' }, 'the whole file came in without a question');
-          assert.deepEqual(filesBelow(up.folderOf(space, NAME, TOTAL)), [], 'its ranges stay, and nothing can complete them');
-          const last = [await send(space, 'kept', FIRST, 0), await send(space, 'kept', SECOND, PART)][1];
-          assert.equal(last.complete, true, 'control: the version that was asked for goes on without a question');
-          last.room.cancel();
+          fs.rmSync(other);
+          if (takesTheRoom) await up.room.withRoom(space, { files: PART }, async () => { fs.writeFileSync(`${other}.next`, FIRST); });
+          const answer = last(over());
+          if (takesTheRoom) { await assert.rejects(answer, { name: 'QuotaError' }, 'the space holds more than its limit'); return; }
+          const { complete, room } = await answer;
+          assert.equal(complete, true);
+          room.cancel();
         });
       });
     }
-
-    it('goes back when another one takes its place: the space needs room for one of them, not for both', async () => {
-      const space = 'one-of-two';
-      up.addSpace(space, TOTAL);
-      await logLinesDuring(async () => {
-        await send(space, 'next', FIRST, 0);
-        await send(space, 'after', SECOND, 0);
-        await assert.rejects(up.room.withRoom(space, { files: 1 }, async () => {}), { name: 'QuotaError' }, 'the one that goes on has no room');
-        const last = await send(space, 'after', SECOND, PART);
-        assert.equal(last.complete, true);
-        last.room.end();
-      });
-    });
   });
 
   it('a file on its way from its ranges to its place keeps its room', async () => {

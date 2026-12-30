@@ -32,7 +32,7 @@ import { resolveEdgeEndpointNames, resolveEndpointNames } from './edge-endpoint-
 import { edgeEndpointKind } from './entity-refs.js';
 import { recordSuppressedMany } from './suppress-embeddings.js';
 import { getEmbeddingConfig } from '../config/loader.js';
-import { atReadSeq, readSeqOf } from '../db/at-read-seq.js';
+import { atReadDerivedRow, atReadSeq, readSeqOf } from '../db/at-read-seq.js';
 import { UNSET_DERIVED, UNSET_VECTOR, isDerivedFileRow } from '../sync/local-only-fields.js';
 import { log, logSafe, peerList } from '../util/log.js';
 import { holdsVector } from './holds-vector.js';
@@ -399,7 +399,8 @@ export function failureLeavesStoredVectorRight(i: FailedRebuild): boolean {
  * The model call is the slow step, and a peer's newer copy can land inside it. Written by `_id` alone, the job put
  * the OLD text's vector and `matchedText` on the newer copy — and on a newer copy this instance suppresses, a vector
  * it must never hold. So all four writes below are filtered on the seq the read saw; a copy written since is not
- * touched (`superseded`), and that copy's own arrival queued its own job.
+ * touched (`superseded`), and that copy's own arrival queued its own job. A row derived from a file has no seq and is told by
+ * the time it was written (`atReadDerivedRow`); the run that stored it since gave it a vector of its own.
  */
 export async function embedStoredRecord(
   spaceId: string,
@@ -415,7 +416,7 @@ export async function embedStoredRecord(
     asFilter({ _id: recordId, ...notFlaggedIfFile(recordType) })) as Record<string, unknown> | null;
   if (!doc) return 'gone';
   /** The version this job read: every write below lands on it or on nothing. */
-  const asRead = asFilter(atReadSeq(recordId, readSeqOf(doc)));
+  const asRead = asFilter(recordType === 'file' && isDerived(doc) ? atReadDerivedRow(recordId, doc) : atReadSeq(recordId, readSeqOf(doc)));
 
   /**
    * This job's write of what it derived, through the one writer of a derived field (`files/derived-fields.ts`).

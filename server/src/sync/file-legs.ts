@@ -35,7 +35,7 @@ export const LEG_EXITS = [
   'manifest_refused',  // the peer's manifest could not be read
   'outside',           // an entry of the peer's manifest names a path outside the space
   'unreadable_here',   // a path this side could not look at was left alone
-  'not_now',           // an arrival a held or undecided tombstone shadows, or whose deletion could not be applied here, asked again next cycle
+  'not_now',           // asked again next cycle: a held or undecided tombstone shadows it, its deletion could not be applied here, or its bytes had no record and were taken back
   'quota',             // the space quota refused a file
   'repair_budget',     // a repair was owed past the cycle's budget
   'pull_failed',       // a file's fetch, write or record failed

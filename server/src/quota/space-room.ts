@@ -35,7 +35,7 @@ import { trackInBackground } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { measureUsage, QuotaError } from './quota.js';
-import { RoomLedger, type Amount, type Growth, type LimitName, type RoomHold, type RoomLimit, type RoomShort } from './room-ledger.js';
+import { plus, RoomLedger, type Amount, type AnsweredHold, type Growth, type LimitName, type RoomHold, type RoomLimit, type RoomShort } from './room-ledger.js';
 import { LimitWatch, shareOf, toldFrom } from './room-level.js';
 import { noteRoom } from './room-notes.js';
 
@@ -182,14 +182,25 @@ export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 /** The room of an operation under every limit that was asked for it: the space's own and the instance's. */
 export interface HeldRoom extends RoomHold {
   /**
-   * For an operation that is not one call: have `rest`, which is what it still lacks, promised under each limit that was set since the last question too, or
-   * throw the {@link QuotaError} of the one that has no room. What is promised under the others stands meanwhile and afterwards, whatever the answer is. A
-   * limit that was only changed is not asked again; one that was taken out and set again is a new one.
+   * For an operation that is not one call, of which `stored` is written by now: have `growth`, which is all that it brings, promised under each limit that
+   * was set since the last question too, or throw the {@link QuotaError} of the one that has no room. With `again` every limit is asked, for what goes beyond
+   * the promise it gave. What is promised stands meanwhile and afterwards, whatever the answer is. A limit that was only changed is no new one; one that was
+   * taken out and set again is.
    */
-  coverNewLimits(rest: AskedGrowth): Promise<void>;
+  askMore(growth: AskedGrowth, how: { readonly stored: Partial<Amount>; readonly again: boolean }): Promise<void>;
 }
 
+/** Two promises to one operation under one limit. What lands is taken from the first: the second is for what is written after that. */
+const joined = (first: AnsweredHold, more: AnsweredHold): AnsweredHold => ({
+  ...first,
+  promised: plus(first.promised, more.promised),
+  end: () => { first.end(); more.end(); },
+  cancel: () => { first.cancel(); more.cancel(); },
+});
+
 export interface RoomOptions {
+  /** This much of it is written already (`AskOptions`). */
+  readonly stored?: Partial<Amount>;
   /** It comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
   readonly arriving?: boolean;
   /** It only moves here from another space: the instance holds it already, so the space's own limit alone is asked. */
@@ -203,26 +214,33 @@ export interface RoomOptions {
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
 export async function holdRoom(spaceId: string, growth: AskedGrowth, { fromAnotherSpace = false, ...how }: RoomOptions = {}): Promise<HeldRoom> {
-  const holds = new Map<Bounded, RoomHold>();
-  const coverNewLimits = async (asked: AskedGrowth): Promise<void> => {
-    const bounds = boundsOf(spaceId).filter(({ of, holder }) => !holds.has(of) && (holder !== null || !fromAnotherSpace));
+  const holds = new Map<Bounded, AnsweredHold>();
+  const askMore: HeldRoom['askMore'] = async (asked, { stored, again }) => {
+    const bounds = boundsOf(spaceId).filter(({ of, holder }) => (again || !holds.has(of)) && (holder !== null || !fromAnotherSpace));
     if (bounds.length === 0) return;
-    for (const [of, hold] of await promisedBy(bounds, asked, how)) holds.set(of, hold);
+    for (const [of, hold] of await promisedBy(bounds, asked, { ...how, stored }, holds)) {
+      const first = holds.get(of);
+      holds.set(of, first ? joined(first, hold) : hold);
+    }
   };
-  await coverNewLimits(growth);
+  await askMore(growth, { stored: how.stored ?? {}, again: false });
   return {
     landed: (part) => { for (const hold of holds.values()) hold.landed(part); },
     comesAgain: (part) => { for (const hold of holds.values()) hold.comesAgain(part); },
     end: () => { for (const hold of holds.values()) hold.end(); },
     cancel: () => { for (const hold of holds.values()) hold.cancel(); },
-    coverNewLimits,
+    askMore,
   };
 }
 
-/** Have `growth` promised by all of `bounds`, or by none: then the {@link QuotaError} of the first that has no room is thrown. */
+/**
+ * Have `growth` promised by all of `bounds`, or by none: then the {@link QuotaError} of the first that has no room is thrown. `before`: what each promised to
+ * the same operation, which is not asked for again.
+ */
 async function promisedBy(
-  bounds: readonly Bound[], growth: AskedGrowth, { arriving = false, onlyTried = false }: Pick<RoomOptions, 'arriving' | 'onlyTried'>,
-): Promise<ReadonlyMap<Bounded, RoomHold>> {
+  bounds: readonly Bound[], growth: AskedGrowth, { stored, arriving = false, onlyTried = false }: Pick<RoomOptions, 'stored' | 'arriving' | 'onlyTried'>,
+  before: ReadonlyMap<Bounded, AnsweredHold>,
+): Promise<ReadonlyMap<Bounded, AnsweredHold>> {
   const { dropIdleUploads } = roomSources();
   const grows = typeof growth === 'function' ? await growth() : growth;
   // Both may need to know what is replaced; it is read once.
@@ -230,14 +248,14 @@ async function promisedBy(
   const read = grows.replaced;
   const asked: Growth = { ...grows, replaced: read && (() => (replaced ??= read())) };
 
-  const holds = new Map<Bounded, RoomHold>();
+  const holds = new Map<Bounded, AnsweredHold>();
   const giveBack = (): void => { for (const hold of holds.values()) hold.cancel(); };
   try {
     for (const { of, limits, soft, holder } of bounds) {
       const { ledger, watch, refusal } = of;
       // An upload's parts are files: they give no room to a limit on records alone. What arrives may be answered before they are gone.
       const makeRoom = limits.some(l => l.name !== 'brain') ? () => measured(holder, () => dropIdleUploads(holder)) : undefined;
-      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom, near: toldFrom(limits, soft) });
+      const { held, short } = await ledger.ask(asked, limits, { had: before.get(of)?.promised, stored, arriving, makeRoom, near: toldFrom(limits, soft) });
       if (short) {
         const refused = refusal(short);
         if (!onlyTried) {

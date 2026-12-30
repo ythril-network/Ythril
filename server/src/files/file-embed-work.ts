@@ -37,13 +37,16 @@ import { log, peerText } from '../util/log.js';
 import { NOT_A_FLAGGED_ROW } from './live-file-row.js';
 import type { RemoveBy } from './path-keyed-cache.js';
 
-/** Which rows a remover took: their ids, read from the rows (see the module docblock), or every file row of the space (a wipe, in its batches). */
-export type RowsRemoved = { ids: readonly string[] } | { everyRow: RemoveBy };
+/**
+ * Which rows a remover took: their ids, read from the rows (see the module docblock), or every file row of the space (a wipe, in its batches). `queuedBefore`:
+ * when other rows were stored under some of the ids in the same step, whose jobs stay.
+ */
+export type RowsRemoved = { ids: readonly string[]; queuedBefore?: string } | { everyRow: RemoveBy };
 
 /** Retire the embed jobs of the file rows a remover took. See the module docblock. */
 export async function retireEmbedWorkOfRemovedRows(spaceId: string, rows: RowsRemoved): Promise<void> {
   if ('everyRow' in rows) { await rows.everyRow(spaceCollection(spaceId, 'embedJobs'), { recordType: 'file' }); return; }
-  if (rows.ids.length > 0) await retireEmbedJobs(spaceId, 'file', [...new Set(rows.ids)]);
+  if (rows.ids.length > 0) await retireEmbedJobs(spaceId, 'file', [...new Set(rows.ids)], { queuedBefore: rows.queuedBefore });
 }
 
 /** A failure after a move's commit, said once per space per window: the move is finished either way. */

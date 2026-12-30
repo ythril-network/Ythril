@@ -265,19 +265,60 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       assert.equal(page, 'taken');
     });
 
-    it('a picture that is no longer in it goes, with what was made of the picture and the job that was to make more', async () => {
-      const doc = { rel: 'one-picture-less.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF that has a picture once' };
+    for (const [had, left] of [[1, 0], [2, 1]]) {
+      it(`a picture that is no longer in it goes, with what was made of the picture and the job that was to make more: ${left} of ${had} stays`, async () => {
+        const doc = { rel: `had-${had}-pictures.pdf`, mime: 'application/pdf', format: 'pdf', text: `a PDF that has ${had} pictures once` };
+        const hashes = d.door.coll(d.space, 'file_hashes'), now = new Date().toISOString();
+        reader.pictures = had;
+        try {
+          const { made } = await processedThenFull(doc);
+          assert.equal(made.pictures.length, had, `fixture: ${made.pictures.join(', ')}`);
+          const gone = `_extracted/${doc.rel}/${made.pictures[left]}`, stay = made.pictures.slice(0, left);
+          await d.door.coll(d.space, 'files').insertOne({ _id: `${gone}#media-chunk0`, spaceId: d.space, path: `${gone}#media-chunk0`, tags: [], createdAt: now, updatedAt: now, sizeBytes: 7, parentFileId: gone, content: 'a caption' });
+          await hashes.insertOne({ _id: gone, size: PICTURE.length, mtimeMs: 1, sha256: sha256('of the picture') });
+          assert.ok(await d.jobOf(gone), 'fixture: the picture has no job');
+          reader.pictures = left;
+          const job = await processAgain(doc.rel);
+          assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+          assert.deepEqual(await madeOf(doc.rel), { parts: made.parts - 1, converted: true, pictures: stay });
+          assert.deepEqual([await row(gone), await row(`${gone}#media-chunk0`), await d.jobOf(gone), await hashes.findOne({ _id: gone })], [null, null, null, null],
+            'its row, its caption, its job, its hash');
+          for (const name of stay) assert.ok(await d.jobOf(`_extracted/${doc.rel}/${name}`), `${name} is not looked at again`);
+        } finally { reader.pictures = 1; }
+      });
+    }
+
+    /** Run `work`; each time the embed jobs of the parts that went are to be removed, `first` runs before that. */
+    const whenJobsAreRetired = async (first, work) => {
+      const real = Collection.prototype.deleteMany;
+      let times = 0;
+      Collection.prototype.deleteMany = async function deleteMany(...args) {
+        if (this.collectionName === `${d.space}_embed_jobs`) { times++; await first(); }
+        return real.apply(this, args);
+      };
+      try { return await work(); } finally {
+        Collection.prototype.deleteMany = real;
+        assert.ok(times > 0, 'fixture: no job was to be removed');
+      }
+    };
+
+    it('a part that is queued once it is stored keeps that job, although the one it replaced had the same name', async () => {
+      const { enqueueWriteEmbedJobs, EMBED_PRIORITY } = await import('../../server/dist/brain/embed-queue.js');
+      const doc = { ...SHORT, rel: 'queued-at-once.html' }, part = `${doc.rel}#chunk0`;
+      await processedThenFull(doc);
+      const job = await whenJobsAreRetired(
+        () => enqueueWriteEmbedJobs(d.space, [{ recordType: 'file', recordId: part }], { priority: EMBED_PRIORITY.write }), () => processAgain(doc.rel));
+      assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+      assert.equal((await d.door.coll(d.space, 'embed_jobs').findOne({ _id: `file:${part}` }))?.status, 'pending', 'the new part gets no vector until somebody looks for parts without one');
+    });
+
+    it('its pictures are looked at also when the run fails once it has stored them: it may have been the last try', async () => {
+      const doc = { rel: 'fails-late.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF whose run fails late' };
       const { made } = await processedThenFull(doc);
-      const picture = `_extracted/${doc.rel}/${made.pictures[0]}`, now = new Date().toISOString();
-      await d.door.coll(d.space, 'files').insertOne({ _id: `${picture}#media-chunk0`, spaceId: d.space, path: `${picture}#media-chunk0`, tags: [], createdAt: now, updatedAt: now, sizeBytes: 7, parentFileId: picture, content: 'a caption' });
-      assert.ok(await d.jobOf(picture), 'fixture: the picture has no job');
-      reader.pictures = 0;
-      try {
-        const job = await processAgain(doc.rel);
-        assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
-      } finally { reader.pictures = 1; }
-      assert.deepEqual(await madeOf(doc.rel), { parts: made.parts - 1, converted: true, pictures: [] });
-      assert.deepEqual([await row(picture), await row(`${picture}#media-chunk0`), await d.jobOf(picture)], [null, null, null], 'its row, its caption, its job');
+      const job = await whenJobsAreRetired(() => { throw new Error('the store takes no deletion'); }, () => processAgain(doc.rel, isTried));
+      assert.match(job.lastError, /the store takes no deletion/);
+      assert.deepEqual(await madeOf(doc.rel), made);
+      assert.ok(await d.jobOf(`_extracted/${doc.rel}/${made.pictures[0]}`), 'nobody looks at its picture');
     });
 
     describe('and its parts have vectors', () => {

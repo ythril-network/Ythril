@@ -15,6 +15,10 @@
  *
  * The rule: the job's write is guarded by the seq it read; a copy written since is not touched.
  *
+ * A passage of a document has no seq, and a document that is processed again stores its new passages under the ids of the old
+ * ones, in one commit (Q-982). The same guard holds for it by the time it was written: a job that read the old passage writes
+ * nothing on the new one, which came with a vector of its own.
+ *
  * ## How the race is made deterministic
  *
  * The job's own vector write is parked on a gate after it has embedded, the newer copy is pushed through the real
@@ -29,6 +33,7 @@ import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor, build } from './_push-door.mjs';
+import { seedClaim } from './_media-claim.mjs';
 import { startStubEmbedder } from './_vector-harness.mjs';
 import { parkWrites } from './_write-faults.mjs';
 
@@ -37,10 +42,10 @@ const skip = await mongoSkipReason();
 const S = 'embedrace';
 let door, embedder, proto, park, embedStoredRecord, dims;
 
-/** Park the FIRST vector write (`$set.embedding`) to `<S>_facts` until released. */
-function parkTheJobsVectorWrite() {
+/** Park the FIRST vector write (`$set.embedding`) to a collection of `S` until released. */
+function parkTheJobsVectorWrite(collection = 'facts') {
   park = parkWrites(proto);
-  const { reached, release } = park.arm(`${S}_facts`,
+  const { reached, release } = park.arm(`${S}_${collection}`,
     { when: (method, [, update]) => method === 'updateOne' && update?.$set?.embedding !== undefined });
   return { parked: reached, release };
 }
@@ -90,4 +95,25 @@ describe('an embed job never writes over a newer arrival', { skip }, () => {
       assert.equal(after.matchedText, text, 'the newer copy holds the text of the version the job read, or none of the right one');
     });
   }
+
+  it('a passage that a new run stores in the place of the one the job read, under the same id, keeps its own vector and text', async () => {
+    const { replaceDerivedFileRows } = await import('../../server/dist/files/derived-fields.js');
+    const { getEmbeddingConfig } = await import('../../server/dist/config/loader.js');
+    const FILE = 'report.pdf', PASSAGE = `${FILE}#chunk0`, READ_AT = '2026-09-01T00:00:00.000Z', STORED_AT = '2026-09-01T00:01:00.000Z';
+    const row = (id, at, more) => ({ _id: id, spaceId: S, path: id, tags: [], createdAt: at, updatedAt: at, sizeBytes: 10, author: { instanceId: door.instanceId, instanceLabel: 'Receiver' }, ...more });
+    const passage = (at, content, more = {}) => row(PASSAGE, at, { parentFileId: FILE, chunkIndex: 0, headingText: null, content, ...more });
+    await door.coll(S, 'files').insertMany([row(FILE, READ_AT, { seq: 3 }), passage(READ_AT, 'the old passage')]);
+
+    const { parked, release } = parkTheJobsVectorWrite('files');
+    const job = embedStoredRecord(S, 'file', PASSAGE);
+    await parked;
+    const claim = await seedClaim(S, FILE, { mediaType: 'text' });
+    const made = { embedding: Array.from({ length: dims }, (_, i) => (i === 1 ? 1 : 0)), embeddingModel: getEmbeddingConfig().model, matchedText: 'the new passage' };
+    assert.equal(await replaceDerivedFileRows(S, claim, FILE, [passage(STORED_AT, 'the new passage', made)], { batch: 10 }), 'written', 'fixture: the new passage was not stored');
+    release();
+    const outcome = await job.catch((err) => err);
+    const { embedding, embeddingModel, matchedText } = await door.coll(S, 'files').findOne({ _id: PASSAGE });
+    assert.deepEqual({ embedding, embeddingModel, matchedText }, made, 'it holds what the job made of the old passage');
+    assert.equal(outcome, 'superseded');
+  });
 });

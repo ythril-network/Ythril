@@ -203,6 +203,61 @@ describe('what a writer promised', () => {
   });
 });
 
+/*
+ * An upload in parts asks when its first part comes, and again when all are here: only then is it known what the whole file brings. `had` is what it was
+ * promised before, `stored` how much of it is written by now.
+ */
+describe('an operation that is asked again', () => {
+  /** 40 stored, and an operation that was promised `promised` of which `landed` are written. */
+  const begun = async (promised, landed) => {
+    const it_ = await measured({ files: 40 });
+    const { held } = await it_.ask({ files: promised });
+    held.landed({ files: landed });
+    it_.stored.files += landed;
+    return { ...it_, held };
+  };
+
+  it('is asked only for what goes beyond what it was promised', async () => {
+    const it_ = await begun(30, 30);
+    const again = (files) => it_.ask({ files }, { had: { files: 30, brain: 0 }, stored: { files: 30 } });
+    const { short } = await again(61);
+    assert.deepEqual(short && [short.limit.name, short.wouldTake], ['space', 101], '40 and 61 are one too many');
+    const { held } = await again(60);
+    assert.ok(held, '40 and 60 fit, and 30 of them are stored');
+    held.cancel();
+    assert.ok((await again(30)).held, 'it is promised that much already');
+  });
+
+  it('is not asked for what it was promised, also when the space is over its limit by now', async () => {
+    const it_ = await begun(30, 30);
+    it_.stored.files = 500;
+    it_.ledger.outdate();
+    assert.ok((await it_.ask({ files: 1 })).short, 'fixture: the figure that is kept from here on is over the limit');
+    const again = (files) => it_.ask({ files }, { had: { files: 30, brain: 0 }, stored: { files: 30 } });
+    assert.ok((await again(30)).held);
+    assert.ok((await again(10)).held, 'nor when it brings less than it was promised');
+    assert.ok((await again(31)).short, 'control: one byte beyond the promise is asked for');
+  });
+
+  it('does not count twice what is written beyond what it was promised', async () => {
+    // It was to bring nothing, since the file lies here already; its parts are written all the same.
+    const it_ = await begun(0, 50);
+    const again = (files, stored = 50) => it_.ask({ files }, { had: { files: 0, brain: 0 }, stored: { files: stored } });
+    const { held } = await again(60);
+    assert.ok(held, '90 stored, and 10 of the 60 are still to come');
+    assert.ok((await it_.ask({ files: 1 })).short, 'those 10 are promised');
+    held.cancel();
+    assert.ok((await again(61)).short, '90 stored and 11 to come');
+  });
+
+  it('is told what it takes the place of, and is asked for the difference', async () => {
+    const it_ = await begun(0, 50);
+    const again = (files, gone) => it_.ask({ files, replaced: async () => ({ files: gone }) }, { had: { files: 0, brain: 0 }, stored: { files: 50 } });
+    assert.ok((await again(80, 20)).held, '90 stored, and 80 less 20 bring 10 more than what is stored of it');
+    assert.ok((await again(80, 19)).short);
+  });
+});
+
 it('near a limit a write is promised only what it adds: what it replaces would count twice until the next measurement', async () => {
   const it_ = await measured({ brain: 50 });
   let read = 0;

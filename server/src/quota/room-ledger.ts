@@ -11,8 +11,9 @@
  * - **Many writers that each fit alone and pass the limit together.** Between two measurements every promise counts beside the figure.
  * - **A refusal by an old figure.** Somebody deletes to make room and is refused all the same. So a refusal rests on a measurement that began after
  *   the question. A pass does not need one: the kept figure with the promises is never below what is stored. What arrives from another member is the
- *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once, and where there is none it waits for the first one and
- *   for nothing else. Behind either refusal room is made and the figure renewed for the next time.
+ *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once. Where there is none it waits for the first one, which is
+ *   measured again within the same {@link ROOM_WAIT_MS} when an operation ended meanwhile, and never for room that is made. Behind either refusal room is
+ *   made and the figure renewed for the next time.
  * - **A store that is measured to death.** All who wait at one moment share one measurement; the figure behind a pass is renewed after
  *   {@link RENEW_AFTER_MS} at the earliest and never sooner than {@link REST_PER_MEASURED} times what the last one took. The second holds behind a
  *   refused arrival too: a member may offer hundreds of files that do not fit.
@@ -61,11 +62,18 @@ export interface RoomHold {
   cancel(): void;
 }
 
+/** A hold, and what the question was answered with: what the operation brings beyond what it had been promised before. */
+export interface AnsweredHold extends RoomHold { readonly promised: Amount }
+
 /** The limit an operation met, and what its part would take with it: stored, promised and asked together. */
 export interface RoomShort { readonly limit: RoomLimit; readonly wouldTake: number }
-export type RoomAnswer = { readonly held: RoomHold; readonly short?: undefined } | { readonly short: RoomShort; readonly held?: undefined };
+export type RoomAnswer = { readonly held: AnsweredHold; readonly short?: undefined } | { readonly short: RoomShort; readonly held?: undefined };
 
 export interface AskOptions {
+  /** The operation asks once more, for all it brings: this much it was promised before, under these limits, and is not asked for again. */
+  readonly had?: Amount | undefined;
+  /** This much of the operation is written already, so it stands in the figure or beside it, and no room is promised for it a second time. */
+  readonly stored?: Partial<Amount> | undefined;
   /** It comes again by itself when it is refused: the kept figure decides, however old, unless the store gives none now. Only a first one is waited for. */
   readonly arriving?: boolean | undefined;
   /** Free what can be freed; true when something was. Asked once: before a refusal, or behind it when the operation is `arriving`. */
@@ -93,9 +101,17 @@ export const REST_PER_MEASURED = 10;
 const MEASURED_AGAIN_MAX = 3;
 
 const NOTHING: Amount = { files: 0, brain: 0 };
-const plus = (a: Amount, b: Amount): Amount => ({ files: a.files + b.files, brain: a.brain + b.brain });
+export const plus = (a: Amount, b: Amount): Amount => ({ files: a.files + b.files, brain: a.brain + b.brain });
 const minus = (a: Amount, b: Amount): Amount => ({ files: a.files - b.files, brain: a.brain - b.brain });
 const whole = (part: Partial<Amount>): Amount => ({ files: part.files ?? 0, brain: part.brain ?? 0 });
+const atLeastNothing = (a: Amount): Amount => ({ files: Math.max(0, a.files), brain: Math.max(0, a.brain) });
+const lesser = (a: Amount, b: Amount): Amount => ({ files: Math.min(a.files, b.files), brain: Math.min(a.brain, b.brain) });
+
+/**
+ * What a question is about. `asked`: what the operation brings beyond what it was promised, by which a limit stops it or does not. `toCome`: the part of
+ * that which is not written yet, which is what is promised.
+ */
+interface Wanted { readonly asked: Amount; readonly toCome: Amount }
 
 /** The part of an amount that a limit is on. */
 export const TAKES: Readonly<Record<LimitName, (a: Amount) => number>> = {
@@ -174,20 +190,26 @@ export class RoomLedger<F extends Amount = Amount> {
   renewOlderThan(ms: number): void { if (!this.isYoungerThan(ms)) this.renewWhenDue(); }
 
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
-  async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom, near = [] }: AskOptions = {}): Promise<RoomAnswer> {
-    let asked = whole(growth);
-    if (this.fits(asked, limits) && (!growth.replaced || this.fits(asked, near))) return this.passed(asked);
+  async ask(
+    growth: Growth, limits: readonly RoomLimit[], { had = NOTHING, stored = {}, arriving = false, makeRoom, near = [] }: AskOptions = {},
+  ): Promise<RoomAnswer> {
+    const beyond = minus(whole(growth), had);
+    // What was written beyond the promise counts since then. It is part of what is asked for now, as far as that goes.
+    const written = lesser(atLeastNothing(beyond), atLeastNothing(minus(whole(stored), had)));
+    let wanted: Wanted = { asked: beyond, toCome: minus(beyond, written) };
+    if (this.fits(wanted, limits) && (!growth.replaced || this.fits(wanted, near))) return this.passed(wanted);
     if (growth.replaced) {
-      asked = minus(asked, whole(await growth.replaced()));
-      if (this.fits(asked, limits)) return this.passed(asked);
+      const goes = whole(await growth.replaced());
+      wanted = { asked: minus(wanted.asked, goes), toCome: minus(wanted.toCome, goes) };
+      if (this.fits(wanted, limits)) return this.passed(wanted);
     }
     if (arriving) {
       const none = this.noFigureNow;
       if (none) {
         this.deps.unmeasured(none.why);
-        return this.passed(asked);
+        return this.passed(wanted);
       }
-      const short = this.current ? this.shortOf(asked, limits) : undefined;
+      const short = this.current ? this.shortOf(wanted, limits) : undefined;
       if (short) {
         this.renewBehindRefusal(makeRoom);
         return { short };
@@ -200,12 +222,12 @@ export class RoomLedger<F extends Amount = Amount> {
       const outcome = await this.measuredFromNow(until);
       if (!outcome.measured) {
         this.deps.unmeasured(outcome.why);
-        return { held: this.hold(asked) };
+        return { held: this.hold(wanted) };
       }
-      const short = this.shortOf(asked, limits);
-      if (!short) return { held: this.hold(asked) };
+      const short = this.shortOf(wanted, limits);
+      if (!short) return { held: this.hold(wanted) };
       // An operation that ended while this was measured may stand in the figure and in the promises: only a newer figure can tell.
-      if (again < MEASURED_AGAIN_MAX && !this.shortOf(asked, limits, this.open)) { again++; continue; }
+      if (again < MEASURED_AGAIN_MAX && !this.shortOf(wanted, limits, this.open)) { again++; continue; }
       if (mayMakeRoom) {
         mayMakeRoom = false;
         if (await makeRoom?.()) { until = this.now() + ROOM_WAIT_MS; continue; }
@@ -216,19 +238,19 @@ export class RoomLedger<F extends Amount = Amount> {
     }
   }
 
-  private passed(asked: Amount): RoomAnswer {
+  private passed(wanted: Wanted): RoomAnswer {
     this.renewWhenDue();
-    return { held: this.hold(asked) };
+    return { held: this.hold(wanted) };
   }
 
   /** Does it fit by what is known now? Without a figure only what makes nothing bigger does. */
-  private fits(asked: Amount, limits: readonly RoomLimit[]): boolean {
-    return this.current ? !this.shortOf(asked, limits) : limits.every((limit) => TAKES[limit.name](asked) <= 0);
+  private fits(wanted: Wanted, limits: readonly RoomLimit[]): boolean {
+    return this.current ? !this.shortOf(wanted, limits) : limits.every((limit) => TAKES[limit.name](wanted.asked) <= 0);
   }
 
-  /** The first limit that has no room for `asked` beside the kept figure and `promised`. A limit stops only what makes its own part bigger. */
-  private shortOf(asked: Amount, limits: readonly RoomLimit[], promised = this.promised): RoomShort | undefined {
-    const taken = plus(plus(this.kept ?? NOTHING, promised), asked);
+  /** The first limit that has no room for what is wanted beside the kept figure and `promised`. A limit stops only what makes its own part bigger. */
+  private shortOf({ asked, toCome }: Wanted, limits: readonly RoomLimit[], promised = this.promised): RoomShort | undefined {
+    const taken = plus(plus(this.kept ?? NOTHING, promised), toCome);
     for (const limit of limits) {
       const takes = TAKES[limit.name];
       if (takes(asked) > 0 && takes(taken) > limit.bytes) return { limit, wouldTake: takes(taken) };
@@ -236,9 +258,9 @@ export class RoomLedger<F extends Amount = Amount> {
     return undefined;
   }
 
-  /** Promise `asked`. What the operation takes away in one part is not promised as room in the other: it is still there until it is written. */
-  private hold(asked: Amount): RoomHold {
-    let mine: Amount = { files: Math.max(0, asked.files), brain: Math.max(0, asked.brain) };
+  /** Promise what is to come. What the operation takes away in one part is not promised as room in the other: it is still there until it is written. */
+  private hold({ asked, toCome }: Wanted): AnsweredHold {
+    let mine = atLeastNothing(toCome);
     this.open = plus(this.open, mine);
     /** Take `part` out of what is still promised here, never more than that. */
     const take = (part: Amount): Amount => {
@@ -249,6 +271,7 @@ export class RoomLedger<F extends Amount = Amount> {
     };
     let isOver = false;
     return {
+      promised: atLeastNothing(asked),
       landed: (part) => {
         if (isOver) return;
         take(whole(part));
