@@ -6,12 +6,13 @@
  *  1. A write that fits by the kept figure is not kept waiting for a measurement; the figure is renewed behind it, 10 s after the last one at the
  *     earliest and never sooner than ten times as long as the last one took.
  *  2. A write that does not fit by it is refused only on a figure whose measurement began after the question. All who wait at one moment share one.
- *  3. What a write replaces is read only when the write does not fit without it, or comes near a limit: then it is promised only what it adds.
+ *  3. What a write replaces is read only when the write does not fit without it, or comes near a limit: then it is promised only what it adds. A write that
+ *     removes the old before it stores the new says so, and is promised all of it from then on.
  *  4. A write that makes nothing bigger passes at any figure.
  *  5. What a writer promised counts until a measurement begun after its end has seen it, and never twice in a refusal.
  *  6. What arrives from another member is turned away by the kept figure, however old, since it comes again; only a first figure is waited for. Behind the
  *     refusal what can be freed is freed and the figure is renewed, and the store has its rest after it as after any other. An old figure turns nothing
- *     away while the store gives no newer one.
+ *     away while the store gives no newer one, and what arrives does not wait for that store either.
  *  7. A measurement that fails, or takes over 5 s, refuses nobody, and it is said. While one hangs, nobody waits for it a second time.
  *  8. A figure that is off lets through and refuses by what it says, and corrects itself with the next measurement.
  *  9. Who only says how full it is gets a figure of the age it asks for, and does not ask a store again that has just failed.
@@ -35,7 +36,7 @@ async function ledgerOf({ brain = 0, files = 0, takes = 10, measure } = {}) {
   const time = createVirtualTime();
   /** Lets virtual time pass: no clock of the machine is waited for. */
   const pass = time.sleep;
-  const it = { time, stored: { brain, files }, takes, measured: 0, said: [], measure };
+  const it = { time, pass, stored: { brain, files }, takes, measured: 0, said: [], measure };
   it.ledger = new RoomLedger({
     now: time.now,
     within: (work, ms) => Promise.race([work.then((value) => ({ finished: true, value })), pass(ms).then(() => ({ finished: false }))]),
@@ -203,6 +204,32 @@ it('near a limit a write is promised only what it adds: what it replaces would c
   assert.equal(it_.ledger.used('space'), 50, 'a replacement of the same size is told as growth');
 });
 
+describe('a write that removes what it replaces before it stores the new', () => {
+  const replacing = { brain: 40, replaced: async () => ({ brain: 40 }) };
+
+  it('keeps the room of what is gone, and says it once', async () => {
+    const it_ = await measured({ brain: 95 });
+    const { held } = await it_.ask(replacing);
+    held.replacedGoes(); held.replacedGoes();
+    it_.stored.brain = 55;
+    assert.ok((await it_.ask({ brain: 10 })).short, 'the room of the new part was given to somebody else');
+    assert.ok((await it_.ask({ brain: 5 })).held, '55 stored, 40 to come and 5 asked');
+    held.end();
+    it_.stored.brain = 95;
+    assert.ok((await it_.ask({ brain: 10 })).short, 'fixture: a new figure is asked for');
+    assert.equal(it_.ledger.used('space'), 100, 'it is still promised something after its end');
+  });
+
+  it('is promised no more than the whole of it where that was promised from the start, and nothing after its end', async () => {
+    const it_ = await measured({ brain: 10 });
+    const { held } = await it_.ask(replacing);
+    held.replacedGoes();
+    assert.equal(it_.ledger.used('space'), 50);
+    held.cancel(); held.replacedGoes();
+    assert.equal(it_.ledger.used('space'), 10);
+  });
+});
+
 describe('an arriving page', () => {
   const arriving = { arriving: true };
   /** The same with the rest over that the store has after its measurement. */
@@ -264,6 +291,27 @@ describe('an arriving page', () => {
       assert.equal(it_.said.length, 1);
     });
   }
+
+  it('does not wait for a store that fails after a while, however many arrive; the store is asked again behind them, and its next figure decides', async () => {
+    const it_ = await rested({ brain: 95 });
+    const FAILS_AFTER = 3_000, REST = 10 * FAILS_AFTER;
+    it_.measure = async () => { await it_.pass(FAILS_AFTER); throw new Error('the store did not answer'); };
+    const page = () => it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
+    assert.ok((await page()).short, 'fixture: the kept figure has no room');
+    await it_.time.advance(FAILS_AFTER + 100);
+    for (let i = 0; i < 3; i++) {
+      const next = page();
+      assert.ok(await it_.time.settledWithoutWaiting(next), `page ${i + 1} waited for the store`);
+      (await next).held.cancel();
+    }
+    assert.equal(it_.measured, 2, 'the store has no rest after a failure');
+    await it_.time.advance(REST);
+    it_.measure = undefined;
+    (await page()).held.cancel();
+    await it_.time.advance(100);
+    assert.equal(it_.measured, 3, 'the store is never asked again');
+    assert.ok((await page()).short, 'the store answers, and its limit still refuses nothing');
+  });
 });
 
 describe('who only says how full it is', () => {

@@ -129,7 +129,8 @@ function failedUsage(spaceIds: readonly string[], err: unknown): Map<string, Spa
 const SPACES_AT_ONCE = 4;
 /**
  * The longest a list waits for what its spaces hold beside their files. The list is what a page begins with, so a store that hangs must not hold it. A
- * measurement that has run as long hangs: no list waits for it again.
+ * measurement that has run as long hangs: no list waits for it again, nor for one of another space, which the same store would have to answer. Until it
+ * comes back or is given up, a list shows what is kept.
  */
 const LISTING_WAIT_MS = 5_000;
 /** The age from which a measurement that hangs is given up: the next list begins a new one. */
@@ -139,7 +140,8 @@ const GIVEN_UP_AFTER_MS = 60_000;
 async function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[]): Promise<Map<string, SpaceUsage>> {
   dropStaleRests();
   const came = new Map<string, Rest>();
-  const asked = spaceIds.filter(id => !hangs(rests.get(id)));
+  const isStuck = [...rests.values()].some(hangs);
+  const asked = isStuck ? spaceIds.filter(id => rests.get(id)?.at !== undefined) : spaceIds;
   await settledWithin(mapLimit(asked, SPACES_AT_ONCE, async (id) => { came.set(id, await restOf(id)); }), LISTING_WAIT_MS);
   return new Map(spaceIds.map((id): [string, SpaceUsage] => {
     const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
@@ -166,7 +168,7 @@ const isFresh = ({ begunUnder, since, at }: KeptRest): boolean => (
   begunUnder === usageInvalidations() && (at === undefined ? Date.now() - since < GIVEN_UP_AFTER_MS : Date.now() - at < LISTING_USAGE_MAX_AGE_MS));
 
 /** Does it run for so long that a list has waited for it in vain, or could have? */
-const hangs = (kept: KeptRest | undefined): boolean => kept !== undefined && kept.at === undefined && Date.now() - kept.since >= LISTING_WAIT_MS;
+const hangs = ({ since, at }: KeptRest): boolean => at === undefined && Date.now() - since >= LISTING_WAIT_MS;
 
 /** A space that is gone, or that nobody lists any more, leaves no entry behind. */
 function dropStaleRests(): void {

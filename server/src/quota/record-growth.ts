@@ -23,7 +23,8 @@
  *
  * What the instance derives beside the record (rows of the RDF index, a job in a queue), the names of an edge's two ends, with which its search text begins,
  * and the tombstones of what goes, those of the links and edges that get a new id in a merge among them. They are small, they are no reason to refuse, and
- * the next measurement of the space sees them.
+ * the next measurement of the space sees them. The same holds for the vector of a stored record whose job had failed: a write over it is taken to replace
+ * one, and brings it.
  */
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import { edgeIdFor } from '../brain/edge-id.js';

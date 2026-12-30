@@ -16,7 +16,8 @@
  *  - Ranges that could not be removed keep their room until somebody has removed them, and a file keeps its own between its ranges and its place, where no
  *    measurement finds it.
  *  - A range whose sender left while it waited is not stored: it would begin a new upload, whose room is promised for an hour to nobody.
- *  - A limit that is set while an upload goes on is asked for the rest of it.
+ *  - A limit that is set while an upload goes on is asked for the rest of it, and until that is known the upload keeps the room it had.
+ *  - What a save is told of the space and of the instance is waited for at one moment, not one after the other.
  *  - Saves that find no room at one moment share the cleaning: none is refused for room that is being made.
  *
  * What the ranges of one upload do to its room in any order is held by `an-upload-is-promised-what-it-still-lacks-in-any-order`.
@@ -29,6 +30,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { raceDeadline } from '../_shared/sleep.mjs';
 import { openStagedUploads, filesBelow, ageUploads } from './_staged-uploads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
@@ -222,6 +224,57 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
       } finally { if (limit) up.loader.mutateConfig((cfg) => { delete cfg.storage; }); }
     });
   }
+
+  it('an upload keeps the room it has while it is worked out what it needs of a limit that was set since', async () => {
+    const space = 'limited-twice', name = 'goes-on.bin';
+    up.addSpace(space, 2 * TOTAL - 1);
+    await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+    up.loader.mutateConfig((cfg) => { cfg.storage = { total: { hardLimitGiB: 1 } }; });
+    try {
+      let save;
+      const growth = async () => {
+        save = await up.room.withRoom(space, { files: TOTAL }, async () => 'taken').catch((err) => err.name);
+        return { files: TOTAL };
+      };
+      await logLinesDuring(async () => {
+        const last = await up.chunks.storeChunk(space, name, SECOND, PART, TOTAL, { growth });
+        assert.equal(save, 'QuotaError', 'its room was given to a save');
+        assert.equal(last.complete, true);
+        last.room.end();
+      });
+    } finally { up.loader.mutateConfig((cfg) => { delete cfg.storage; }); }
+  });
+
+  it('the figure of the space and that of the instance are measured at one moment for who is told of both', async () => {
+    const space = 'told-twice';
+    let instanceIsRead, wasRead = false;
+    const both = new Promise((resolve) => { instanceIsRead = resolve; });
+    const real = fsp.readdir;
+    // The instance's files are read with this call, and nothing else reads any here: the space's figure is the one made below.
+    fsp.readdir = async (...args) => { wasRead = true; instanceIsRead('together'); return real.apply(fsp, args); };
+    let order;
+    up.room.defineRoomSources({
+      ...up.sources,
+      measureSpace: async (id) => {
+        if (id === space) order = await raceDeadline(both, 2_000, 'race timeout: the instance would be read by now', () => 'one after the other');
+        return up.sources.measureSpace(id);
+      },
+    });
+    up.addSpace(space, 1);
+    // A question while the instance has no limit drops what an earlier case measured of it: a figure that young would be told as it is.
+    assert.equal(up.room.isLimited(space), true, 'fixture: the space has a limit of its own');
+    up.loader.mutateConfig((cfg) => { cfg.storage = { total: { hardLimitGiB: 1e-9 } }; });
+    try {
+      // The last step of an upload: its room was asked for long before, so it only says how much is left.
+      await logLinesDuring(() => up.room.withHeldRoom(space, undefined, async () => {}));
+      assert.equal(wasRead, true, 'fixture: the instance was not measured at all');
+      assert.equal(order, 'together');
+    } finally {
+      fsp.readdir = real;
+      up.room.defineRoomSources(up.sources);
+      up.loader.mutateConfig((cfg) => { delete cfg.storage; });
+    }
+  });
 
   it('saves that find no room at one moment both get what the cleaning frees', async () => {
     const space = 'crowded', name = 'given-up.bin';

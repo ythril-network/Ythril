@@ -13,7 +13,8 @@
  *   broke off for another reason changes nothing. A word nobody repeats counts for a day.
  * - A file pushed here takes back the refusal of one before it only when it is as large.
  * - What is pushed here and what is fetched from here are two transfers. A small page a member sends finds room where the page this instance asked it for
- *   had none, and says nothing about that one.
+ *   had none, and says nothing about that one. The other way round it does: once this instance has come to every file of the member and had room for each,
+ *   the one the member had sent before is among them, and the member does not send it again.
  * - `sync/files-without-room.ts`: after a refusal files of at most half the size are offered. How many wait is said once per window, and again after all
  *   of them went over. What is no answer to the question for room is thrown on.
  *
@@ -95,6 +96,24 @@ describe('what waits for room is known by the last word of each transfer', () =>
     leg.ended('here', true);
     waits.notePushedFile(bytes, MEMBER, 1_000_000, false);
     assert.equal(waits.waitsHere(bytes), true, 'a file that was sent here takes back the refusal of one that was to be fetched');
+  });
+
+  it('a file that was refused here waits no longer once every file of its member was fetched', () => {
+    const spaceId = freshSpace();
+    const leg = (memberId = MEMBER) => new files.FilesWithoutRoom(spaceId, { instanceId: memberId, label: 'The member' });
+    waits.notePushedFile(spaceId, MEMBER, 1_000_000, true);
+    leg().ended('here', false);
+    assert.equal(waits.waitsHere(spaceId), true, 'a cycle that broke off says that nothing waits');
+    leg().ended('there', true);
+    assert.equal(waits.waitsHere(spaceId), true, 'what was sent to the member says something about room here');
+    leg(OTHER).ended('here', true);
+    assert.equal(waits.waitsHere(spaceId), true, 'the files of another member say something about this one\'s');
+    const full = leg();
+    full.here(new QuotaError('files', 2, 1));
+    full.ended('here', true);
+    assert.equal(waits.waitsHere(spaceId), true);
+    leg().ended('here', true);
+    assert.equal(waits.waitsHere(spaceId), false, 'it waits for a file that is here');
   });
 });
 

@@ -191,13 +191,15 @@ export class UploadRooms {
     const countsIn = this.deps.countedIn(spaceId);
     const known = this.uploads.get(id);
     if (!known || !areSame(known.countsIn, countsIn)) {
-      // A limit that was set since would never hear of it.
-      known?.hold.cancel();
-      this.uploads.delete(id);
-      const hold = await this.deps.hold(spaceId, async () => {
+      const rest = async (): Promise<Growth> => {
         const whole = await growth();
         return { ...whole, files: (whole.files ?? 0) - staged };
-      });
+      };
+      // A limit that was set since would never hear of it. What it lacks is worked out before its room goes, or a save beside it could take that.
+      const lacks = known && await rest();
+      known?.hold.cancel();
+      this.uploads.delete(id);
+      const hold = await this.deps.hold(spaceId, () => lacks ?? rest());
       const upload: PromisedUpload = { id, spaceId, hold, countsIn, staged };
       this.uploads.set(id, upload);
       return upload;

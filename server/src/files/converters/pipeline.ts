@@ -346,7 +346,8 @@ export function picturesToStore(extracted: readonly ExtractedImage[]): { picture
  * What {@link storeConversionResults} stored: its passages, the converted copy, how many passages are stored without a vector (`embedFailures`),
  * how many of those met an UNAVAILABLE embedder (`unavailableFailures`, called or not), and how many were not sent at all because the embedder
  * already looked dead (`skippedEmbeds`). The run waits for the embedder instead of spending an attempt when every passage was unavailable or
- * any was skipped (`files/media/embedder-unavailable.ts`): a run cut short never ends `partial` with passages it never sent.
+ * any was skipped (`files/media/embedder-unavailable.ts`): a run cut short never ends `partial` with passages it never sent. Of a run that kept what was
+ * there before (`replaces`) these are the figures of what it did not store.
  */
 export interface ConversionStoreResult {
   chunkCount: number;
@@ -398,6 +399,11 @@ export async function storeConversionResults(
     onProgress?: (p: StepProgress) => void;
     /** Checked between chunks; true means the claim is gone and this run throws `JobLeaseLostError`. */
     shouldStop?: () => boolean;
+    /**
+     * Takes away what was made of these same bytes before. Called when the new passages are ready and not at all when none of them got a vector or the run
+     * was cut short: then nothing is stored, and what was there stays.
+     */
+    replaces?: () => Promise<void>;
   },
 ): Promise<ConversionStoreResult> {
   const originalId = toDocId(originalFilePath);
@@ -415,68 +421,11 @@ export async function storeConversionResults(
   const derivedDocs: FileMetaDoc[] = [];
   const imageJobs: Array<{ path: string; mimeType: string }> = [];
 
-  // 1. Write the full converted Markdown to disk (binary formats only)
-  let convertedFileId: string | null = null;
-  if (convertedMarkdown !== null) {
-    const convertedPath = convertedFileOf(originalId);
-    await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
-    await writeFile(spaceId, convertedPath, convertedMarkdown);
-    convertedFileId = toDocId(convertedPath);
+  // Asked before a model is, and again before the write. A run that replaces something asks only then: until that is gone it may be what holds the path.
+  const convertedPath = convertedFileOf(originalId);
+  if (convertedMarkdown !== null && !opts.replaces) await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
 
-    // Insert a minimal filemeta record for the converted file so it's discoverable
-    const convertedSizeBytes = Buffer.byteLength(convertedMarkdown, 'utf8');
-    const convertedDoc: FileMetaDoc = {
-      _id: convertedFileId,
-      spaceId,
-      path: convertedFileId,
-      tags: [],
-      createdAt: now,
-      updatedAt: now,
-      sizeBytes: convertedSizeBytes,
-      author: authorRef(),
-      parentFileId: originalId,
-    };
-    derivedDocs.push(convertedDoc);
-  }
-
-  // 2. Write extracted image subfiles and enqueue for media pipeline.
-  const { pictures } = picturesToStore(extractedImages);
-  if (pictures.length < extractedImages.length) {
-    log.warn(`Conversion of ${peerText(spaceId)}/${peerText(originalId)} extracted ${extractedImages.length} images; storing only the first ${pictures.length} `
-      + `(at most ${MAX_EXTRACTED_IMAGES}, and ${MAX_EXTRACTED_IMAGE_BYTES} bytes together)`);
-  }
-  if (pictures.length > 0) {
-    for (const img of pictures) {
-      const imgPath = `${extractedTreeOf(originalId)}/image-${img.index}.${img.ext}`;
-      const imgId = toDocId(imgPath);
-      try {
-        const imgBytes = Buffer.from(img.base64, 'base64');
-        await writeFileBytes(spaceId, imgPath, imgBytes);
-
-        const imgDoc: FileMetaDoc = {
-          _id: imgId,
-          spaceId,
-          path: imgId,
-          tags: [],
-          createdAt: now,
-          updatedAt: now,
-          sizeBytes: imgBytes.length,
-          author: authorRef(),
-          parentFileId: originalId,
-        };
-        derivedDocs.push(imgDoc);
-        // Enqueued for the media pipeline (caption + face recognition) once the commit has landed — a job for a
-        // record the fence then refused would retry against metadata that was never written.
-        imageJobs.push({ path: imgPath, mimeType: `image/${img.ext === 'jpg' ? 'jpeg' : img.ext}` });
-      } catch (err) {
-        // Non-fatal: log and continue; other images and chunks still processed
-        log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
-      }
-    }
-    log.info(`Stored ${pictures.length} extracted image(s) from ${spaceId}/${originalId}`);
-  }
-
-  // 3. Embed and insert chunk records.
+  // 1. Embed the chunks, before anything is written or replaced: it takes the longest, and it can fail.
   //
   // This used to embed ONE chunk at a time and insertOne() each — a 500-chunk PDF meant 1000
   // sequential awaits, and the embed call dominates. Chunks are independent, so they are now
@@ -585,12 +534,81 @@ export async function storeConversionResults(
     };
   });
 
-  derivedDocs.push(...chunkDocs.filter(Boolean));
   if (skippedCalls > 0) {
     log.warn(`Chunk embeds of ${peerText(spaceId)}/${peerText(originalId)}: the embedder was unavailable for the first ${tally.unavailable} with none embedded, `
-      + `so ${skippedCalls} more were stored without a vector and without a call`);
+      + `so ${skippedCalls} more are left without a vector and without a call`);
   }
   const unavailableFailures = tally.unavailable + skippedCalls;
+
+  if (opts.replaces) {
+    // Parts that a search finds do not go for parts that it cannot find: the job runs again, or fails and says so.
+    if (skippedCalls > 0 || (chunks.length > 0 && embedFailures === chunks.length)) {
+      return { chunkCount: chunks.length, convertedFileId: null, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
+    }
+    await opts.replaces();
+  }
+
+  // 2. Write the full converted Markdown to disk (binary formats only)
+  let convertedFileId: string | null = null;
+  if (convertedMarkdown !== null) {
+    await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
+    await writeFile(spaceId, convertedPath, convertedMarkdown);
+    convertedFileId = toDocId(convertedPath);
+
+    // Insert a minimal filemeta record for the converted file so it's discoverable
+    const convertedSizeBytes = Buffer.byteLength(convertedMarkdown, 'utf8');
+    const convertedDoc: FileMetaDoc = {
+      _id: convertedFileId,
+      spaceId,
+      path: convertedFileId,
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+      sizeBytes: convertedSizeBytes,
+      author: authorRef(),
+      parentFileId: originalId,
+    };
+    derivedDocs.push(convertedDoc);
+  }
+
+  // 3. Write extracted image subfiles and enqueue for media pipeline.
+  const { pictures } = picturesToStore(extractedImages);
+  if (pictures.length < extractedImages.length) {
+    log.warn(`Conversion of ${peerText(spaceId)}/${peerText(originalId)} extracted ${extractedImages.length} images; storing only the first ${pictures.length} `
+      + `(at most ${MAX_EXTRACTED_IMAGES}, and ${MAX_EXTRACTED_IMAGE_BYTES} bytes together)`);
+  }
+  if (pictures.length > 0) {
+    for (const img of pictures) {
+      const imgPath = `${extractedTreeOf(originalId)}/image-${img.index}.${img.ext}`;
+      const imgId = toDocId(imgPath);
+      try {
+        const imgBytes = Buffer.from(img.base64, 'base64');
+        await writeFileBytes(spaceId, imgPath, imgBytes);
+
+        const imgDoc: FileMetaDoc = {
+          _id: imgId,
+          spaceId,
+          path: imgId,
+          tags: [],
+          createdAt: now,
+          updatedAt: now,
+          sizeBytes: imgBytes.length,
+          author: authorRef(),
+          parentFileId: originalId,
+        };
+        derivedDocs.push(imgDoc);
+        // Enqueued for the media pipeline (caption + face recognition) once the commit has landed — a job for a
+        // record the fence then refused would retry against metadata that was never written.
+        imageJobs.push({ path: imgPath, mimeType: `image/${img.ext === 'jpg' ? 'jpeg' : img.ext}` });
+      } catch (err) {
+        // Non-fatal: log and continue; other images and chunks still processed
+        log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
+      }
+    }
+    log.info(`Stored ${pictures.length} extracted image(s) from ${spaceId}/${originalId}`);
+  }
+
+  derivedDocs.push(...chunkDocs.filter(Boolean));
 
   // The commit, through the one writer of a file's derived rows: it holds the claim and reads the PARENT in the same transaction, so
   // a conversion that finishes after the file was deleted or moved stores nothing rather than leaving passages under a path that is
