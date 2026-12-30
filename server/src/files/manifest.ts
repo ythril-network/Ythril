@@ -21,9 +21,11 @@ import { getDataRoot } from '../config/loader.js';
 import { col, asFilter, asBulk } from '../db/mongo.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { openStoredRead, StoredFileUnreadable } from './stored-bytes.js';
+import { openStoredRead, statStored, StoredFileUnreadable } from './stored-bytes.js';
+import { storedAbsOf } from './held-spelling.js';
 import { cannotExist } from '../util/path-present.js';
 import { isFileSystemError } from '../util/fs-failure-words.js';
+import { RequestRefusal } from '../util/errors.js';
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import { log, peerText } from '../util/log.js';
 import { noteUnreadable, clearUnreadable } from './unreadable-files.js';
@@ -71,6 +73,10 @@ interface HashCacheDoc {
    */
   plainSize?: number;
 }
+
+/** Whether a cached hash is still the file's: its size and time on disk are the ones it was hashed at. */
+const isStillTheFiles = (cached: HashCacheDoc, onDisk: { size: number; mtimeMs: number }): boolean =>
+  cached.size === onDisk.size && cached.mtimeMs === onDisk.mtimeMs;
 
 function spaceFilesRoot(spaceId: string): string {
   return path.resolve(getDataRoot(), 'files', spaceId);
@@ -216,7 +222,7 @@ export async function buildFileManifest(
     const cached = cache.get(relPath);
     let sha256: string;
     let plainSize: number;
-    if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    if (cached && isStillTheFiles(cached, stat)) {
       sha256 = cached.sha256; // unchanged — reuse the cached hash
       plainSize = cached.plainSize ?? stat.size;
     } else {
@@ -277,6 +283,26 @@ export async function buildFileManifest(
   }
 
   return { entries: results, unreadable: [...unreadable].sort(), unreadableTruncated: unreadableCut };
+}
+
+/**
+ * The sha256 of the plaintext of the ONE stored file at `key`, when it holds `size` bytes: from the cache while the file is unchanged, else read.
+ * `undefined` for a file of another size, and for one that is not there, cannot be looked at or cannot be read: whoever asks takes that for "not
+ * known". A failure of the database is thrown. It writes nothing: the next manifest puts a hash it had to read into the cache.
+ */
+export async function storedHashOf(spaceId: string, key: string, size: number): Promise<string | undefined> {
+  try {
+    const abs = await storedAbsOf(spaceId, key);
+    const stat = await statStored(abs);
+    if (stat.size !== size) return undefined;
+    const relPath = path.relative(spaceFilesRoot(spaceId), abs).replace(/\\/g, '/');
+    const cached = await col<HashCacheDoc>(spaceCollection(spaceId, 'fileHashes')).findOne(asFilter<HashCacheDoc>({ _id: relPath }));
+    if (cached && isStillTheFiles(cached, { size: stat.onDiskSize, mtimeMs: stat.mtimeMs })) return cached.sha256;
+    return (await hashFile(abs)).sha256;
+  } catch (err) {
+    if (err instanceof StoredFileUnreadable || err instanceof RequestRefusal || isFileSystemError(err)) return undefined;
+    throw err;
+  }
 }
 
 /**

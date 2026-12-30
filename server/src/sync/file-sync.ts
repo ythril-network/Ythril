@@ -33,7 +33,7 @@ import { peerSafeFetch, transferInit } from './peer-fetch.js';
 import { PEER_TRANSFER_TIMEOUT_MS } from './peer-timeouts.js';
 import { ackedPositionFrom, confirmedPosition, recordFileTombstoneAck } from './file-tombstone-ack.js';
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
-import { recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
+import { heldConflictCopies, recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
 import { peerFileSpaceId } from './space-map.js';
 import { deliveryOfMember } from './deletion-authority.js';
 import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from './decline-report.js';
@@ -344,6 +344,13 @@ export async function syncFiles(
       .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256 })));
     const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided]);
 
+    // A version the open conflict with this peer keeps beside ours already is neither fetched nor stored again. What lies at a copy's path is this
+    // cycle's own reading of the disk.
+    const kept = await heldConflictCopies(spaceId, member.instanceId,
+      arriving.filter(a => wanted(a) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) === 'conflict-copy')
+        .map(a => ({ key: a.key, sha256: a.remote.sha256 })),
+      copy => oursMap.get(toDocId(copy))?.sha256);
+
     // The files the skip branch below would bring up to date (held here with the peer's hash, their row stale, missing or never
     // processed) are asked the same deletion question ONCE, together, before any is repaired: a path a delete is waiting to
     // publish, or one that cannot be looked at, is not recorded again — repairing it would bring back a file the operator deleted.
@@ -405,6 +412,7 @@ export async function syncFiles(
         continue;
       }
       if (notNow.has(key)) { leg.refused('not_now'); continue; }
+      if (action === 'conflict-copy' && kept(key, remote.sha256) !== undefined) continue;
 
       try {
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path

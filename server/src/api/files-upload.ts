@@ -39,9 +39,11 @@ import { sendCaughtFailure } from './send-failure.js';
 import { RequestRefusal } from '../util/errors.js';
 import { refusePeerWrite, refusePeerFileDoor } from './sync/_shared.js';
 import { createHash } from 'node:crypto';
-import { decidePeerCopy, recordFileConflict, recordSyncBase } from '../sync/file-agreement.js';
+import { decidePeerCopy, heldConflictCopies, recordFileConflict, recordSyncBase } from '../sync/file-agreement.js';
 import { conflictCopyPath } from '../sync/file-conflict.js';
 import { writeStored } from '../files/stored-bytes.js';
+import { storedHashOf } from '../files/manifest.js';
+import { isTimeBoundEnded, withinFsBound } from '../util/time-bound.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 
 /**
@@ -99,10 +101,28 @@ const PEER_COPY_DECIDED_STATUS = 200;
 /** The status of a write over the storage quota, the one `storeFile`'s own refusal is answered with. */
 const OVER_QUOTA_STATUS = 507;
 
+/** The longest an upload waits for the look at the copies kept already. It is short beside the ten minutes a sender waits for its whole answer. */
+const KEPT_COPY_LOOK_BOUND_MS = 30_000;
+
+/** Where the peer's version of the file at `key` lies here already as a copy in their open conflict; `undefined` when none does, or the look took too long. */
+async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: string, size: number): Promise<string | undefined> {
+  try {
+    const kept = await withinFsBound(
+      () => heldConflictCopies(spaceId, peerId, [{ key, sha256 }], copy => storedHashOf(spaceId, copy, size)),
+      KEPT_COPY_LOOK_BOUND_MS, `the look for a kept conflict copy in space ${spaceId}`,
+    );
+    return kept(key, sha256);
+  } catch (err) {
+    if (isTimeBoundEnded(err)) return undefined;
+    throw err;
+  }
+}
+
 /**
  * A peer's bytes for a path that holds a live file, decided as the pull decides them (`decidePeerCopy`, Q-410): answers the request and
  * returns true when the bytes are NOT to be stored over the path — the same bytes or an older version (`200 { skipped }`), or other bytes
- * over a version that is not the agreed one, which are written beside it as a conflict copy by `writeCopy` (`200 { conflict: { path } }`).
+ * over a version that is not the agreed one, which are written beside it as a conflict copy by `writeCopy` (`200 { conflict: { path } }`), or named
+ * there without a write while a copy of this very version lies here already.
  * Returns false when the upload goes on as before: no live file, or ours is still the agreed version. `200`, never `409`: a sender reads
  * any error as a failed transfer and uploads the same bytes every cycle, the reason this door answers `200` for an instance-local path.
  */
@@ -116,6 +136,11 @@ async function answeredPeerCopy(
   if (action === 'write' || action === 'replace' || sameBytes) return false;
   if (action === 'skip') {
     res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, skipped: 'older' });
+    return true;
+  }
+  const kept = await keptCopyOf(spaceId, key, sha256, from.instanceId, bytes.size);
+  if (kept !== undefined) {
+    res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: kept } });
     return true;
   }
   const copy = conflictCopyPath(key, from.instanceLabel, new Date());
