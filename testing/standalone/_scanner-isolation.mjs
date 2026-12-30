@@ -52,6 +52,7 @@ import { openPushDoor } from './_push-door.mjs';
 import { withWriteBound, settleWithin, withCollectionAsView } from './_write-faults.mjs';
 import { withStalledReads, HUNG_READ_STALL_MS, hungReadLookMs } from './_stalled-reads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
+import { searchPresenceSettled } from './_search-presence-settled.mjs';
 
 const skip = await mongoSkipReason();
 const BOUND_MS = 1000;
@@ -105,7 +106,10 @@ export function scannerIsolationCases(prefix) {
   const suite = { title: `a failing or hung space does not stop the ${scanner.name}`, skip, scanner: scanner.name, cases: [] };
   const it = (title, options, fn) => suite.cases.push({ title, options, fn });
   let door; let proto; let realFindOne; let StoreTimeout;
-  /** The `findOne` calls the patch saw, per collection, and the collections it is armed to answer with a timeout. */
+  /**
+   * The `findOne` calls the patch saw, per collection, and the collections it is armed to answer with a timeout. A case arms its collection once
+   * `searchPresenceSettled` has answered: every write is followed by one read of its own (does the collection need a search index?), which is not the scan's.
+   */
   const findOneSeen = new Map();
   const armed = new Map();
 
@@ -202,6 +206,7 @@ export function scannerIsolationCases(prefix) {
     const space = SEEDTO(scanner);
     await door.coll(space, 'facts').deleteMany({});
     await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
+    await searchPresenceSettled(space);
     armed.set(`${space}_facts`, () => new StoreTimeout(`the read of ${space}_facts`));
     let lines;
     try {
@@ -225,6 +230,7 @@ export function scannerIsolationCases(prefix) {
     const space = SEEDFAIL(scanner);
     await door.coll(space, 'facts').deleteMany({});
     await door.coll(space, 'facts').insertMany(Array.from({ length: SEEDS }, (_, i) => fact(space, i + 1)));
+    await searchPresenceSettled(space);
     armed.set(`${space}_facts`, () => new Error('this seed cannot be read'));
     let lines;
     try {
