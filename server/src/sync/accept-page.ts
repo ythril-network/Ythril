@@ -67,12 +67,13 @@ import { writeArrivals, warnArrivalsNotStored, convergeFileStamps, type ArrivalO
 import { writeResolvedElsewhere } from './resolved-elsewhere.js';
 import { metadataConflictIdFor, recordMetadataConflicts, dropMetadataConflicts, peerLabelFor } from './metadata-conflict.js';
 import { admitArrivals } from './arrival-shape.js';
-import { planArrivals, equalSeqSwapGuard, forkIdFor, type ArrivalPlan, type StoredCopy, bodyHashesOf, isForkingFamily, FORKING_FAMILIES, MAX_FORK_DEPTH, MAX_FORKS_PER_RECORD, type ArrivalDoc, type ArrivalDoor, type ArrivalVerdict, type PlannedFamily } from './upsert-plan.js';
+import { planArrivals, equalSeqSwapGuard, forkIdFor, type ArrivalPlan, type ArrivalPlanInput, type BodyHashes, type StoredCopy, bodyHashesOf, isForkingFamily, FORKING_FAMILIES, MAX_FORK_DEPTH, MAX_FORKS_PER_RECORD, type ArrivalDoc, type ArrivalDoor, type ArrivalVerdict, type PlannedFamily } from './upsert-plan.js';
 import { authoredContentHash } from './authored-content.js';
 import { rekeyedRow } from './local-only-fields.js';
 import { REPLICATED_FAMILIES, RECORD_TYPE_OF, familyOf, type PayloadKey, type ReplicatedFamily } from './replicated-families.js';
 import { readPageTombstones, readPushStored, readForkContext, deleteSupersededTombstones } from './push-reads.js';
-import { dropRepeatedVersions } from './repeated-versions.js';
+import { offerAgain } from './offered-again.js';
+import { dropRepeatedVersions, idsInStandardForm } from './repeated-versions.js';
 import { withArrivedDates } from '../brain/stated-dates.js';
 import { watchArrivals, recordedOf, sayRecorded, summarise, type ArrivalWatch, type RecordedSummary } from './arrival-recording.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
@@ -199,7 +200,7 @@ export async function acceptArrivingPage(
           const plan = planArrivals(docs, {
             kind, door, stored, deliveredBy, tombstones: (tombType === undefined ? undefined : tombstones.get(tombType)) ?? new Map(), hashOf,
             ...(kind === 'chrono' ? { allowedTypes } : {}),
-            ...(isForkingFamily(kind) ? await readForkContext(spaceId, kind, docs, stored, hashOf) : {}),
+            ...await forkContextOf(spaceId, kind, docs, stored, hashOf),
           });
           return { stored, plan };
         })();
@@ -380,6 +381,9 @@ export async function acceptArrivingPage(
       return notLanded;
     };
     try {
+      // The chrono entries that stay the entry while an arriving copy is set aside: its sender may have read past them (Q-631).
+      const displaced = new Set(swaps.map(s => s.loserForkId));
+      await offerAgain(spaceId, [...new Set(forks.filter(f => f.key === 'chrono' && !displaced.has(f.doc._id)).map(f => String(f.doc['forkOf'])))]);
       const forkFailed = await writeForks(forks);
       // The parent swaps, AFTER every fork (Q-324): a swap whose loser fork did not land is not made, so the displaced text is never stored nowhere.
       const refusedSwaps = await landSwaps(spaceId, swaps.filter(s => s.loserForkId === undefined || !forkFailed.has(`${s.key}:${s.loserForkId}`)), results, landed, record, watches, { peer, deliveredBy });
@@ -441,6 +445,16 @@ export async function acceptArrivingPage(
   });
 }
 
+/** What the plan is told of the forks that stand here: nothing for a family that has none, and for chrono also what its open versions from before 7.0 say (Q-631). */
+async function forkContextOf(
+  spaceId: string, kind: PlannedFamily, docs: readonly Arrived[], stored: ReadonlyMap<string, StoredCopy>, hashOf: BodyHashes,
+): Promise<Pick<ArrivalPlanInput, 'forkParent' | 'siblings' | 'existingForks' | 'heldInOldText' | 'heldParents'>> {
+  if (!isForkingFamily(kind)) return {};
+  const context = await readForkContext(spaceId, kind, docs, stored, hashOf);
+  if (kind !== 'chrono' || context.siblings === undefined) return context;
+  return { ...context, heldInOldText: await idsInStandardForm(spaceId, [...context.siblings.keys()]) };
+}
+
 /** Store one family's documents through the arrival writer, with the family's own record type (`null`: links). */
 async function writePage(spaceId: string, key: PayloadKey, docs: readonly Arrived[], opts: { from: string; deliveredBy: string | undefined; deferEnqueue?: boolean; deliveredByOf?: ReadonlyMap<string, string> }): Promise<ArrivalOutcome> {
   const { collection } = familyOf(key);
@@ -465,8 +479,7 @@ async function forkDiverged(
   const stored = await readPushStored(spaceId, kind, docs);
   const hashOf = bodyHashesOf(kind);
   // No tombstones: the first plan already found none governing these documents.
-  const again = planArrivals(docs, { kind, door, stored, deliveredBy, tombstones: new Map(), hashOf,
-    ...(isForkingFamily(kind) ? await readForkContext(spaceId, kind, docs, stored, hashOf) : {}) });
+  const again = planArrivals(docs, { kind, door, stored, deliveredBy, tombstones: new Map(), hashOf, ...await forkContextOf(spaceId, kind, docs, stored, hashOf) });
   again.verdicts.forEach((v, k) => {
     // A file's divergence (Q-426) is decided by the same tie: the row it displaces is swapped (below) or stands.
     if (v !== 'forked' && v !== 'forkRefused' && v !== 'divergenceKept' && !(v === 'converged' && again.fileSwaps.some(s => s.index === k))) return;

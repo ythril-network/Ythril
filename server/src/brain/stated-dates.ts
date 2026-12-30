@@ -8,6 +8,9 @@
  *   what to send ({@link statedDates}).
  * - **An entry nobody can change.** Only what the caller states is judged. An entry stored before 7.0 may hold a date that is not clear, and a new
  *   title of it is no statement about that date; so this stands at the doors, and never in the checks every planned record passes.
+ * - **A stored date written back in its old text.** A removal of one part of a repeat, and an Update in RDF, write stored dates back beside what they
+ *   change. A clear one goes back in the standard form, because the pass over the stored dates may have read past the entry already
+ *   ({@link turnWrittenDates}).
  *
  * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`.
  */
@@ -51,6 +54,11 @@ export function turnDates<T extends object>(entry: T): { entry: T; turned?: Turn
  */
 export function withArrivedDates<T>(doc: T): T {
   return typeof doc !== 'object' || doc === null || (doc as { forkOf?: unknown }).forkOf !== undefined ? doc : turnDates(doc).entry;
+}
+
+/** Turn the dates in `$set`, what an update of a stored entry is about to write. Nothing is refused: one that is not clear was stored before. */
+export function turnWrittenDates($set: Record<string, unknown>): void {
+  Object.assign($set, turnDates($set).entry);
 }
 
 /** `fields` as a door that writes one entry stores them; throws the refusal of the first date that is not clear. */

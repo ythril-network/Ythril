@@ -11,7 +11,7 @@ import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { deriveChronoStatus } from './chrono-status.js';
 import { duePassed } from './chrono-date-filter.js';
-import { statedDates } from './stated-dates.js';
+import { statedDates, turnWrittenDates } from './stated-dates.js';
 import { datePassedPolicy, type TypesExemptFromTheClock } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
@@ -167,6 +167,7 @@ export async function updateChrono(
     // are refused by `validateDeleteFields` instead, so between the two lists every path a caller can send is either performed or reported.
     reflectDeleteFields(merged, deleteFieldsPaths, DELETABLE_FIELDS.chrono, $set, $unset,
       typeof chronoType === 'string' ? write.meta?.typeSchemas?.chrono?.[chronoType] : undefined, updates.properties);
+    turnWrittenDates($set);
   }
 
   // There is no longer a "did an embedding-relevant field change?" branch here. It existed to decide whether

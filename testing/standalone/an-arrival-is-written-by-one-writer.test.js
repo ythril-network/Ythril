@@ -86,6 +86,8 @@ const EXEMPT = {
     'an applied peer tombstone removes its subject\'s fork rows here (Q-624 §7, R7), no tombstone issued: a delete, not an arrival',
   'server/src/sync/repeated-versions.ts:dropRepeatedVersions':
     'open versions of a chrono entry that say what stands beside them are removed once a page has landed (Q-631): a delete of rows already stored, not an arrival',
+  'server/src/sync/offered-again.ts:offerAgain':
+    'a chrono entry that stays the entry when an arriving copy is set aside takes a new position (Q-631): local-only fields of a row already stored, not an arrival',
   'server/src/sync/resolved-elsewhere.ts:writeResolvedElsewhere':
     'the local decision mark on a fork row whose peer tombstone this instance declined, or that arrived past such a tombstone (Q-624 §9a): '
     + 'one local-only field on a row already stored, no version, no position, never body. Not the storage of an arriving record',
