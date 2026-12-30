@@ -17,7 +17,8 @@
  * derivation may raise.
  *
  * For each subject: every branch of its enclosing function that reads the response's `ok` or `status` calls `transferRefusal(`; a call
- * whose response is never read into a variable (a `.then`) makes the whole function the branch. Comments are not code: the walk is over the
+ * whose response is never read into a variable (a `.then`) makes the whole function the branch. A branch inside another one, behind the call
+ * there, asks nothing again: what the refusal means is known at it. Comments are not code: the walk is over the
  * syntax tree, so a sentence naming `transferRefusal(` in a docblock proves nothing.
  *
  * ## Seen red (by hand, each restored by hand)
@@ -90,6 +91,18 @@ function branchesOf(subject) {
 
 const callsClassifier = (node, sf) => /\btransferRefusal\(/.test(node.getText(sf));
 
+/** Whether `branch` stands inside another of the `branches`, behind a call of the classifier there. */
+function classifiedAround(branch, branches, sf) {
+  return branches.some((outer) => {
+    if (outer === branch || branch.pos < outer.thenStatement.pos || branch.end > outer.thenStatement.end) return false;
+    let asked = false;
+    walkEveryNode(outer.thenStatement, (n) => {
+      if (ts.isCallExpression(n) && n.expression.getText(sf) === 'transferRefusal' && n.end <= branch.getStart(sf)) asked = true;
+    });
+    return asked;
+  });
+}
+
 describe('every non-2xx a space transfer reads is classified by one function', () => {
   it('the classifier exists, in the module the design names, and is exported', () => {
     assert.ok(existsSync(`${REPO_ROOT}/${HELD_ANSWER}`),
@@ -111,7 +124,7 @@ describe('every non-2xx a space transfer reads is classified by one function', (
       const ok = s.resp === null || branches.length === 0
         // A call with no response variable, or one never branched on by name, is classified when its function classifies at all after the call.
         ? !!s.fn && /\btransferRefusal\(/.test(s.fn.getText(s.sf).slice(s.call.getStart(s.sf) - s.fn.getStart(s.sf)))
-        : branches.every(b => callsClassifier(b, s.sf));
+        : branches.every(b => callsClassifier(b, s.sf) || classifiedAround(b, branches, s.sf));
       if (!ok) bare.push(`${s.file}:${s.line} (${s.url.replace(/\s+/g, ' ').slice(0, 70)})`);
     }
     assert.deepEqual(bare, [],

@@ -196,14 +196,15 @@ describe('file sync is wired to ack only a 200', () => {
   });
 
   it('counts requests against the bound of a cycle, never a page of which nothing is sent', () => {
-    // Every cycle starts at the first deletion: 200 left-out pages that counted would keep every deletion after them from being sent, for good.
+    // 200 left-out pages that counted would end the cycle with nothing sent. A cycle that the bound ends keeps the place it reached, and the next one goes on there.
     const push = src.slice(src.indexOf('1b. Push our file tombstones'), src.indexOf('2. Fetch peer manifest'));
     const unsent = push.match(/\n {8}if \(sent\.length === 0\) \{\n([\s\S]*?)\n {8}\}\n/)?.[1] ?? '';
     assert.ok(unsent.length > 0, 'the branch of a page of which nothing is sent was not located');
     assert.doesNotMatch(unsent, /requests|stopAtPageBound/, 'a page that makes no request counts against the bound');
     assert.equal((push.match(/\brequests\+\+/g) ?? []).length, 1, 'requests are not counted in one place');
     assert.match(push, /requests\+\+;\n\s*const ackInit = opts\(\);/, 'the count is not beside the request');
-    assert.match(push, /stopAtPageBound\(outcome, [\s\S]*?, requests, MAX_TRANSFER_PAGES\)\) break;/, 'the cycle has no bound on its requests');
+    assert.match(push, /stopAtPageBound\(outcome, [^\n]*, requests, MAX_TRANSFER_PAGES\)\) \{\n\s*pushPlaces\.stoppedAt\(member\.instanceId, spaceId, after\);\n\s*break;/,
+      'the cycle has no bound on its requests, or the place where the bound ended it is not kept');
   });
 
   it('does not re-query the collection to decide what was acknowledged', () => {
