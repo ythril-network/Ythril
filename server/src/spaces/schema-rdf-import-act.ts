@@ -61,7 +61,7 @@ import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { planSpaceMetaUpdate, type MetaUpdatePlan, type WriteCaller } from './meta-update.js';
 import { writeSpaceMeta, fieldRefusalsOf, SPACE_META_WRITE_NETWORKED } from './space-meta-write-act.js';
 import { schemaRoomRefusal } from './schema-room.js';
-import { namedChange, namedNotTaken, namedStatement, namedTaken, shownText, type NamedChange, type NamedTaken } from './schema-rdf-entries.js';
+import { namedChange, namedInferred, namedNotTaken, namedStatement, namedTaken, shownText, type NamedChange, type NamedTaken } from './schema-rdf-entries.js';
 import { unknownSpaceAnswer, lostSpaceAnswer } from './unknown-space.js';
 import { RDF_IMPORT_ADDRESS_MAX } from './rdf-import-files.js';
 
@@ -453,7 +453,7 @@ export function proposedBodyOf(
     typeSchemas: proposal.changed,
     changes: a.changes.slice(0, max).map(namedChange), taken: a.taken.slice(0, max).map(namedTaken), notTaken: a.notTaken.slice(0, max).map(namedNotTaken),
     counts: { ...a.counts, changes: a.changes.length, typesAdded: proposal.typesAdded, typesChanged: proposal.typesChanged },
-    ...(proposal.inferred ? { inferred: proposal.inferred } : {}),
+    ...(proposal.inferred ? { inferred: namedInferred(proposal.inferred) } : {}),
   };
 }
 

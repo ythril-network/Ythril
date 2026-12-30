@@ -95,4 +95,19 @@ describe('an entry of a schema answer shows the start of a long text', () => {
       assert.deepEqual(of(name)(short), short);
     });
   }
+
+  it('namedInferred: each address of an inference is cut and says so, and everything else of it stays as it is', () => {
+    const term = { kind: 'entity', type: 'Thing', support: 2, confidence: 1 };
+    const inference = (address) => ({
+      types: [{ ...term, iri: address }], properties: [{ ...term, prop: 'size', iri: address, datatype: 'string' }], edges: [{ ...term, kind: 'edge', type: 'owns', iri: address }],
+      mixed: [{ predicate: address, counts: { string: 1, number: 1 }, majority: 'string', share: 0.5 }], multiValued: [{ kind: 'entity', type: 'Thing', predicate: address, subjects: 2 }],
+      renamed: [{ iri: address, name: 'size_2', wanted: 'size', kind: 'entity', type: 'Thing' }], openEndpoints: [{ type: 'owns', side: 'to', why: 'no-type' }],
+      notInferred: [{ iri: address, why: 'multi-valued' }], multiTyped: [{ iri: address, subjects: 1 }], counts: { types: 1, notInferred: 700 },
+    });
+    const short = inference(REF.subject);
+    assert.deepEqual(of('namedInferred')(short), short);
+    const [named, cut] = [of('namedInferred')(inference(LONG)), of('shownText')(LONG)];
+    assert.match(cut, /…\(\+\d+ chars\)$/, 'fixture: the address is cut');
+    assert.deepEqual(named, inference(cut));
+  });
 });

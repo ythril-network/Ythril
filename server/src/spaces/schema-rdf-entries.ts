@@ -1,16 +1,17 @@
 /**
  * The entries a schema import's answer names, as both import doors answer them: the statements taken and not taken, the changes, and the statements
- * a refusal is about.
+ * a refusal is about, and what a data import inferred.
  *
  * ## What it prevents
  *
  * - **An answer that repeats a long value for each statement that shares it.** An answer names a bounded number of entries, and an entry may carry a value
  *   of the file, so the number alone bounds nothing. A value of more than {@link ENTRY_VALUE_MAX} characters of JSON is not in its entry; `leftOut` names
- *   the field it would stand in. `typeSchemas` of the answer holds the value whole.
+ *   the field it would stand in. The file holds the value whole, and `typeSchemas` too where the import adds or changes the type.
  * - **A value measured whole for each entry.** A long value is looked at only as far as the bound goes ({@link leastLength}).
  * - **An address that reads as whole and is not.** Each text of the file is bounded and escaped by `peerText`, which says how much it cut.
  */
 import { peerText } from '../util/log.js';
+import type { InferredBlock } from '../rdf/schema-from-data.js';
 import type { NotTakenEntry, SchemaChange, TakenEntry } from '../rdf/schema-from-rdf.js';
 import type { StatementRef } from '../rdf/schema-from-rdf-store.js';
 import { QUOTES } from '../rdf/schema-from-rdf-texts.js';
@@ -66,3 +67,14 @@ export const namedNotTaken = (entry: NotTakenEntry): NotTakenEntry => ({ ...entr
 
 /** A change, as an answer names it. */
 export const namedChange = (change: SchemaChange): NamedChange => withoutLong(change, ['from', 'to']);
+
+const withShownIri = <Entry extends { iri: string }>(entry: Entry): Entry => ({ ...entry, iri: shownText(entry.iri) });
+const withShownPredicate = <Entry extends { predicate: string }>(entry: Entry): Entry => ({ ...entry, predicate: shownText(entry.predicate) });
+
+/** What a data import inferred, as an answer names it: many entries may be about one address. */
+export const namedInferred = (block: InferredBlock): InferredBlock => ({
+  ...block,
+  types: block.types.map(withShownIri), properties: block.properties.map(withShownIri), edges: block.edges.map(withShownIri),
+  mixed: block.mixed.map(withShownPredicate), multiValued: block.multiValued.map(withShownPredicate),
+  renamed: block.renamed.map(withShownIri), notInferred: block.notInferred.map(withShownIri), multiTyped: block.multiTyped.map(withShownIri),
+});

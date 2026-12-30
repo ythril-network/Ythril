@@ -29,7 +29,7 @@ import assert from 'node:assert/strict';
 import { constants } from 'node:buffer';
 import { read, throughText, META, BASE, VOCAB, Q, N, LIT, LIST, INT, DEC, ex } from './_schema-from-rdf-doors.mjs';
 
-const { SCHEMA_RDF_MAX_QUADS, SCHEMA_RDF_MAX_READS } = await import('../../server/dist/rdf/schema-from-rdf-store.js');
+const { SCHEMA_RDF_MAX_QUADS, SCHEMA_RDF_MAX_READS, SchemaReadsExceeded, Texts } = await import('../../server/dist/rdf/schema-from-rdf-texts.js');
 
 /** The room the small files of these cases get: a file of a hundredth of the size passes it as a whole one passes the bound. */
 const ROOM = SCHEMA_RDF_MAX_READS / 100;
@@ -118,6 +118,14 @@ describe('a schema file is read within one bound of work', () => {
     const one = [Q(ex('C'), 'rdf:type', 'owl:Class')];
     assert.ok(refusedForReads(both(one, { maxReads: 1 })), 'one step is no room for a class');
     assert.deepEqual(both(one, { maxReads: ROOM }).refusals, []);
+  });
+
+  it('a reading that is given no limit, or more room than the bound, has the bound', () => {
+    // A source of statements that ends the reading itself: the refusal then names the limit in force, before any work is done.
+    const ending = { [Symbol.iterator]: () => ({ next() { throw new SchemaReadsExceeded(0); } }) };
+    const inForce = (options) => both(ending, options).refusals[0].bound.limit;
+    for (const options of [{}, { maxReads: undefined }, { maxReads: 2 * SCHEMA_RDF_MAX_READS }, { maxReads: Infinity }]) assert.equal(inForce(options), SCHEMA_RDF_MAX_READS);
+    assert.equal(inForce({ maxReads: ROOM }), ROOM);
   });
 
   it('a choice whose members name one choice, whose members name one choice again, is refused', () => {
@@ -383,6 +391,29 @@ describe('what a schema file costs', () => {
     const asCells = costOf(withList(N('v0'), cells('v', VALUES, value)));
     const asList = costOf(withList(LIST(...Array.from({ length: VALUES }, (_, n) => value(n))), []));
     assert.ok(asList > OF_A_CELL * asCells && asList <= asCells, `${asList} for a list of ${VALUES} values, ${asCells} for its cells`);
+  });
+
+  it('each way to look through a list counts every member it looks at', () => {
+    const [MEMBERS, LIMIT] = [100, 10_000];
+    for (const way of ['find', 'some', 'where', 'drop']) {
+      const list = new Texts(LIMIT).list();
+      for (let n = 0; n < MEMBERS; n += 1) list.add(n);
+      assert.throws(() => { for (let n = 0; n < LIMIT / MEMBERS; n += 1) list[way](() => false); }, SchemaReadsExceeded, `${way} looks through a list without a count`);
+    }
+  });
+
+  it('what a class is declared to be is found once, however many properties name it', () => {
+    const [FEW, MANY] = [20, 60];
+    /** What one more property costs of a class with `types` types beside `owl:Class`. */
+    const furtherProperty = (types) => {
+      const [few, many] = [FEW, MANY].map(count => costOf([
+        Q(ex('C'), 'rdf:type', 'owl:Class'), ...times(types, n => Q(ex('C'), 'rdf:type', ex(`Kind${n}`))),
+        ...times(count, n => [Q(ex(`p${n}`), 'rdf:type', 'owl:DatatypeProperty'), Q(ex(`p${n}`), 'rdfs:domain', ex('C'))]),
+      ]));
+      return (many - few) / (MANY - FEW);
+    };
+    const [one, many] = [furtherProperty(1), furtherProperty(200)];
+    assert.ok(many <= 1.2 * one, `${many.toFixed(0)} for a further property of a class with 200 types, ${one.toFixed(0)} with one: its types are gone through again`);
   });
 
   it('a class above a type is walked once, however many of the classes below it name it as their parent', () => {

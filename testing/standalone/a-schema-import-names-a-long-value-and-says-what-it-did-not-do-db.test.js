@@ -8,6 +8,7 @@
  *   That goes for the taken statements and the changes of a dry run and of a build, for the proposal a networked refusal carries, and for the changes in
  *   the report of a data import. A short value is repeated as it is. The entries themselves are held to their form by
  *   `an-entry-of-a-schema-answer-repeats-no-long-text.test.js`.
+ * - A long address is cut in the statements a refusal is about, and in what a data import inferred.
  * - A refusal says what was not done: the schema import built no schema, the data import imported nothing. That goes for a file that contradicts itself,
  *   for a type the space's rules refuse, and for a caller whose rights do not reach what the file states.
  *
@@ -93,6 +94,32 @@ describe('what the doors that read a schema file answer about it (real routes, r
     for (const [door, a] of Object.entries(answers)) {
       assert.equal(a.code, 'schema_rdf_networked', `${door}: ${a.text.slice(0, 300)}`);
       takenByName(a.body?.proposed, LATER, door);
+    }
+  });
+
+  const LONG = `http://shapes.example/${'a'.repeat(400)}`;
+  /** `text` is the start of {@link LONG}, and says that it was cut. */
+  const isCut = (text, what) => { assert.match(String(text), /^http:\/\/shapes\.example\/a+…\(\+\d+ chars\)$/, `${what}: the address is not cut`); };
+
+  it('a refusal cuts a long address in the statements it is about, on both doors of the schema import', async () => {
+    const twice = `${PREFIXES}\n${THING}\nex:ThingShape sh:property <${LONG}> . <${LONG}> sh:path ex:colour ; sh:in ( "a" ) , ( "b" ) .\n`;
+    const answers = await d.both(admin.key, WORDS, twice, { mode: 'expand', dryRun: true });
+    for (const [door, a] of Object.entries(answers)) {
+      assert.equal(a.code, 'schema_rdf_refused', `${door}: ${a.text.slice(0, 300)}`);
+      const statements = a.body.reasons.flatMap(reason => reason.statements);
+      assert.ok(statements.length > 0, `${door}: the refusal names no statement`);
+      for (const { subject } of statements) isCut(subject, door);
+    }
+  });
+
+  it('a data import cuts a long address in what it inferred, on both doors', async () => {
+    const records = ['one', 'two'].map(name => `<http://things.example/${name}> a ex:Kind ; rdfs:label "${name}" ; <${LONG}> "x" , "y" .`);
+    const answers = await d.importBoth(admin.key, WORDS, `${PREFIXES}\n${records.join('\n')}\n`, { schema: 'expand', from: ['data'], dryRun: true });
+    for (const [door, a] of Object.entries(answers)) {
+      const inferred = a.body?.schema?.inferred;
+      assert.equal(inferred?.multiValued?.length, 1, `${door}: ${a.text.slice(0, 300)}`);
+      isCut(inferred.multiValued[0].predicate, door);
+      isCut(inferred.notInferred.find(entry => entry.why === 'multi-valued')?.iri, door);
     }
   });
 
