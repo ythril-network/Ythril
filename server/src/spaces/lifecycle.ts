@@ -39,8 +39,7 @@ import { removeTree } from '../files/remove-tree.js';
 import { unlabelAllFaces } from '../brain/entities.js';
 import { forgetMerkleLeaves } from '../brain/merkle.js';
 import { forgetSpaceShape } from '../brain/space-shape.js';
-import { forgetKeptCounts } from '../rdf/triple-index/kept-counts.js';
-import { forgetSchemaVerdict } from '../rdf/rdf-schema-verdict.js';
+import { forgetRdfMemoryOf } from '../rdf/forget-space.js';
 import { forgetHeld } from './schema-stamp.js';
 import { forgetEraMemo } from './unitless-unit.js';
 import { keepVariationSnapshots } from './schema-snapshot-store.js';
@@ -809,9 +808,7 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
   forgetSpaceShape(spaceId);
   forgetSpaceIndexWarnings(spaceId);
   forgetHeld(spaceId);
-  // The planner's counts and the RDF schema verdict of the space, kept in this process: bounded, but a deleted space's would only take slots.
-  forgetKeptCounts(spaceId);
-  forgetSchemaVerdict(spaceId);
+  forgetRdfMemoryOf(spaceId);
   // What the era read of the space's snapshots (the quantity marks of each held fingerprint): a space created later under the id starts without them.
   forgetEraMemo(spaceId);
 }
