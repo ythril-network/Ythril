@@ -60,7 +60,8 @@ receiver's **tree**, which can change.
   anything:** a file, a folder or a file's record at the destination refuses it, and deleting what stands there is the
   way to replace it (an upload and a restore still replace).
 - **A move whose records did not all follow is `503` with `Retry-After` and `code: "move_still_owed"`**, not the store's
-  "not answering": the bytes have moved, so "nothing was written" would be false.
+  "not answering": the bytes have moved, so "nothing was written" would be false. A move that an act on the whole space (a wipe, a
+  rename) stops answers that act's `409`: nobody can promise to finish it in a space that is being emptied.
 
 ## Consequences
 

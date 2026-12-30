@@ -633,7 +633,9 @@ in MCP — it used to answer `204` or `200` when it came after the bytes, with t
   destination). It is not the store's "nothing was written": the file is at `destination` already. The move is not
   lost and needs no retry to survive: the record TTL sweep finishes it (the step `TTL sweep: finishing interrupted file
   moves`, see [Background jobs](11-setup-api.md#background-jobs-and-the-spaces-they-walk)), and a retry of the same
-  `PATCH` or `move_file` completes it too. **A retry finishes the move it began and is never refused for what that
+  `PATCH` or `move_file` completes it too. A move that a wipe, a rename or a restore of the space stops half-way answers
+  that act's `409` (such as `space_being_wiped`). Once the act is over the move is finished the same way, unless its
+  records went with a wipe. **A retry finishes the move it began and is never refused for what that
   move already put at `destination`.** It finds the file at `destination`, the records at the old path and the mark the
   first attempt left with its tombstones, and finishes them; without that mark — an old path whose file went missing
   for another reason, or a file at `destination` that is not the one the move carried — it is `404`, and nothing at
