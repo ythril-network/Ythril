@@ -33,6 +33,7 @@ import { writeSpaceOf, answeredUnknownSpace } from '../write-target-answer.js';
 import { readSpacesOfRequest } from '../../spaces/read-scope.js';
 import type { FileMetaDoc } from '../../config/types.js';
 import { getMediaJobCounts, FAILED_SAMPLE_LIMIT, FAILED_REASON_LIMIT, type MediaJobCounts } from '../../files/media/job-queue.js';
+import { editorScopeFor } from '../../auth/editor-scope.js';
 import { reachesSpace } from '../../auth/space-reach.js';
 import { canWriteAnywhere } from '../../auth/write-anywhere.js';
 import type { TokenRights } from '../../config/rights-shape.js';
@@ -225,7 +226,6 @@ fileMetaRouter.post('/spaces/:spaceId/embedding-queue/media/retry-failed', globa
 fileMetaRouter.get('/spaces/:spaceId/token-access', globalRateLimit, requireSpaceAuth, requireAdmin, (req, res) => {
   const spaceId = req.params['spaceId'] as string;
   if (answeredUnknownSpace(req, res, spaceId)) return;
-  // A token reaches this space when it has no `spaces` allow-list (all spaces) or lists this one.
   // schemaLibrary tokens have no space access at all, so they never appear.
   const tokens = listTokens()
     // `reachesSpace`, not a fourth opinion about reach. This listing had its own —
@@ -242,9 +242,8 @@ fileMetaRouter.get('/spaces/:spaceId/token-access', globalRateLimit, requireSpac
       level: rightsOf(t)!.instanceAdmin
         ? 'admin'
         : (canWriteAnywhere(rightsOf(t)!) ? 'full' : 'readOnly'),
-      // A floor IS "no allow-list": it is the rung held in every space including ones created later, which
-      // is exactly what an absent `spaces` array used to mean.
-      allSpaces: rightsOf(t)!.floor !== null,
+      // The one rule of a token's reach, which knows both floors: one with no right in any area reaches nothing.
+      allSpaces: editorScopeFor({ rights: rightsOf(t)! }) === undefined,
       peer: !!t.peerInstanceId,
       expiresAt: t.expiresAt,
     }));
