@@ -29,6 +29,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | An importer below 6.6.0 skips a 6.6 export's `schemaSnapshots`: records land without their schema versions | Import a 6.6 export into 6.6.0 or later |
 | A member below 6.6.0 keeps a schema vote's conversion steps, takes the schema and converts nothing | After it upgrades, run `POST /api/spaces/:id/schema-convert` on the changed types |
 | No 200-type limit per kind: a schema that grows at the storage hard limit is refused `507`, one over 10 MiB `413`; a single-type write over the rule limits `400` | Keep a schema within the limits |
+| A stored schema over a new limit for its rules goes on working, but a save that carries all its types, as the settings page sends it, is refused. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or hold fewer rules |
 | The audit row of a call a guard refused names the token it refused; it was empty | None; read `tokenId` on `403` and `429` rows |
 | An edit other writes outran three times answers `409 write_race_lost`, not `404`; so does an upload (it was `500`), the file unchanged | Retry it |
 | `POST /api/brain/spaces/:spaceId/reindex` with a PAT and MFA on asks `X-TOTP-Code` (`403 MFA_REQUIRED`); MCP `space_reindex` and `space_reembed` refuse that PAT `403` | Send the code from scripts; MCP cannot send it |
@@ -167,6 +168,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** while an import lands, its space takes no other write or sync (`409 space_being_rdf_imported`); it resumes after a restart. MCP `import_rdf_status` and `GET .../import/rdf/:importId` answer its report.
 - **RDF:** an import's records are bounded by memory, not a count: a file past it is `413 rdf_bound_exceeded` (`bound: RDF_IMPORT_MAX_MEMORY`, `limit`, `need`) ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
 - **RDF:** `POST /api/spaces/:id/schema-rdf` and MCP `import_schema_rdf` build type schemas from an OWL, RDFS or SHACL file, without data; only types the file adds or changes are written, and a networked space is `409 schema_rdf_networked`.
+- **RDF:** a schema file that takes more reading than one file may is `413 rdf_bound_exceeded` (`bound: schemaRdfMaxReads`, `limit`), and nothing is built: split it by type ([Exports](docs/integration-guide/06f-exports.md#rdf-schema-import)).
+- **RDF:** an entry of a schema import's answer (`taken`, `changes`) leaves out a value of more than 2 000 characters and names its field in `leftOut`; the file holds it whole ([Exports](docs/integration-guide/06f-exports.md#rdf-schema-import)).
 - **RDF:** `import_rdf` with `schema` and `from: data` infers types, datatypes and edge labels from records, pruned by `inferMinSupport` and `inferMinConfidence`; declared terms win ([Exports](docs/integration-guide/06f-exports.md#rdf-import)).
 - **RDF:** a whole export streams uncompressed, whatever `Accept-Encoding`; a slow or idle cut and a refused export slot each log one line (space and rule, no record).
 - **RDF:** the user guide describes the "RDF namespaces of schema groups" card of the Schema Library page; the Ythril vocabulary is published under `docs/rdf/`, with decision record 23: a property holds one plain value; structure is an edge or a link.
@@ -208,6 +211,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Brain:** no user-facing effect: the Data model scene's hidden test hook reports a name's height from the plane the name is drawn on, which the bench reads.
 - **Brain:** on the Data model tab no two boxes cover each other once you zoom in until the smallest name is 7 px high; the boxes stand further apart and the tab opens a little further out. The lines of a hovered box are drawn at full strength.
 - **Licence:** releases from the next one on are under the Ythril License: passing on the source, changed versions or images is no longer licensed, and the free small-business tier is under 50 people. Releases already published keep their terms.
+- **Schema:** rules have three more limits: at most 10,000 in the types of one schema, at most 10,000 parts in the patterns of one rule when their counts are written out, and at most 2,000,000 parts in those of all types saved together.
 - **Schema:** type rows in the schema tab show only the name: the property, rules, pattern, library and retention pills are gone; retention and the library link stay in the type's pane.
 - **Schema:** `older` is faster on a space with many stamped records, and for peer-bound tokens it and `sameAs` see only versions they may have; a pass past its deadline answers `503 schema_versions_busy`.
 - **Schema:** a record whose type field holds an array is matched by no type in `schemaVersion` filters and the History dialog; it is counted as unclassified.
