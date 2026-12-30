@@ -53,8 +53,8 @@ chunked upload at its first range, and nothing is stored or left staged ([the re
 **An upload whose record cannot be written answers `5xx` and leaves nothing behind for a new path:** the bytes it
 stored are removed, so nothing is listed or offered to a peer; send it again. For a path that already has a record, the
 bytes are kept and the next upload rewrites the record. When the database itself did not answer (`503`, retryable), the
-bytes are kept as well, because nothing can say whether a record exists; the retry rewrites them, and a pull that is offered the
-path takes back bytes no record names once the database answers.
+bytes are kept as well, because nothing can say whether a record exists; the retry rewrites them, and a pull that is offered
+the same content takes over the peer's record for them.
 
 **An upload over a file whose record other writes keep changing answers `409` with `code: "write_race_lost"`** and the path as
 `id`, after several attempts: the record does not describe the upload yet, so send the same upload again. An edit of a file's

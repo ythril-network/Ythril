@@ -14,7 +14,8 @@
  *
  * ## The rule
  *
- * Called by a door in the `catch` of its record step, and by the pull's repair for bytes it finds held with no row:
+ * Called by a door in the `catch` of its record step, for bytes that same call wrote. Bytes somebody else left with no row are not its
+ * business: the pull keeps them and asks the peer whose file it is (`sync/record-of-a-held-file.ts`).
  *
  *  - the lookup ANSWERED, and no live row names the path: the bytes are removed (under the stored-bytes door's lock), their cached
  *    hash is forgotten, and the usage cache is invalidated so the next quota check does not charge for the freed disk.
@@ -22,19 +23,19 @@
  *    would leave a row that names a file that is not there, and the next upload of the path rewrites the row; the failure is the
  *    door's to rethrow, which is what the caller does either way.
  *  - the lookup FAILED (the store is not answering): the bytes are KEPT. It cannot prove they are unrecorded, and removing the bytes
- *    of an overwrite whose row exists leaves a row naming absent bytes. Bytes with no row are the lesser harm of the two, because
- *    they do not stay: the next pull whose peer offers the path takes them back (this function, once the store answers), and a
- *    person's retry of the upload rewrites them. Said once per window through the shared reporter.
+ *    of an overwrite whose row exists leaves a row naming absent bytes. Bytes with no row are the lesser harm of the two: a person's
+ *    retry of the upload rewrites them, and the next pull whose peer offers the path records them with that peer's record. Said once per
+ *    window through the shared reporter.
  *  - the failure that left the bytes unrecorded (`cause`) was ITSELF the store not answering: the bytes are KEPT, as above, and the
  *    store is not asked, and nothing is said here (the caller reports the failure it holds). The lookup would go to the store
  *    that just failed, and a read retries inside its bound until the bound ends, so the door's answer to a failure it already holds waited that bound out; under a fault that fails at once, the retries
  *    spun hot enough to exhaust the process (the store-failure gate's `write_file` door, bundle-48 Full run). The cause is a
- *    required argument so that a door cannot leave it out: one with no failure in hand (the pull's repair) passes `null`.
+ *    required argument so that a door cannot leave it out: one with no failure in hand passes `null`.
  *
  * The question itself, "does a record name these bytes", is {@link recordNaming}: the placing of a conflict's copy asks it too, before it
  * takes a new name off again (`PlacedStep.namedAfter`, `files/stored-bytes.ts`).
  *
- * It answers whether it took the bytes back, so a caller that counts the removal counts only a removal.
+ * It answers whether it took the bytes back.
  *
  * The path is resolved HERE (`peerFileKey`) from the caller's spelling, so a caller cannot hand over a key and an absolute path
  * that disagree. A soft-deleted row (`LIVE_FILE_ROW`) is not a record of these bytes.
@@ -45,7 +46,7 @@
 import { deleteStoredIfPresent } from './stored-bytes.js';
 import { forgetPathKeyedCache } from './path-keyed-cache.js';
 import { hasLiveFileRecordExactlyAt } from './file-meta.js';
-import { heldFileAt, peerFileKey } from './sandbox.js';
+import { peerFileKey } from './sandbox.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { withinWriteBound } from '../db/write-bound.js';
 import { storeIsNotAnswering } from '../db/store-condition.js';
@@ -77,16 +78,15 @@ export async function recordNaming(spaceId: string, key: string, cause: unknown)
 }
 
 /**
- * @param at the path as the door was given it (or the pull's key), resolved and symlink-checked here; or bytes this instance holds,
- *   already located where its manifest found them (`heldFileAt`), whose on-disk spelling can differ from their key's
- * @param cause the failure of the record step that left the bytes unrecorded, or `null` when there is none (the pull's repair)
+ * @param filePath the path as the door was given it (or the pull's key), resolved and symlink-checked here
+ * @param cause the failure of the record step that left the bytes unrecorded, or `null` when there is none
  * @returns whether the bytes were taken back: `false` when a live row names the path, and `false` when the lookup (or the removal)
  *   failed, which is said, never thrown, and `false` when the store was not asked because `cause` is the store not answering
  */
-export async function removeUnrecordedBytes(spaceId: string, at: string | { held: string }, cause: unknown): Promise<boolean> {
-  let key = typeof at === 'string' ? at : at.held;
+export async function removeUnrecordedBytes(spaceId: string, filePath: string, cause: unknown): Promise<boolean> {
+  let key = filePath;
   try {
-    const resolved = typeof at === 'string' ? await peerFileKey(spaceId, at) : await heldFileAt(spaceId, at.held);
+    const resolved = await peerFileKey(spaceId, filePath);
     key = resolved.key;
     if (await recordNaming(spaceId, key, cause) !== 'nothing') return false;
     await deleteStoredIfPresent(resolved.abs);
