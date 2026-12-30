@@ -111,8 +111,8 @@ const SETTLED_WHERE_NOTHING_RUNS = new Set<string>([...SETTLED, 'partial']);
  *     partly (`failed`, `skipped`, `partial`) is retried: those are exactly the states a retry exists for.
  *
  * Getting this wrong in the other direction is invisible: a file silently never processed, discovered only when someone
- * searches for it and it is not there. So the rule refuses to guess, and one function holds it for EVERY branch of the dispatcher. The branch
- * that processes nothing says `settled` itself ({@link SETTLED_WHERE_NOTHING_RUNS}).
+ * searches for it and it is not there. So the rule refuses to guess, and one function holds it for EVERY branch of the dispatcher. A branch
+ * that is going to process nothing says `settled` itself ({@link SETTLED_WHERE_NOTHING_RUNS}), and asks before it declines the bytes.
  */
 function settledAndIdentical(
   prior: PriorProcessing | null | undefined, sha256: string | undefined, settled: ReadonlySet<string> = SETTLED,
@@ -153,10 +153,20 @@ export interface DispatchInput {
 export interface DispatchResult {
   resolvedFormat: ResolvedFormat;
   /**
-   * Present for media (all cases) and documents (`pending`); undefined for plain text, and for a file the door could not queue or
-   * clean up after (its row then reads `failed`).
+   * Present for media (all cases) and documents (`pending`); undefined for plain text, for unchanged bytes that stay analysed only in part
+   * ({@link leftAsTheyAre}), and for a file the door could not queue or clean up after (its row then reads `failed`).
    */
   embeddingStatus?: FileEmbeddingStatus;
+}
+
+/**
+ * The answer for bytes that are left as they are ({@link settledAndIdentical}): `complete`, or `pending` while their job is under way. For a
+ * file analysed only in part the answer has no word, and `pending` would promise a run that nobody starts: it carries none, and the record
+ * says `partial`.
+ */
+function leftAsTheyAre(resolvedFormat: ResolvedFormat, prior: PriorProcessing): DispatchResult {
+  if (prior.embeddingStatus === 'partial') return { resolvedFormat };
+  return { resolvedFormat, embeddingStatus: prior.embeddingStatus === 'complete' ? 'complete' : 'pending' };
 }
 
 /**
@@ -201,18 +211,20 @@ export async function dispatchFileProcessing(
     // re-processing" — right when the bytes are new, waste when they are not. The rule is `settledAndIdentical`'s.
     // Read before the guard below: it is a type predicate, and narrows `input.prior` to `never` on the path that goes on.
     const priorSha256 = input.prior?.sha256;
-    if (settledAndIdentical(input.prior, input.sha256)) {
-      log.debug(`Media file ${peerText(spaceId)}/${peerText(filePath)}: identical bytes already ${peerText(input.prior.embeddingStatus)} — pipeline skipped`);
-      return { resolvedFormat, embeddingStatus: input.prior.embeddingStatus === 'complete' ? 'complete' : 'pending' };
-    }
-
     const mediaCfg = getMediaEmbeddingConfig();
     const maxBytes = mediaCfg.maxFileSizeBytes ?? DEFAULT_MEDIA_MAX_FILE_SIZE_BYTES;
+    const tooLarge = input.bytes > maxBytes;
     // No master switch any more: whether this class runs is decided entirely by its per-class level
-    // below (`mediaIsOff`). A whole-instance "off" is now `levels.<class> = off`, which lands as
+    // (`mediaIsOff`). A whole-instance "off" is now `levels.<class> = off`, which lands as
     // 'skipped' with a reason — not the old blanket 'disabled'. (Existing 'disabled' records still
     // render; that status just has no producer now.)
-    if (input.bytes > maxBytes) {
+    const classIsOff = mediaIsOff(spaceId, mediaType);
+    if (settledAndIdentical(input.prior, input.sha256, tooLarge || classIsOff ? SETTLED_WHERE_NOTHING_RUNS : SETTLED)) {
+      log.debug(`Media file ${peerText(spaceId)}/${peerText(filePath)}: identical bytes already ${peerText(input.prior.embeddingStatus)} — pipeline skipped`);
+      return leftAsTheyAre(resolvedFormat, input.prior);
+    }
+
+    if (tooLarge) {
       if (!await declineReplacement(spaceId, normId, { mediaType, embeddingStatus: 'skipped' }, input.prior)) return { resolvedFormat };
       log.info(`Media file ${peerText(spaceId)}/${peerText(filePath)} skipped: ${input.bytes} bytes exceeds maxFileSizeBytes (${maxBytes})`);
       return { resolvedFormat, embeddingStatus: 'skipped' };
@@ -220,7 +232,7 @@ export async function dispatchFileProcessing(
     // This class is off for this space: store the file, analyse nothing, and say so terminally.
     // Enqueuing a job that will do nothing leaves the file at `pending` forever — indistinguishable
     // from a stuck queue, and the reason recall comes back empty would be nowhere to be found.
-    if (mediaIsOff(spaceId, mediaType)) {
+    if (classIsOff) {
       if (!await declineReplacement(spaceId, normId, { mediaType, embeddingStatus: 'skipped' }, input.prior)) return { resolvedFormat };
       log.info(`Media file ${peerText(spaceId)}/${peerText(filePath)} not analysed: ${mediaType} analysis is off for this space`);
       return { resolvedFormat, embeddingStatus: 'skipped' };
@@ -233,23 +245,25 @@ export async function dispatchFileProcessing(
   }
 
   if (resolvedFormat !== 'text') {
+    const documentsOff = documentsAreOff(spaceId);
+    // The same rule as the media branch (`settledAndIdentical`): the same bytes on a document that converted, or whose job is
+    // under way, are not converted again. Before it, the document branch had no skip at all: a repeat arrival deleted the
+    // conversion the file held and the text enqueue RESET a job that was `pending` or `processing`, throwing away a
+    // conversion that was half done every time the same bytes came again. Asked BEFORE the documents are found switched off: asked
+    // after it, the same bytes sent again took away a conversion that nothing would make again.
+    if (settledAndIdentical(input.prior, input.sha256, documentsOff ? SETTLED_WHERE_NOTHING_RUNS : SETTLED)) {
+      log.debug(`Document ${peerText(spaceId)}/${peerText(filePath)}: identical bytes already ${peerText(input.prior.embeddingStatus)} — conversion skipped`);
+      return leftAsTheyAre(resolvedFormat, input.prior);
+    }
     // Documents are off for this space: the file is stored but never analysed. Record a terminal
     // state instead of queueing work that will do nothing — a job that is enqueued and then produces
     // no chunks leaves the file at `pending` forever, which is indistinguishable from a stuck queue.
     // That is precisely the silent-failure shape the vector-index work was about: the UI shows a
     // spinner, recall returns nothing, and neither says why.
-    if (documentsAreOff(spaceId)) {
+    if (documentsOff) {
       if (!await declineReplacement(spaceId, normId, { embeddingStatus: 'skipped' }, input.prior)) return { resolvedFormat };
       log.info(`Document ${peerText(spaceId)}/${peerText(filePath)} not analysed: document extraction is off for this space`);
       return { resolvedFormat, embeddingStatus: 'skipped' };
-    }
-    // The same rule as the media branch (`settledAndIdentical`): the same bytes on a document that converted, or whose job is
-    // under way, are not converted again. Before it, the document branch had no skip at all: a repeat arrival deleted the
-    // conversion the file held and the text enqueue RESET a job that was `pending` or `processing`, throwing away a
-    // conversion that was half done every time the same bytes came again.
-    if (settledAndIdentical(input.prior, input.sha256)) {
-      log.debug(`Document ${peerText(spaceId)}/${peerText(filePath)}: identical bytes already ${peerText(input.prior.embeddingStatus)} — conversion skipped`);
-      return { resolvedFormat, embeddingStatus: input.prior.embeddingStatus === 'complete' ? 'complete' : 'pending' };
     }
     // Document (md/txt/html/pdf/docx/epub): always converted by the background worker.
     // NO delete here: the stale conversion (passages, sidecar rows, extracted images' jobs, sidecar bytes) is cleared by the NEW run at its

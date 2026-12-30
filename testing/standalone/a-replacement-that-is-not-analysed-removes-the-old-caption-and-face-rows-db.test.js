@@ -19,15 +19,18 @@
  *  3. Nothing the runs of the old bytes wrote on the record stays (an error, a number of passages, the class): it is about a file that is
  *     gone. The record says `skipped`, and the class where the door knows it.
  *  4. The SAME bytes sent again are no replacement. All that was made of them stays, or goes on being made, also when it was made only in
- *     part and when this time nobody says what they are and the name does not either; only a caller who asks for `text` by that word gets
- *     plain text. A removal that failed is the exception: it is made up for.
+ *     part, when such a file is not analysed any more (the size limit, the class or the documents are set so since), and when this time
+ *     nobody says what they are and the name does not either; only a caller who asks for `text` by that word gets plain text. A removal
+ *     that failed is the exception: it is made up for.
  *
  * ## Seen red
  *
  * On abe1bde3b the two causes about pictures left `<path>#media-chunk0` and `<path>#face-chunk0` in place, and the pending job of the old
  * bytes stayed claimable. On d8729b6b6 the same held for a file stored as plain text, every cause left the number of passages of the old
  * bytes on the record, and a picture sent again without its type read `skipped`. On b9160bbb4 a picture that read `partial` lost its rows when
- * it was sent again without its type, and so did a document sent again with a format there is not.
+ * it was sent again without its type, and so did a document sent again with a format there is not. On 8050ebe89 a document sent again after
+ * the documents were switched off lost its rows, whatever it read, and so did a picture that read `partial`, over the size limit or with its
+ * class switched off.
  *
  * Run: node --test testing/standalone/a-replacement-that-is-not-analysed-removes-the-old-caption-and-face-rows-db.test.js
  * (requires a prior `npm run build:server`, and a reachable mongod)
@@ -65,6 +68,8 @@ const CAUSES = {
 };
 /** The states in which something was made of a file, or is being made: not `failed`, where a removal may be owed, and not `skipped`. */
 const HOLDS_SOMETHING = SETTLED_STATUSES.filter(status => !['failed', 'skipped'].includes(status));
+/** What the door answers for such a file when nothing is started for it. It has no word for a file analysed only in part; the record says that. */
+const ANSWERS = { complete: 'complete', pending: 'pending', processing: 'pending', partial: undefined };
 
 describe('a replacement that is not analysed removes the old caption and face rows (real MongoDB)', { skip }, () => {
   let cause;
@@ -101,6 +106,21 @@ describe('a replacement that is not analysed removes the old caption and face ro
       const claimed = await d.queue.claimNextJob([SPACE]);
       assert.equal(claimed, null, `a worker claimed the job of the old bytes (${claimed?._id}): its run would write rows for a file that was not analysed`);
     });
+  }
+
+  for (const [name, { file }] of Object.entries(CAUSES).filter(([, { arrange }]) => arrange)) {
+    for (const status of HOLDS_SOMETHING) {
+      it(`${name}: a file that reads ${status}, sent again unchanged, keeps all that was made of it`, async () => {
+        await d.analysed(file, OLD);
+        await d.settle(file, status);
+        const before = await d.stored(file);
+        cause = CAUSES[name];
+        cause.arrange();
+        const { body } = await d.put(file, OLD);
+        assert.deepEqual(await d.stored(file), before, 'the file did not change, and it lost what was made of it when it was analysed');
+        assert.equal(body.embeddingStatus, ANSWERS[status], 'the answer says of the file what its record does not say');
+      });
+    }
   }
 
   for (const arrival of [false, true]) {
