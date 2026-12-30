@@ -25,7 +25,7 @@ import { clearDate, unclearDateError, STANDARD_DATE } from '../util/clear-date.j
 type Doc = Readonly<Record<string, unknown>>;
 
 /** The dates of a chrono entry by their path, in the order an answer names them. */
-const DATE_PATHS: readonly string[] = ['startsAt', 'endsAt', 'recurrence.until'];
+export const DATE_PATHS: readonly string[] = ['startsAt', 'endsAt', 'recurrence.until'];
 
 /** What the tools that take a filter say about its dates, so no two of them describe {@link withClearDates} differently. */
 export const DATES_IN_A_FILTER = 'On a chrono entry\'s `startsAt`, `endsAt` and `recurrence.until`, a date to compare with may be written in any form with one clear '
@@ -98,7 +98,7 @@ export const WITH_UNCLEAR_DATE: Doc = {
 };
 
 /** The date `entry` holds at `path`, or `undefined`. */
-function dateAt(entry: unknown, path: string): unknown {
+export function dateAt(entry: unknown, path: string): unknown {
   return path.split('.').reduce<unknown>((at, key) => (isDoc(at) ? at[key] : undefined), entry);
 }
 

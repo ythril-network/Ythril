@@ -42,6 +42,7 @@ import { planEntity, entityWant, type EntityInput } from './write-plan/plan-enti
 import { planChrono, chronoWant, type ChronoInput } from './write-plan/plan-chrono.js';
 import { planEdge, edgeWant, edgeRefusal, meantEdgesFor, type EdgeInput, type EdgeSubject } from './write-plan/plan-edge.js';
 import type { NormalisedFrom } from './write-plan/edge-declared-form.js';
+import { turnDates, type TurnedDates } from './stated-dates.js';
 import { strArray, optStrArray, optProps, bulkTtlDays, TTL_INVALID, TTL_INVALID_MSG } from './bulk-item-fields.js';
 import { readMetaForWrite } from '../spaces/schema-stamp.js';
 
@@ -147,13 +148,14 @@ export interface BulkResult {
   /**
    * Q-767: each edge that landed in its DECLARED form (written under an inverse name, or a symmetric edge written backwards onto the stored
    * one), with the label and ends it was sent with: a top-level edge by `type: 'edge'` and its `index`, an item's own inline edge by the
-   * item's `type` and `index` and the edge's `edge` index. Absent when no edge was normalised.
+   * item's `type` and `index` and the edge's `edge` index. And each chrono entry with a date that was turned into the standard form, with the
+   * text of each such date by its field (Q-631). Absent when nothing was normalised.
    */
   normalised?: BulkNormalised[];
 }
 
-/** One normalised edge of a batch (`BulkResult.normalised`). */
-export interface BulkNormalised { type: string; index: number; edge?: number; normalisedFrom: NormalisedFrom }
+/** One normalised edge or chrono entry of a batch (`BulkResult.normalised`). */
+export interface BulkNormalised { type: string; index: number; edge?: number; normalisedFrom: NormalisedFrom | TurnedDates }
 
 function slice(v: unknown): Record<string, unknown>[] {
   return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
@@ -430,6 +432,8 @@ interface PreparedRecord {
   /** The record this item addresses, when it names one by id — what a repeat is detected by. */
   addresses?: string;
   want: ReadWant;
+  /** The dates of a chrono entry that were turned into the standard form, as they were sent. */
+  turned?: TurnedDates | undefined;
 }
 
 type Reject = (type: string, index: number, item: unknown, reason: string, violation?: BulkViolation) => void;
@@ -527,6 +531,9 @@ function prepareItems(
     // `W-22`: the recurrence rule, through the validator both single-record doors use.
     const rec = parseRecurrence(item['recurrence']);
     if (!rec.ok) { reject('chrono', i, item, rec.error); continue; }
+    // Q-631: only a clear date is stored. An `endsAt` that is no text is refused with the unclear ones, never dropped without a word.
+    const dates = turnDates({ startsAt, endsAt: item['endsAt'] ?? undefined, recurrence: rec.value });
+    if (dates.unclear !== undefined) { reject('chrono', i, item, dates.unclear); continue; }
     const c = common('chrono', item, i);
     if (!c.ok) continue;
     // Normalise status to a known value (drop unknowns) — REST did this; MCP did not.
@@ -534,12 +541,11 @@ function prepareItems(
       ? item['status'] as ChronoStatus : undefined;
     const chronoInput: ChronoInput = {
       fields: {
-        title, type: type as ChronoType, startsAt,
-        endsAt: typeof item['endsAt'] === 'string' ? item['endsAt'] : undefined,
+        title, type: type as ChronoType, ...(dates.entry as Pick<ChronoInput['fields'], 'startsAt' | 'endsAt' | 'recurrence'>),
         status, confidence: typeof item['confidence'] === 'number' ? item['confidence'] : undefined,
         description: typeof item['description'] === 'string' ? item['description'] : undefined,
         tags: optStrArray(item['tags']), properties: optProps(item['properties']),
-        recurrence: rec.value, id: c.rawId,
+        id: c.rawId,
         linkEntities: [...(c.desired?.entity ?? [])], linkFacts: [...(c.desired?.fact ?? [])],
       },
       ttlDays: c.ttlDays, opts: { ...c.flags, onValidation: warn('chrono', i) },
@@ -547,7 +553,7 @@ function prepareItems(
     const chronoErr = plannedInputError({ kind: 'chrono', input: chronoInput });
     if (chronoErr) { reject('chrono', i, item, chronoErr); continue; }
     out.push({
-      kind: 'chrono', index: i, item, desired: c.desired, addresses: c.rawId,
+      kind: 'chrono', index: i, item, desired: c.desired, addresses: c.rawId, turned: dates.turned,
       plan: view => planChrono(spaceId, chronoInput, view), want: chronoWant(chronoInput),
     });
   }
@@ -621,6 +627,8 @@ interface Pending {
   warned: BulkError[];
   /** An edge planned in its declared form (Q-767): what it was sent as, and (an inline edge) its index in its item's `edges`. */
   normalisedFrom?: NormalisedFrom; edgeAt?: number;
+  /** A chrono entry's dates that were turned, as they were sent: the item's own, so a re-plan leaves them. */
+  turned?: TurnedDates | undefined;
 }
 
 type Failed = { ok: false; reason: string; violation?: BulkViolation };
@@ -692,7 +700,7 @@ function batchRun(
       const planned = await p.plan(view);
       entry = {
         plan: planned.plan, type, index: p.index, counted, isUpdate: planned.plan.op === 'converge',
-        ...(key ? { key } : {}), want: p.want, replan: p.plan, after: [], warned: out.errors.slice(mark),
+        ...(key ? { key } : {}), want: p.want, replan: p.plan, after: [], warned: out.errors.slice(mark), turned: p.turned,
         ...(planned.warning ? { warning: planned.warning } : {}),
       };
     } catch (err) {
@@ -1015,7 +1023,8 @@ function batchRun(
     landedAny = true;
     // A record re-planned after a lost race may have landed under a fresh id (its record was deleted meanwhile): the key names it.
     if (e.key) refs.settle(e.key, e.plan.id);
-    if (e.normalisedFrom) out.normalised.push({ type: e.type, index: e.index, ...(e.edgeAt !== undefined ? { edge: e.edgeAt } : {}), normalisedFrom: e.normalisedFrom });
+    const sentAs = e.normalisedFrom ?? e.turned;
+    if (sentAs) out.normalised.push({ type: e.type, index: e.index, ...(e.edgeAt !== undefined ? { edge: e.edgeAt } : {}), normalisedFrom: sentAs });
     if (e.counted === null) { out.connections.edges++; e.inline?.landed.push(e.plan.id); }
     else if (e.isUpdate) out.updated[e.counted]++;
     else out.inserted[e.counted]++;

@@ -11,6 +11,7 @@ import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { deriveChronoStatus } from './chrono-status.js';
 import { duePassed } from './chrono-date-filter.js';
+import { statedDates } from './stated-dates.js';
 import { datePassedPolicy, type TypesExemptFromTheClock } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
@@ -56,10 +57,11 @@ export async function createChrono(
   /*
    * The DOOR, and nothing else. Every rule a chrono write applies is in `write-plan/plan-chrono.ts`, decided
    * against a read set; the write is the commit's. A batch asks for the same plans in bulk (`Q-99` part 3).
+   * One rule is asked here and not there: a date the caller states has to be clear (`stated-dates.ts`).
    */
   // A link taken back because its entity was deleted while this was written is a warning on the answer (`link_target_removed`, Q-305).
   const takenBack = takenBackLinkWarnings(opts?.onValidation);
-  const input: ChronoInput = { fields, ttlDays, opts: takenBack.onValidation ? { ...opts, onValidation: takenBack.onValidation } : opts };
+  const input: ChronoInput = { fields: statedDates(fields), ttlDays, opts: takenBack.onValidation ? { ...opts, onValidation: takenBack.onValidation } : opts };
   refuseOversizeRecord({ kind: 'chrono', input });
   // Refused before the plan pays for an embedding; the commit asks again per stage, for a write admitted just before an act registers.
   assertSpaceTakesWrites(spaceId, 'chrono');
@@ -79,7 +81,7 @@ export async function createChrono(
 export async function updateChrono(
   spaceId: string,
   id: string,
-  updates: Partial<Pick<ChronoEntry, 'title' | 'description' | 'type' | 'startsAt' | 'endsAt' | 'status' | 'confidence' | 'tags' | 'properties' | 'recurrence' | 'suppressEmbeddings' | 'superseded'>>
+  stated: Partial<Pick<ChronoEntry, 'title' | 'description' | 'type' | 'startsAt' | 'endsAt' | 'status' | 'confidence' | 'tags' | 'properties' | 'recurrence' | 'suppressEmbeddings' | 'superseded'>>
     & { linkEntities?: string[]; linkFacts?: string[] },
   deleteFieldsPaths?: string[],
   actor?: WebhookActor,
@@ -90,6 +92,7 @@ export async function updateChrono(
 ): Promise<ChronoEntry | null> {
   // Refused before anything is read; the write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'chrono');
+  const updates = statedDates(stated);
   // A link taken back because its entity was deleted while this was written is a warning on the answer (`link_target_removed`, Q-305).
   const takenBack = takenBackLinkWarnings(onValidation);
   const existing = await col<ChronoEntry>(spaceCollection(spaceId, 'chrono'))
