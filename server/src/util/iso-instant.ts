@@ -21,7 +21,8 @@
  * of a half-open period `[start, end)` means when the caller writes the last period it covers: `"2023"` as an end holds through the whole of 2023 and
  * is `2024-01-01T00:00:00.000Z`. A date-time names one instant and is read the same either way, so a stored value reads back as itself.
  *
- * It answers one question and holds no field names: the edge period (`brain/edge-validity.ts`) is its first caller, chrono's times the next (Q-631).
+ * It answers one question and holds no field names: the edge period (`brain/edge-validity.ts`) asks it, and the reader of a date somebody wrote in
+ * any form (`util/clear-date.ts`, Q-631).
  */
 import { isComparableIso } from './comparable-iso.js';
 
