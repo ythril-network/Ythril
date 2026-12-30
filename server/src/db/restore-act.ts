@@ -71,6 +71,7 @@ import { finishStoredDatesOf, holdStoredDatesOf } from '../sync/stored-dates.js'
 import { logInternalAudit } from '../audit/audit.js';
 import { RESTORE_ABANDONED_OPERATION, RESTORE_COMPLETED_OPERATION } from '../audit/act-set-operations.js';
 import { log, peerText } from '../util/log.js';
+import { rereadPositionClocks } from '../util/position-clock.js';
 import { holdInBackground } from '../util/background-work.js';
 import { warnOnce } from '../util/warn-once.js';
 import { isTimeBoundEnded } from '../util/time-bound.js';
@@ -374,6 +375,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const counters = manifest.collections.find(c => c.name === COUNTERS);
   const target = Math.max(floor, await backupCounterOf(dir, counters, spaceId), await highestVersionBelowCap(spaceId));
   await raiseVersionTo(spaceId, target);
+  // A restored position can lie above this process's clocks: they are read again before anything of the space is placed.
+  rereadPositionClocks(spaceId);
 
   // What the space owes since its rows went (above), inline, before the hold lifts. A 6.0 backup keeps its own positions (the carry fills only rows that have
   // none). No mark moves: a restore forgets receive marks and keeps the rest (`KEPT_ON_RESTORE`), and the carry's marks are the first boot's. A failure leaves

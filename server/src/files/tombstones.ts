@@ -127,7 +127,6 @@ import {
 } from '../util/position-clock.js';
 import { lateSpaceClocks } from '../util/one-clock-wait.js';
 import { highestStored } from '../util/index-top.js';
-import { isComparableIso } from '../util/comparable-iso.js';
 import { getConfig, isConfigLoaded } from '../config/loader.js';
 import { highestOwnMark } from '../sync/receive-marks.js';
 import { keyedLock } from '../util/keyed-lock.js';
@@ -138,7 +137,7 @@ import { bytesHeldAt } from './held-spelling.js';
 import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
 import { enterAct, moveAtWork, stampsAtWork } from './acts-at-work.js';
-import { decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
+import { acknowledgedPosition, decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
 import { noteSteps, publishSteps, RELAYED_NOTE, type RelayedFileTombstone, type RowStep } from './relayed-tombstone-rows.js';
 import {
   ask, bumpWipeGeneration, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, PUBLISHED, readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
@@ -304,18 +303,14 @@ function reportReadBeforeAnAnswer(step: string, spaceId: string, err: unknown, o
     storeSide && storeIsNotAnswering(err) ? { ...opts, kind: 'store-down' } : opts);
 }
 
-/** The first instant of the last year that a position can be spelled in (`isComparableIso`): from there on, no room is left for the positions after it. */
-const LAST_YEAR_OF_POSITIONS = '9999-01-01T00:00:00.000Z';
-
 /**
  * The highest position of a file deletion that any member of any network has acknowledged for the space, in epoch milliseconds; 0 when none. The prune
- * removes what every member has acknowledged, so a new deletion below it would go before anybody was sent it. It can lie ahead of the wall clock. One that
- * is not spelled as a position, or lies in the last year that can be spelled, is passed over.
+ * removes what every member has acknowledged, so a new deletion below it would go before anybody was sent it. It can lie ahead of the wall clock. A record
+ * that can stand for no position is passed over, here and by the prune (`acknowledgedPosition`).
  */
 function acknowledgedFloor(spaceId: string): number {
   if (!isConfigLoaded()) return 0; // before setup there is no member
-  return highestOwnMark(getConfig().networks ?? [], spaceId, ['lastFileTombstoneAckedAt'],
-    at => (isComparableIso(at) && at < LAST_YEAR_OF_POSITIONS ? Date.parse(at) || 0 : undefined));
+  return highestOwnMark(getConfig().networks ?? [], spaceId, ['lastFileTombstoneAckedAt'], at => Date.parse(acknowledgedPosition(at) ?? '') || undefined);
 }
 
 /**
@@ -628,10 +623,11 @@ export async function writePendingFileTombstones(
   const generation = wipeGenerationOf(spaceId);
   await readFileDeletionClock(spaceId);
   // One stamp of the space's clock for the act: `writtenAt` is what the one-per-path rule orders by (against positions, which are
-  // this clock's), and `deletedAt` — while pending — is the same instant. Not held: a pending row has no position.
-  // `settleAt` is a TIMER, read against the wall clock by the settle, so it is the wall clock and never the position clock: that
-  // one is seeded from the highest stored position and never goes back, and a pending row stamped from it while it was ahead of
-  // the wall was not settled, and so not published to peers, until the wall caught up.
+  // this clock's). Not held: a pending row has no position.
+  // `settleAt` is a TIMER, read against the wall clock by the settle, and so is `deletedAt` for the walk over the moves, so both are the
+  // wall clock and never the position clock: that one is seeded from the highest stored and the highest acknowledged position and never
+  // goes back, and a pending row stamped from it while it was ahead of the wall was not settled, and its move not finished, until the
+  // wall caught up.
   const now = await nextUnheldPosition(fileTombstonePositions, spaceId);
   stamped(now);
   const settleAt = new Date().toISOString();
@@ -645,7 +641,7 @@ export async function writePendingFileTombstones(
   const pending: PendingFileTombstones = { spaceId, generation, docs: unique.map((p): StoredFileTombstone => {
     const row = rows.get(p);
     return {
-      _id: uuidv4(), spaceId, path: p, deletedAt: now, writtenAt: now, settleAt, pending: true as const, ...marker,
+      _id: uuidv4(), spaceId, path: p, deletedAt: settleAt, writtenAt: now, settleAt, pending: true as const, ...marker,
       ...(issuer ? { issuer } : {}),
       // This instance's own act: the local mark "issued here" (`sync/issued-here.ts`), which no arrival carries and no peer's text can set.
       ...issuedHereStamp(),
@@ -1102,7 +1098,7 @@ export async function pruneFileTombstonesUpTo(spaceId: string, upTo: string): Pr
   return removed;
 }
 
-const PRUNABLE = { _id: 1, path: 1, positionAt: 1, move: 1 } as const;
+const PRUNABLE = { _id: 1, path: 1, positionAt: 1, deletedAt: 1, move: 1 } as const;
 
 /** How many pages of acknowledged tombstones one prune pass removes before it gives the space back (the next pass resumes where it stopped). */
 export const PRUNE_PAGES_PER_PASS = 20;
@@ -1122,13 +1118,13 @@ async function removeUnlessKept(spaceId: string, page: readonly PrunableRow[]): 
 
 /**
  * Whether the prune keeps this row though it was acknowledged: its path holds a pending tombstone, or it carries a move's
- * marker and is younger than {@link MOVE_MARKER_KEEP_MS} (`keepMarkersAfter` is the instant that long ago). A marker row older
+ * marker and is dated within {@link MOVE_MARKER_KEEP_MS} (`keepMarkersAfter` is the instant that long ago; its place can lie ahead). A marker row older
  * than that goes unless its move is still OWED ({@link removeUnlessOwed}): no row is unprunable for ever, and the TTL settle clears
  * the marker of a move that is finished.
  */
 function keepsAfterPrune(row: PrunableRow, pendingPaths: ReadonlySet<string>, keepMarkersAfter: string): boolean {
   if (pendingPaths.has(row.path)) return true;
-  return row.move !== undefined && (row.positionAt ?? '') >= keepMarkersAfter;
+  return row.move !== undefined && (row.deletedAt ?? '') >= keepMarkersAfter;
 }
 
 /**

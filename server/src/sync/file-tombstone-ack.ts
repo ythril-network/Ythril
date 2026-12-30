@@ -28,7 +28,7 @@ import { getConfig, saveConfigSoon } from '../config/loader.js';
 import { membersServing, peerTokensReaching, peersOutside } from './served-watermark.js';
 import { setMemberSpaceMark } from './member-space-mark.js';
 import { isComparableIso } from '../util/comparable-iso.js';
-import { fileTombstonePosition } from '../files/tombstone-publish-rules.js';
+import { acknowledgedPosition, fileTombstonePosition } from '../files/tombstone-publish-rules.js';
 
 /** The subset of a member this decision needs — keeps the pure part testable without a config. */
 export interface AckedMember {
@@ -73,8 +73,8 @@ export function fileTombstoneFloor(
 
   let floor: string | null = null;
   for (const m of members) {
-    const acked = m.lastFileTombstoneAckedAt?.[spaceId];
-    if (!isComparableIso(acked)) {
+    const acked = acknowledgedPosition(m.lastFileTombstoneAckedAt?.[spaceId]);
+    if (acked === undefined) {
       return { prune: false, reason: 'member-never-acked', blockedBy: m.label ?? m.instanceId };
     }
     if (floor === null || acked < floor) floor = acked;
@@ -114,15 +114,16 @@ export function ackedPositionFrom(pushed: Array<{ positionAt?: unknown; deletedA
 }
 
 /**
- * Fold an acknowledged position into a member's record. Monotonic, and refuses anything not comparable.
+ * Fold an acknowledged position into a member's record. Monotonic, and refuses what can stand for no position ({@link acknowledgedPosition}); a record
+ * that holds such a value is replaced.
  *
  * Returns the new value or `null` when nothing should be written, so a caller can skip the config save on the
  * common no-change path.
  */
 export function foldAckedAt(current: string | undefined, observed: string | null): string | null {
-  if (observed === null || !isComparableIso(observed)) return null;
-  if (isComparableIso(current) && current >= observed) return null;
-  return observed;
+  const next = acknowledgedPosition(observed), held = acknowledgedPosition(current);
+  if (next === undefined || (held !== undefined && held >= next)) return null;
+  return next;
 }
 
 /**

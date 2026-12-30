@@ -15,7 +15,7 @@
  * `files/tombstones.ts` held the lifecycle (written pending, settled, published, pruned, applied against arrivals), the move's marker
  * and the collection both are read through, and reached 778 code lines against a ceiling of 650. The marker block is
  * `files/move-markers.ts`; what BOTH read the collection through is here, at the bottom of the three: this module imports neither, and
- * only those two import it (`the-move-marker-block-is-its-own-module.test.js` holds the edges). The marker's own query shapes
+ * `the-move-marker-block-is-its-own-module.test.js` holds the edges between the three. The marker's own query shapes
  * (`move.from`, `move.to`) are the marker module's, not this registry's, so a marker read written anywhere else is held to the pager
  * there (`move-marker-queries-are-read-through-the-pager.test.js`).
  */
@@ -70,8 +70,8 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
    *  own one, the RECEIVE time of a relayed one — a foreign clock never enters a local position. */
   positionAt?: string;
   /** When the act that wrote it PUT it: a stamp of this instance's monotonic clock (the position clock of `tombstones.ts`), so any two rows
-   *  of one space order by it. What the one-per-path rule compares; `deletedAt` is the same instant while pending and the
-   *  publish time after, and a foreign or settled clock never decides. Absent on a row stored before it existed. */
+   *  of one space order by it. What the one-per-path rule compares; `deletedAt` is the wall clock's, of the act while pending and of
+   *  the publish after, and a foreign or settled clock never decides. Absent on a row stored before it existed. */
   writtenAt?: string;
   /** What the settle selects and orders by, while pending: the WALL clock when the act wrote it (a timer, never a position), then
    *  the settle's own `now` once it cannot look at the path — never `deletedAt` or `writtenAt`, which the one-per-path rule reads. */
@@ -244,5 +244,5 @@ export async function readTombstonesById<T extends object>(
 }
 
 /** What the prune reads of a row. */
-export interface PrunableRow { _id: string; path: string; positionAt?: string; move?: MoveMarker }
+export interface PrunableRow { _id: string; path: string; positionAt?: string; deletedAt?: string; move?: MoveMarker }
 
