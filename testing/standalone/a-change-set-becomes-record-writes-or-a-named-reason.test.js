@@ -263,6 +263,18 @@ describe('a change set becomes record writes or a named reason', () => {
     assert.equal(out.ops[0].fields.name, 'New');
   });
 
+  it('a stored date that is not clear is removed by its statement, and stands through a change beside it (Q-631)', () => {
+    const doc = { ...DOCS.c1[1], endsAt: '03/04/2026' };
+    const docs = [['chrono', doc]];
+    const end = mapper.recordTriples(META, 'chrono', doc, { edgeDetails: 'rdf12' }).quads.find(x => x.predicate.value === `${SCHEMA_ORG}endDate`);
+    const removed = ask([end], [], { docs });
+    assert.deepEqual(removed.ops.map(o => [o.op, o.id, o.deleteFields]), [['converge', 'c1', ['endsAt']]]);
+    assert.deepEqual(codes(removed), []);
+    const beside = ask([stored('c1', DESCRIPTION)], [q(at('chrono', 'c1'), DESCRIPTION, lit('new'))], { docs });
+    assert.deepEqual(beside.ops.map(o => [o.op, o.id, o.fields.endsAt, o.deleteFields ?? []]), [['converge', 'c1', '03/04/2026', []]]);
+    assert.deepEqual(codes(beside), []);
+  });
+
   it('statements of one record, spelt as its address and as a time node of it, give one operation', () => {
     const c = at('chrono', 'c1');
     const out = ask(

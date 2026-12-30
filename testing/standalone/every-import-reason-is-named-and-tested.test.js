@@ -15,7 +15,8 @@
  *   warn and off it is refused or recorded as the table says, and a recorded reason keeps its value only where the case says it does (a
  *   language-tagged string as the plain string, a datatype a property cannot hold as its lexical form): never silently.
  * - A code added to the table without a case here fails; a case for a code the table does not hold fails.
- * - Every row refuses in strict, and its message names no value of the record: no literal and no address of the case's quads appears in it.
+ * - Every row refuses in strict, but for the ones named here that no mode refuses an import for, each with why. A message names no value of the
+ *   record: no literal and no address of the case's quads appears in it.
  * - Every answer accounts for every quad of its group.
  *
  * Run: node --test testing/standalone/every-import-reason-is-named-and-tested.test.js (after the server build)
@@ -32,6 +33,10 @@ const TYPE = `${RDF}type`;
 const LABEL = 'http://www.w3.org/2000/01/rdf-schema#label';
 const E = (id) => `${BASE}entity/${id}`;
 const X = 'http://ex.org/x';
+/** The reasons no mode refuses an import for, each with why; an Update refuses by them (`a-sparql-update-removes-a-date-by-the-literal-once-sent-db`). */
+const RECORDED_IN_EVERY_MODE = new Map([
+  ['date-not-clear', 'who imports a file did not write each date in it, so the date is kept as the file states it'],
+]);
 /** The base of another space on the same instance. */
 const OTHER_SPACE_BASE = 'https://ythril.example.org/ld/space-2/';
 const OWL_SAME_AS = 'http://www.w3.org/2002/07/owl#sameAs';
@@ -86,6 +91,10 @@ const CASES = {
   'blank-node-subject': { quads: [q(blank('b1'), TYPE, `${Y}Entity`), q(blank('b1'), LABEL, lit('a name'))], trigger: 1 },
   'language-tagged-literal': { quads: [q(X, TYPE, `${Y}Entity`), q(X, LABEL, tagged('a name', 'en'))], trigger: 1, minted: mintX, kept: true },
   'datatype-refused': { quads: [q(X, TYPE, `${V}entity/person`), q(X, `${V}entity/person#age`, lit('2001', `${XSD}gYear`))], trigger: 1, minted: mintX, kept: true },
+  // Q-631: the day is 3 April or 4 March, so it is kept as it is stated.
+  'date-not-clear': {
+    quads: [q(X, TYPE, `${V}chrono/event`), q(X, `${SCHEMA_ORG}startDate`, lit('03/04/2026'))], trigger: 1, minted: () => new Map([[X, { kind: 'chrono', id: 'm-x' }]]), kept: true,
+  },
   'predicate-without-term': { quads: [q(X, TYPE, `${Y}Entity`), q(X, 'http://ex.org/p', lit('value'))], trigger: 1, minted: mintX },
   'class-without-term': { quads: [q(X, TYPE, `${Y}Entity`), q(X, TYPE, 'http://ex.org/Class')], trigger: 1, minted: mintX },
   'annotation-on-unasserted-triple': {
@@ -174,10 +183,11 @@ describe('every import reason is named and tested', () => {
     for (const code of ofChangeSets) assert.ok(table[code], `${code} (a reason of a change set) is a row of IMPORT_REASONS`);
   });
 
-  it('every reason refuses in strict and its message names no value', () => {
+  it('every reason refuses in strict, but for the ones listed, and its message names no value', () => {
     for (const [code, row] of Object.entries(reasonTable())) {
       assert.equal(row.code, code, `${code}: the row carries its own code`);
-      assert.ok(row.refusesIn.includes('strict'), `${code}: refuses in strict`);
+      if (RECORDED_IN_EVERY_MODE.has(code)) assert.deepEqual(row.refusesIn, [], `${code}: recorded in every mode (${RECORDED_IN_EVERY_MODE.get(code)})`);
+      else assert.ok(row.refusesIn.includes('strict'), `${code}: refuses in strict`);
       assert.ok(row.refusesIn.every(m => ['strict', 'warn', 'off'].includes(m)), `${code}: names only the three modes`);
       assert.doesNotMatch(row.message, /https?:|urn:|"/, `${code}: the message carries no address or quoted value`);
     }
@@ -195,7 +205,7 @@ describe('every import reason is named and tested', () => {
         const r = hit.find(x => x.quads.includes(c.quads[c.trigger]));
         assert.ok(r, `${code} in ${mode}: the reason does not hold the quad that triggers it`);
         assert.equal(r.outcome, row.refusesIn.includes(mode) ? 'refused' : 'recorded', `${code} in ${mode}: refused or recorded against the table`);
-        assert.equal(r.kept, mode !== 'strict' && r.outcome === 'recorded' && c.kept === true, `${code} in ${mode}: whether the value is kept`);
+        assert.equal(r.kept, r.outcome === 'recorded' && c.kept === true, `${code} in ${mode}: whether the value is kept`);
         for (const v of valuesOf(c.quads)) assert.ok(!r.message.includes(v), `${code} in ${mode}: the message repeats a value of the record`);
         if (r.kept) assert.equal(out.ops.length, 1, `${code} in ${mode}: a kept value is in an operation`);
       }

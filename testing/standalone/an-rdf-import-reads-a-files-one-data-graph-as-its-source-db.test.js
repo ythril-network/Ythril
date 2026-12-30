@@ -91,7 +91,7 @@ describe('an import with no sourceBase reads the file\'s one data graph as its s
       assert.equal(a.names.length, 8, 'eight records by name');
       assert.equal(a.links.flat().length, expected().link, 'every link row');
       assert.deepEqual(a, b, 'the same records, chrono entries with their times, edges and link rows');
-      assert.deepEqual(a.chrono.find(c => c[0] === 'Lecture').slice(1, 3), ['2026-06-01T09:00:00Z', '2026-06-01T10:30:00Z'], 'the time nodes belong to their chrono entry');
+      assert.deepEqual(a.chrono.find(c => c[0] === 'Lecture').slice(1, 3), ['2026-06-01T09:00:00.000Z', '2026-06-01T10:30:00.000Z'], 'the time nodes belong to their chrono entry');
     });
   }
 
