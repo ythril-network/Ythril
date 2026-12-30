@@ -92,10 +92,12 @@ top of what finding the faces takes, which is the same for every photo over that
 
 - The faces found are the same as in the full photo, except that a weak one, small or half hidden, can be missed or
   found only now.
-- A picture that could take more than 800 MB to read is not searched for faces, and the server log names it. A photo of
-  a phone or a camera, up to 200 megapixels, stays below that, or up to 133 megapixels when it also holds a brightness
-  map for HDR screens; a scan of 120 megapixels with 16 bits a color and transparency does not.
-- A face provider of your own gets the file as it is, whatever its size.
+- A picture that could take more than 800 MB to read is not searched for faces. The rest of its analysis is done, and the
+  file's record and the server log say why there are no faces. A JPEG photo of a phone or a camera, up to 200 megapixels,
+  stays below that, also when it holds a brightness map for HDR screens. **An AVIF needs the most memory and is searched
+  up to 38 megapixels.** A scan of 120 megapixels with 16 bits a color and transparency is not searched.
+- A face provider of your own gets the file as it is, whatever its size, if the size can be read from the file. That is
+  not so for a BMP.
 
 **How many run at once is `workerConcurrency`**, on this screen, and it is **2** unless your infrastructure
 administrator pinned it. Multiply by the figures above to size the machine. Raising it does not make one file index
