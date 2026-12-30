@@ -616,6 +616,11 @@ export async function syncFiles(
             await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
             pulledPaths.push(key);
           } else {
+            // The member may have uploaded this version itself while it was being fetched: asked again for this one, by the bytes on the disk, right
+            // before a copy is stored. The record stays as that upload left it: a copy that stands before this one arrived after it.
+            const keptMeanwhile = await heldConflictCopies(spaceId, member.instanceId, [{ key, sha256: staged.sha256 }],
+              copy => storedHashOf(spaceId, copy, staged.size));
+            if (keptMeanwhile(key, staged.sha256) !== undefined) continue;
             // File exists locally with a different hash (or came to exist while the body was being fetched) — keep local, save
             // incoming under a conflict-copy name so the user can decide which version to keep.
             // The peer's label reaches a filesystem path, so it is sanitised there — see

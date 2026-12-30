@@ -322,4 +322,57 @@ describe('a pulled file is streamed, capped at its declared size, and verified b
       assert.deepEqual(await onDisk(copies[0]), NEXT);
     });
   });
+
+  /**
+   * The rule: a version of the peer that this instance keeps beside its own already is not stored a second time, also when the peer delivered it by
+   * its own upload while this instance was fetching it. Another version that came meanwhile is a copy of its own.
+   */
+  describe('a version the peer uploads while its body is on the way', () => {
+    const FILE = 'doc.bin';
+    /** Our own version, saved by somebody here: the bytes and the record. */
+    const saveOurs = async () => {
+      const { code } = await uploads.post({ space: S, path: FILE, bytes: FORGED, token: USER_TOKEN });
+      assert.ok([201, 202].includes(code), `fixture: the upload here was answered ${code}`);
+    };
+    /** How our bytes come to differ from the peer's: before the sync, or while it fetches. */
+    const STARTS = {
+      'a file changed on both sides': { earlier: async () => { await holdAgreedVersion(FILE); await saveOurs(); }, meanwhile: async () => {} },
+      'a file changed here while the peer\'s change is fetched': { earlier: () => holdAgreedVersion(FILE), meanwhile: saveOurs },
+      'a file made here while the peer\'s is fetched': { earlier: async () => {}, meanwhile: saveOurs },
+    };
+
+    /** One sync that fetches NEXT, while the peer uploads `uploaded`. Answers what stands beside our file, and the copies the conflict names. */
+    const syncWhile = async ({ earlier, meanwhile }, uploaded) => {
+      await earlier();
+      advertise(FILE, { sha256: sha(NEXT), size: NEXT.length });
+      let answer;
+      deliverAfter(async () => {
+        await meanwhile();
+        answer = await uploads.post({ space: S, path: FILE, bytes: uploaded, token: peerToken(PEER) });
+      });
+      await syncDelivering();
+      assert.equal(typeof answer?.body?.conflict?.path, 'string', `fixture: the upload was not kept beside our file: ${JSON.stringify(answer)}`);
+      assert.deepEqual(await onDisk(FILE), FORGED, 'what stood here was overwritten');
+      const beside = (await fsp.readdir(door.localFilesRoot(S))).filter(n => n !== FILE);
+      const [record, ...more] = await door.coll(S, 'conflicts').find({}).toArray();
+      assert.equal(more.length, 0, 'control: one file and one peer make one record');
+      const texts = await Promise.all(beside.map(n => onDisk(n)));
+      return { texts: texts.map(String).sort(), named: [record.conflictPath, ...(record.olderCopies ?? []).map(c => c.path)].sort(), beside: beside.sort() };
+    };
+
+    for (const [start, how] of Object.entries(STARTS)) {
+      it(`${start}: the same version is one copy, named once`, async () => {
+        const { texts, named, beside } = await syncWhile(how, NEXT);
+        assert.deepEqual(texts, [String(NEXT)], 'the version is not kept once');
+        assert.deepEqual(named, beside, 'the conflict does not name the one copy');
+        assert.deepEqual(await stagedNames(), [], 'a staged temp file was left behind');
+      });
+
+      it(`${start}: another version is a copy beside the fetched one, and both are named`, async () => {
+        const { texts, named, beside } = await syncWhile(how, HELD_NEXT);
+        assert.deepEqual(texts, [String(NEXT), String(HELD_NEXT)].sort());
+        assert.deepEqual(named, beside);
+      });
+    }
+  });
 });
