@@ -22,8 +22,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import ts from 'typescript';
+import { clientModule } from './_client-module.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openRdfExportDoors, rdfMeta } from './_rdf-export-doors.mjs';
 
@@ -34,18 +33,12 @@ const BIG = 5_000_000;
 /** The tail the screen keeps of a document to read its ending from. */
 const TAIL_BYTES = 256 * 1024;
 
-/** The client's parser: its source file transpiled, so a change there is a change under test. */
-async function clientParser() {
-  const source = readFileSync(new URL('../../client/src/app/core/rdf-export-ending.ts', import.meta.url), 'utf8');
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-  return import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`);
-}
 const tailOf = (text) => Buffer.from(text, 'utf8').subarray(-TAIL_BYTES).toString('utf8');
 
 describe('the client reads the ending the server writes', { skip }, () => {
   let d, admin, parse;
   before(async () => {
-    parse = (await clientParser()).rdfExportEnding;
+    parse = (await clientModule('client/src/app/core/rdf-export-ending.ts')).rdfExportEnding;
     d = await openRdfExportDoors({ suite: 'rdf_export_ending', spaces: [{ id: SPACE, meta: rdfMeta(SPACE) }, { id: OTHER, meta: rdfMeta(OTHER) }] });
     await d.seed(SPACE, 'entity', [
       { _id: 'listy', name: 'Listy', properties: { colours: ['a', 'b'], height: 3 } },

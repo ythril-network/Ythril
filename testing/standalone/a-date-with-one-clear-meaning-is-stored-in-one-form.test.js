@@ -13,6 +13,7 @@
  * - THE LIST IS FROZEN FOR ALL OF 7.x. Each member turns its stored entries by itself, without a new version, so two members with two lists hold two
  *   texts at one version and make a second version of the entry. `CLEAR_BUT_NOT_ON_THE_LIST` holds forms a later release may be tempted to add:
  *   they wait for the next major release, and a row that begins to pass fails here.
+ * - The web client calls a text unclear when the server does: it shows the standard form as a day or a time, and each refused text as it was written.
  *
  * The month names are checked against `Intl`, which this module does not read, and the slash rule against a calendar of this file's own, so a
  * name or a rule that is missing in the module is missed here too only if both leave it out.
@@ -23,6 +24,7 @@
 import { after, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
+import { clientModule } from './_client-module.mjs';
 import { trackedSources } from './_sources.mjs';
 
 const { clearDate, unclearDateError, STANDARD_DATE } = await import('../../server/dist/util/clear-date.js');
@@ -202,6 +204,13 @@ describe('a date with one clear meaning is stored in one form', () => {
     for (const [sent] of TURNED) assert.equal(unclearDateError('startsAt', sent), null, sent);
     const marker = 'a-text-nobody-should-see-again';
     assert.ok(!unclearDateError('endsAt', marker).includes(marker));
+  });
+
+  it('is a day or a time to the web client too, and a refused text is unclear there', async () => {
+    const { chronoDateKind } = await clientModule('client/src/app/core/chrono-date.ts');
+    for (const [, stored] of TURNED) assert.equal(chronoDateKind(stored), stored.includes('T') ? 'moment' : 'day', stored);
+    const refused = [...REFUSED.map(([sent]) => sent).filter(sent => typeof sent === 'string'), ...CLEAR_BUT_NOT_ON_THE_LIST];
+    for (const sent of refused) assert.equal(chronoDateKind(sent), 'unclear', JSON.stringify(sent));
   });
 
   it('answers for any value and any length, and never throws', () => {
