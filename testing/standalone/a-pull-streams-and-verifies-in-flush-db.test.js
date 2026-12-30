@@ -42,7 +42,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason, privateHostAddress } from './_private-address.mjs';
-import { openPullDoor } from './_pull-door.mjs';
+import { openPullDoor, PEER } from './_pull-door.mjs';
+import { peerToken } from './_push-door.mjs';
+import { openByteDoor, USER_TOKEN } from './_byte-door.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -54,6 +56,7 @@ const MODIFIED = '2026-10-01T00:00:00.000Z';
 /** What this instance holds, and what the peer changes it to. Both small: the bodies below are what is large. */
 const HELD = Buffer.from('the version both instances last agreed on\n'.repeat(64));
 const NEXT = Buffer.from('the version the peer changed it to, honestly\n'.repeat(64));
+const HELD_NEXT = Buffer.from('the version the peer saved after that\n'.repeat(64));
 /** A same-length body whose hash is NOT the manifest's. */
 const FORGED = Buffer.alloc(NEXT.length, 0x66);
 /** Far past the declared size, and past anything a socket's buffers hold between two processes on one host. */
@@ -61,7 +64,7 @@ const OVERSIZE = 64 * MIB;
 /** What the peer may have sent when the receiver closed on it: the declared size plus generous socket buffering. */
 const STREAMED_AT_MOST = 16 * MIB;
 
-let door, peer;
+let door, peer, uploads;
 
 /**
  * This file's fake peer: an HTTP server in front of the pull door's own, forwarding every request to it untouched, except
@@ -154,6 +157,7 @@ describe('a pulled file is streamed, capped at its declared size, and verified b
   before(async () => {
     door = await openPullDoor({ suite: 'pullstream', spaces: [S], files: true, meta: { [S]: { suppressEmbeddings: true } } });
     peer = await openFrontPeer(door);
+    uploads = await openByteDoor();
     originalUrl = door.member().url;
     door.member().url = peer.url;
   });
@@ -243,4 +247,79 @@ describe('a pulled file is streamed, capped at its declared size, and verified b
       }
     });
   }
+
+  let failedMeanwhile;
+  /** The peer's body (NEXT) is sent only once `act` is done: what a second way of arrival, or somebody here, does while it is on the way. */
+  function deliverAfter(act) {
+    failedMeanwhile = undefined;
+    peer.state.download = async (_req, res) => {
+      try { await act(); } catch (err) { failedMeanwhile = err; }
+      wholeBody(res, NEXT);
+    };
+  }
+  /** One sync that fetches the body once. What failed while it was on the way fails the case. */
+  async function syncDelivering() {
+    await door.sync();
+    if (failedMeanwhile !== undefined) throw failedMeanwhile;
+    assert.equal(peer.state.downloads, 1, 'fixture: the receiver never downloaded the file, so the case is not reached');
+  }
+
+  /**
+   * The rule: bytes that arrive at a path where the same bytes came to stand while they were on their way are the version both sides hold. They are
+   * stored once, and nothing is shown as a conflict. Anything else that came to stand there keeps the arriving bytes as a conflict copy.
+   */
+  describe('a file that came to stand at the path while its body was on the way', () => {
+    const deliverWhile = async (p, put) => {
+      advertise(p, { sha256: sha(NEXT), size: NEXT.length });
+      await fsp.mkdir(door.localFilesRoot(S), { recursive: true });
+      deliverAfter(() => put(path.join(door.localFilesRoot(S), p)));
+      await syncDelivering();
+    };
+    /** Who can bring the same bytes meanwhile. An upload leaves the bytes and the record, which is where an agreed version is kept. */
+    const UPLOADERS = { 'somebody here': USER_TOKEN, 'the peer itself': peerToken(PEER) };
+    const upload = async (p, content, token) => {
+      const { code } = await uploads.post({ space: S, path: p, bytes: content, token });
+      assert.ok([201, 202].includes(code), `fixture: the upload was answered ${code}`);
+    };
+    const namesHere = async () => (await fsp.readdir(door.localFilesRoot(S))).sort();
+    const conflicts = () => door.coll(S, 'conflicts').countDocuments({});
+
+    for (const [start, target] of [['a path this instance did not hold', 'fresh.bin'], ['a file the peer\'s change would replace', 'doc.bin']]) {
+      const begin = async () => { if (target === 'doc.bin') await holdAgreedVersion(target); };
+
+      for (const [who, token] of Object.entries(UPLOADERS)) {
+        it(`${start}: the same bytes, uploaded by ${who}, are one file and no conflict, and the next change of the peer replaces it`, async () => {
+          await begin();
+          await deliverWhile(target, () => upload(target, NEXT, token));
+          assert.deepEqual({ files: await namesHere(), conflicts: await conflicts() }, { files: [target], conflicts: 0 });
+          assert.deepEqual(await onDisk(target), NEXT);
+          assert.deepEqual(await stagedNames(), [], 'a staged temp file was left behind');
+
+          // Only a path with an agreed version is replaced: a second copy here says that the common version was not recorded.
+          advertise(target, { sha256: sha(HELD_NEXT), size: HELD_NEXT.length });
+          peer.state.download = (_req, res) => wholeBody(res, HELD_NEXT);
+          await door.sync();
+          assert.deepEqual({ files: await namesHere(), conflicts: await conflicts() }, { files: [target], conflicts: 0 }, 'the common version was not recorded');
+          assert.deepEqual(await onDisk(target), HELD_NEXT);
+        });
+      }
+
+      it(`${start}: other bytes stay, and the peer's version is kept beside them`, async () => {
+        await begin();
+        await deliverWhile(target, abs => fsp.writeFile(abs, FORGED));
+        assert.deepEqual(await onDisk(target), FORGED, 'what stood there was overwritten');
+        const copies = (await namesHere()).filter(n => n !== target);
+        assert.equal(copies.length, 1, `expected one conflict copy, found ${JSON.stringify(copies)}`);
+        assert.deepEqual(await onDisk(copies[0]), NEXT);
+        assert.equal(await conflicts(), 1);
+      });
+    }
+
+    it('something that is not a file stands there: the peer\'s version is kept beside it', async () => {
+      await deliverWhile('fresh.bin', abs => fsp.mkdir(abs));
+      const copies = (await namesHere()).filter(n => n !== 'fresh.bin');
+      assert.equal(copies.length, 1, `expected one conflict copy, found ${JSON.stringify(copies)}`);
+      assert.deepEqual(await onDisk(copies[0]), NEXT);
+    });
+  });
 });
