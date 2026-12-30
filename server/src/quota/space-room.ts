@@ -46,8 +46,8 @@ export interface MeasuredSpace extends Amount { readonly uploads: number; readon
 /** What this module needs to know of a space and cannot import (see above). */
 export interface RoomSources {
   readonly measureSpace: (spaceId: string) => Promise<MeasuredSpace>;
-  /** Remove the uploads of the space that nobody continues; true when one went. */
-  readonly dropIdleUploads: (spaceId: string) => Promise<boolean>;
+  /** Remove the uploads that nobody continues, of one space or (`null`) of all of them; true when that freed something. It never throws. */
+  readonly dropIdleUploads: (of: string | null) => Promise<boolean>;
 }
 
 let handedIn: RoomSources | undefined;
@@ -139,12 +139,17 @@ function limitsOfInstance(kind: 'hardLimitGiB' | 'softLimitGiB'): RoomLimit[] {
   });
 }
 
-/** One of the two that a write into a space is held to, with its limits. */
-interface Bound<F extends Amount = Amount> { readonly of: Bounded<F>; readonly limits: readonly RoomLimit[]; readonly soft: readonly RoomLimit[] }
+/** One of the two that a write into a space is held to, with its limits. `holder`: whose bytes they count, the space's or (`null`) those of all spaces. */
+interface Bound<F extends Amount = Amount> {
+  readonly of: Bounded<F>;
+  readonly limits: readonly RoomLimit[];
+  readonly soft: readonly RoomLimit[];
+  readonly holder: string | null;
+}
 
 function boundOfSpace(spaceId: string): Bound<MeasuredSpace> | undefined {
   const limits = limitsOfSpace(spaceId);
-  if (limits.length > 0) return { of: boundedSpace(spaceId), limits, soft: [] };
+  if (limits.length > 0) return { of: boundedSpace(spaceId), limits, soft: [], holder: spaceId };
   spaces.delete(spaceId);
   return undefined;
 }
@@ -152,7 +157,7 @@ function boundOfSpace(spaceId: string): Bound<MeasuredSpace> | undefined {
 /** A soft limit alone is a bound too: what is written is counted then, so that a save can say it is passed without a measurement of its own. */
 function boundOfInstance(): Bound | undefined {
   const limits = limitsOfInstance('hardLimitGiB'), soft = limitsOfInstance('softLimitGiB');
-  if (limits.length + soft.length > 0) return { of: boundedInstance(), limits, soft };
+  if (limits.length + soft.length > 0) return { of: boundedInstance(), limits, soft, holder: null };
   instance = undefined;
   return undefined;
 }
@@ -165,17 +170,21 @@ export const isLimited = (spaceId: string): boolean => boundsOf(spaceId).length 
 /** What an operation brings, or how to work it out: a function is called only where there is a limit. */
 export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 
-const NOTHING_HELD: RoomHold = { landed: () => {}, end: () => {}, cancel: () => {} };
+const NOTHING_HELD: RoomHold = { landed: () => {}, comesAgain: () => {}, end: () => {}, cancel: () => {} };
 
-/** `arriving`: it comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
-export interface RoomOptions { readonly arriving?: boolean }
+export interface RoomOptions {
+  /** It comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
+  readonly arriving?: boolean;
+  /** It only moves here from another space: the instance holds it already, so the space's own limit alone is asked. */
+  readonly fromAnotherSpace?: boolean;
+}
 
 /**
  * Promise room for `growth` in `spaceId`, or throw the {@link QuotaError} of the limit that has none. For an operation that is not one call (an upload
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
-export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving }: RoomOptions = {}): Promise<RoomHold> {
-  const bounds = boundsOf(spaceId);
+export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving, fromAnotherSpace = false }: RoomOptions = {}): Promise<RoomHold> {
+  const bounds = boundsOf(spaceId).filter(({ holder }) => holder !== null || !fromAnotherSpace);
   if (bounds.length === 0) return NOTHING_HELD;
   const { dropIdleUploads } = roomSources();
   const grows = typeof growth === 'function' ? await growth() : growth;
@@ -183,18 +192,19 @@ export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving 
   let replaced: Promise<Partial<Amount>> | undefined;
   const read = grows.replaced;
   const asked: Growth = { ...grows, replaced: read && (() => (replaced ??= read())) };
-  const makeRoom = (): Promise<boolean> => dropIdleUploads(spaceId);
 
   const holds: RoomHold[] = [];
   const all: RoomHold = {
     landed: (part) => { for (const hold of holds) hold.landed(part); },
+    comesAgain: (part) => { for (const hold of holds) hold.comesAgain(part); },
     end: () => { for (const hold of holds) hold.end(); },
     cancel: () => { for (const hold of holds) hold.cancel(); },
   };
   try {
-    for (const { of: { ledger, watch, refusal }, limits } of bounds) {
+    for (const { of: { ledger, watch, refusal }, limits, holder } of bounds) {
       // An upload's parts are files: they give no room to a limit on records alone.
-      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom: limits.some(l => l.name !== 'brain') ? makeRoom : undefined });
+      const makeRoom = limits.some(l => l.name !== 'brain') ? () => dropIdleUploads(holder) : undefined;
+      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom });
       if (short) {
         const refused = refusal(short);
         refusals[refused.area]++;
@@ -271,9 +281,9 @@ async function inOperation<T>(spaceId: string, run: () => Promise<T>): Promise<T
  * Run `run`, which makes `spaceId` bigger by at most `growth`, when there is room for it; else throw the {@link QuotaError} before it starts. The room
  * is held while it runs and given back however it ends.
  */
-export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () => Promise<T>): Promise<T> {
+export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () => Promise<T>, options?: RoomOptions): Promise<T> {
   if (operations.getStore()?.some(o => o.open && o.spaceId === spaceId)) return run();
-  const room = await holdRoom(spaceId, growth);
+  const room = await holdRoom(spaceId, growth, options);
   try {
     return await inOperation(spaceId, run);
   } finally {
@@ -296,7 +306,7 @@ export function withoutAskingForRoom<T>(spaceId: string, run: () => Promise<T>):
   return inOperation(spaceId, run);
 }
 
-/** Something large was stored in `spaceId` without asking (a restore, an import by the administrator): the next question waits for a new figure. */
+/** Something was stored in `spaceId` without asking (a restore, an import by the administrator, the backup of a schema): the next question waits for a new figure. */
 export function storedWithoutAsking(spaceId: string): void {
   spaces.get(spaceId)?.ledger.outdate();
   instance?.ledger.outdate();

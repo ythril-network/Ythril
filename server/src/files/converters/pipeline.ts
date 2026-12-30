@@ -323,6 +323,25 @@ async function refuseConvertedPathHeldByOthers(spaceId: string, originalId: stri
     + `Delete that path if it is not wanted, then reprocess the file.`);
 }
 
+const MAX_EXTRACTED_IMAGES = 50;
+const MAX_EXTRACTED_IMAGE_BYTES = 100 * 1024 * 1024;
+
+/**
+ * The pictures of a document that are stored, and what they take: the first ones, up to a number and a size, since a crafted document can hold
+ * thousands. Their size is read from the text they arrive as, so what is stored is never more.
+ */
+export function picturesToStore(extracted: readonly ExtractedImage[]): { pictures: readonly ExtractedImage[]; bytes: number } {
+  let bytes = 0;
+  const pictures: ExtractedImage[] = [];
+  for (const picture of extracted.slice(0, MAX_EXTRACTED_IMAGES)) {
+    const size = Buffer.byteLength(picture.base64, 'base64');
+    if (bytes + size > MAX_EXTRACTED_IMAGE_BYTES) break;
+    bytes += size;
+    pictures.push(picture);
+  }
+  return { pictures, bytes };
+}
+
 /**
  * What {@link storeConversionResults} stored: its passages, the converted copy, how many passages are stored without a vector (`embedFailures`),
  * how many of those met an UNAVAILABLE embedder (`unavailableFailures`, called or not), and how many were not sent at all because the embedder
@@ -421,26 +440,17 @@ export async function storeConversionResults(
   }
 
   // 2. Write extracted image subfiles and enqueue for media pipeline.
-  // Bounded: a crafted document can embed thousands of images — cap the count
-  // and the aggregate decoded size so conversion cannot flood storage.
-  const MAX_EXTRACTED_IMAGES = 50;
-  const MAX_EXTRACTED_IMAGE_BYTES = 100 * 1024 * 1024;
-  if (extractedImages.length > MAX_EXTRACTED_IMAGES) {
-    log.warn(`Conversion of ${spaceId}/${originalId} extracted ${extractedImages.length} images; storing only the first ${MAX_EXTRACTED_IMAGES}`);
-    extractedImages = extractedImages.slice(0, MAX_EXTRACTED_IMAGES);
+  const { pictures } = picturesToStore(extractedImages);
+  if (pictures.length < extractedImages.length) {
+    log.warn(`Conversion of ${peerText(spaceId)}/${peerText(originalId)} extracted ${extractedImages.length} images; storing only the first ${pictures.length} `
+      + `(at most ${MAX_EXTRACTED_IMAGES}, and ${MAX_EXTRACTED_IMAGE_BYTES} bytes together)`);
   }
-  let extractedBytesTotal = 0;
-  if (extractedImages.length > 0) {
-    for (const img of extractedImages) {
+  if (pictures.length > 0) {
+    for (const img of pictures) {
       const imgPath = `${extractedTreeOf(originalId)}/image-${img.index}.${img.ext}`;
       const imgId = toDocId(imgPath);
       try {
         const imgBytes = Buffer.from(img.base64, 'base64');
-        if (extractedBytesTotal + imgBytes.length > MAX_EXTRACTED_IMAGE_BYTES) {
-          log.warn(`Extracted-image size budget (${MAX_EXTRACTED_IMAGE_BYTES} bytes) reached for ${spaceId}/${originalId}; skipping remaining images`);
-          break;
-        }
-        extractedBytesTotal += imgBytes.length;
         await writeFileBytes(spaceId, imgPath, imgBytes);
 
         const imgDoc: FileMetaDoc = {
@@ -463,7 +473,7 @@ export async function storeConversionResults(
         log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
       }
     }
-    log.info(`Stored ${extractedImages.length} extracted image(s) from ${spaceId}/${originalId}`);
+    log.info(`Stored ${pictures.length} extracted image(s) from ${spaceId}/${originalId}`);
   }
 
   // 3. Embed and insert chunk records.

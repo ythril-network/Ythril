@@ -33,7 +33,7 @@ import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
 import { QuotaError } from '../quota/quota.js';
 import { notePushedFile } from '../sync/waits-for-room.js';
-import type { RoomHold } from '../quota/room-ledger.js';
+import type { CompleteUpload } from '../files/upload-room.js';
 import { withHeldRoom, withRoom } from '../quota/space-room.js';
 import { fileGrowth } from '../files/file-growth.js';
 import { storeFile, recordStoredFile, peerBytesShadowed, type StoreFileMeta } from '../files/store-file.js';
@@ -274,7 +274,7 @@ export function registerUploadRoute(router: Router): void {
           throw err;
         }
         const contentType = req.headers['content-type'];
-        let room: RoomHold | undefined;
+        let room: CompleteUpload | undefined;
         try {
           // A destination a file blocks is refused at the FIRST range, before a byte is staged, and again before the assembly
           // (below): the blocker may appear between the two.
@@ -298,7 +298,7 @@ export function registerUploadRoute(router: Router): void {
             // on a shadow they are discarded and the answer is the one the single upload gives (`peerBytesShadowed`). Assembled
             // first and removed after, an upload over a LIVE file overwrote it and then deleted it. A person's upload is never asked.
             if (arrivedFrom && await peerBytesShadowed(targetSpace, filePath, { sha256Of: () => hashStagedChunks(targetSpace, filePath, range.total) })) {
-              await discardStagedChunks(targetSpace, filePath, range.total);
+              await discardStagedChunks(targetSpace, filePath, range.total, room);
               res.status(200).json({ tombstoned: true });
               return;
             }
@@ -308,15 +308,15 @@ export function registerUploadRoute(router: Router): void {
               const incoming = expectedSha256 ?? await hashStagedChunks(targetSpace, filePath, range.total);
               const answered = await answeredPeerCopy(res, targetSpace, filePath, incoming, arrivedFrom, async (copy, abs) => {
                 await assertDestinationReachable(targetSpace, copy);
-                await assembleChunks(targetSpace, filePath, range.total, abs, expectedSha256);
+                await assembleChunks(targetSpace, filePath, range.total, abs, expectedSha256, room);
               }, { size: range.total, networkId: senderNetworkOf(req) });
-              if (answered) { await discardStagedChunks(targetSpace, filePath, range.total); return; }
+              if (answered) { await discardStagedChunks(targetSpace, filePath, range.total, room); return; }
             }
             // With a promised hash the assembly is verified BEFORE anything is staged (`stageAssembledChunks`): bytes that are not the file
             // that was promised store nothing, and the staged chunks that made them are dropped (below), so the next try starts clean.
             // Read before the stage: nothing that can throw stands between the stage and `recordStoredFile`, which discards it on every exit.
             const ttlDays = parseTtlDaysQuery(req);
-            const staged = await stageAssembledChunks(targetSpace, filePath, range.total, absTarget, expectedSha256);
+            const staged = await stageAssembledChunks(targetSpace, filePath, range.total, absTarget, expectedSha256, room);
             const sha256 = staged.file.sha256;
             // Metadata, the bytes into the tree, the processing queue and the webhook — the same sequence as every other door
             // (files/store-file.ts): the assembled bytes wait outside the tree until the row write committed, and a lost race or a refused
@@ -341,7 +341,7 @@ export function registerUploadRoute(router: Router): void {
           // The ranges of an upload that is refused here do not stay, or the next try would meet them: also one that cannot be read back, which every
           // later try would end at. That one (500) and a blocked path (409) are answered by `sendCaughtFailure`.
           if (isPathBlocked(err) || err instanceof UploadPartsDoNotFit || err instanceof StreamVerificationError || err instanceof StoredFileUnreadable) {
-            await discardStagedChunks(targetSpace, filePath, range.total);
+            await discardStagedChunks(targetSpace, filePath, range.total, room);
           }
           if (err instanceof UploadPartsDoNotFit) {
             res.status(PARTS_DO_NOT_FIT_STATUS).json({ error: `${err.message} Nothing was stored; send the file again from its first chunk.`, code: err.code });

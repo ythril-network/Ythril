@@ -82,6 +82,9 @@ import { AUDIO_STEPS, IMAGE_STEPS, VIDEO_STEPS } from './progress.js';
 import { runSlotPool } from './slot-pool.js';
 import { bytesPresent, isMissingPath, StoredFileUnreadable } from '../stored-bytes.js';
 import { openPlaintextFile, readPlaintext, type PlaintextFile } from '../plaintext-file.js';
+import { conversionGrowth } from '../file-growth.js';
+import { QuotaError } from '../../quota/quota.js';
+import { withRoom } from '../../quota/space-room.js';
 
 let running = false;
 /** Bumped by every start, so a pool left over from a stop that raced this start sees it is no longer the current one and winds down. */
@@ -572,7 +575,7 @@ async function processJob(
         // Advance the stall heartbeat as each page lands. Without this the timeout measures wall
         // clock from the claim, so a long document is indistinguishable from a wedged one: it gets
         // requeued mid-flight, re-claimed, and killed again at the same page — forever.
-        const { chunks, convertedMarkdown, extractedImages } = await runConversionPipeline(
+        const converted = await runConversionPipeline(
           // The document path needs the content itself, and reads it through the handle — one copy, where
           // `readStored` used to make three for an encrypted file.
           await readPlaintext(plaintext), filePath, resolvedFmt,
@@ -582,14 +585,18 @@ async function processJob(
             onProgress: heartbeat,
           },
         );
+        const { chunks, convertedMarkdown, extractedImages } = converted;
         if (chunks.length > 0 || extractedImages.length > 0) {
-          const { chunkCount, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds } = await storeConversionResults(
-            spaceId, filePath, chunks, convertedMarkdown, extractedImages,
-            // Embedding is the longest phase and reported nothing, so a document with more than
-            // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
-            // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
-            { claim, onProgress: heartbeat, shouldStop: () => leaseLost },
-          );
+          // Before the first of it is stored, and before a model is asked for a vector: how much a document makes is known only now.
+          const { chunkCount, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds } = await withRoom(spaceId,
+            () => conversionGrowth(spaceId, filePath, resolvedFmt, converted),
+            () => storeConversionResults(
+              spaceId, filePath, chunks, convertedMarkdown, extractedImages,
+              // Embedding is the longest phase and reported nothing, so a document with more than
+              // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
+              // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
+              { claim, onProgress: heartbeat, shouldStop: () => leaseLost },
+            ));
           // The embedder was unavailable for every passage, or the run skipped passages because it already looked dead: the job is handed back
           // to wait for the embedder without spending an attempt (`embedder-unavailable.ts`), before the describe call is paid for. A run that
           // skipped any passage is handed back whatever a call still in flight brought back: ended `partial`, the passages it never sent would
@@ -768,7 +775,9 @@ async function processJob(
     // burning the retry budget re-reading a file the pipeline refuses to convert.
     // A stored file that cannot be decoded is the same: retrying reads the same bytes under the same key (F-43).
     const unreadable = err instanceof StoredFileUnreadable;
-    const permanent = unreadable || (err instanceof ConversionUnavailableError && err.reason === 'too_large');
+    // What a document makes does not fit a storage limit: another try makes the same of it. It is processed again when somebody asks for it.
+    const noRoom = err instanceof QuotaError;
+    const permanent = unreadable || noRoom || (err instanceof ConversionUnavailableError && err.reason === 'too_large');
     if (permanent) {
       // This write is what stops the file looking like work in progress. `mediaJobsFailedTotal` below is
       // incremented either way, so swallowing a failure here left the METRIC saying "permanently failed"
@@ -777,8 +786,8 @@ async function processJob(
       //
       // Logged rather than thrown for the same reason as the describe write: the job is already failing
       // permanently, and rethrowing would replace an honest terminal state with a retry loop.
-      // `failed` for an unreadable file, not `skipped`: nothing was declined, the bytes could not be read.
-      await markFileProcessing(spaceId, claim, { embeddingStatus: unreadable ? 'failed' : 'skipped' }).catch((err: unknown) => {
+      // `skipped` is for a document this instance declines whatever happens. One whose bytes could not be read, or that had no room, failed.
+      await markFileProcessing(spaceId, claim, { embeddingStatus: unreadable || noRoom ? 'failed' : 'skipped' }).catch((err: unknown) => {
         // A claim that went in the meantime is an abandonment, which the end of this run must not write over.
         if (isAbandonment(err)) { log.info(`Media worker: ${spaceId}/${fileId} failed permanently, but its claim was taken first — nothing is written for it`); return; }
         log.warn(`Media worker: ${spaceId}/${fileId} failed permanently but its status could not be written `

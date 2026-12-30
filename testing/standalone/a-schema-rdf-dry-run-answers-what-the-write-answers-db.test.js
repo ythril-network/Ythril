@@ -10,8 +10,9 @@
  * - While an RDF import holds the space, a build and a dry run are both refused 409 `space_being_rdf_imported`.
  * - A space whose schema changed between the door's reading of it and its write is refused 412 `schema_rdf_changed` (the door writes with
  *   the version it read as `ifMatch`), and the change made meanwhile stands.
- * - A schema the space has no room for (the storage hard limit reached, or past the bound a peer takes a snapshot of) is refused by the dry run
- *   as by the build: 422 `schema_rdf_refused`, the reason `storage_exceeded` or `schema_too_large` in it, and nothing is stored.
+ * - A schema the space has no room for is refused by the dry run as by the build, and nothing is stored. At a storage limit the answer is the one of
+ *   every write: 507 `storage_exceeded` with what it would take and what is allowed. Past the bound a peer takes a snapshot of it is 422
+ *   `schema_rdf_refused` with the reason `schema_too_large`.
  * - A file whose types inherit more than the limit in all (Q-1256) is refused by both alike: 422 `schema_rdf_refused`, and its reason row is what a
  *   save of these types answers: `type_relation_refused` with the first 1,000 causes and the number of all.
  *
@@ -135,29 +136,35 @@ describe('a dry run of the schema-from-RDF door answers what its write answers (
     }
   });
 
-  it('a schema that would not fit is refused by the dry run as by the build: 507 at the storage limit and 413 past the bound, both 422 schema_rdf_refused with the reason', async () => {
+  it('a schema that would not fit is refused by the dry run as by the build: 507 with the figures at the storage limit, 422 with the reason past the bound', async () => {
     const { schemaTextOf } = await import('../../server/dist/spaces/schema-stamp.js');
     const { SCHEMA_SNAPSHOT_MAX_BYTES } = await import('../../server/dist/spaces/schema-snapshot.js');
-    const refusedWith = async (spaces, reason, what) => {
+    const refusedWith = async (spaces, { status, code }, what, assertBody) => {
       const before = Object.fromEntries(Object.values(spaces).map(id => [id, structuredClone(d.heldMeta(id))]));
       for (const dryRun of [true, false]) {
         const { rest, mcp } = await d.both(admin.key, [spaces.rest, spaces.mcp], file, params({ mode: 'expand', dryRun }));
-        assert.equal(rest.status, 422, `${what}, dryRun ${dryRun}, REST: ${rest.text.slice(0, 300)}`);
-        assert.equal(rest.code, 'schema_rdf_refused', `${what}, dryRun ${dryRun}, REST`);
-        assert.match(rest.text, new RegExp(`"code":"${reason}"`), `${what}, dryRun ${dryRun}: the refusal names no reason ${reason}`);
+        assert.equal(rest.status, status, `${what}, dryRun ${dryRun}, REST: ${rest.text.slice(0, 300)}`);
         assert.equal(mcp.isError, true, `${what}, dryRun ${dryRun}, MCP: ${mcp.text.slice(0, 300)}`);
-        assert.equal(mcp.code, 'schema_rdf_refused', `${what}, dryRun ${dryRun}, MCP`);
-        assert.match(JSON.stringify(mcp.body ?? null), new RegExp(`"code":"${reason}"`), `${what}, dryRun ${dryRun}, MCP: the refusal names no reason ${reason}: ${mcp.text.slice(0, 200)}`);
+        for (const [door, answer] of Object.entries({ rest, mcp })) {
+          const at = `${what}, dryRun ${dryRun}, ${door}: ${answer.text.slice(0, 300)}`;
+          assert.equal(answer.code, code, at);
+          assertBody(answer.body ?? {}, at);
+        }
       }
       for (const id of Object.values(spaces)) assert.deepEqual(d.heldMeta(id), before[id], `${what}: ${id} was written`);
     };
     d.loader.mutateConfig(cfg => { cfg.storage = { brain: { softLimitGiB: 0, hardLimitGiB: 0 } }; });
     try {
-      await refusedWith(FULL, 'storage_exceeded', 'at the storage limit');
+      await refusedWith(FULL, { status: 507, code: 'storage_exceeded' }, 'at the storage limit', (body, at) => {
+        assert.deepEqual([body.storageExceeded, body.limit, body.limitGiB], [true, 'brain', 0], at);
+        assert.ok(body.usedGiB > 0, at);
+      });
     } finally { d.loader.mutateConfig(cfg => { delete cfg.storage; }); }
     const near = typesOfSize(schemaTextOf, SCHEMA_SNAPSHOT_MAX_BYTES - 3);
     for (const id of Object.values(BIG)) d.loader.mutateConfig(cfg => { const s = cfg.spaces.find(x => x.id === id); s.meta = { ...s.meta, typeSchemas: structuredClone(near) }; });
-    await refusedWith(BIG, 'schema_too_large', 'past the bound');
+    await refusedWith(BIG, { status: 422, code: 'schema_rdf_refused' }, 'past the bound', (body, at) => {
+      assert.match(JSON.stringify(body), /"code":"schema_too_large"/, `no reason: ${at}`);
+    });
   });
 
   it('a file whose types inherit more than the limit is refused by the dry run as by the build, with the causes a save answers', async () => {

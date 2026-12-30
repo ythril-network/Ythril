@@ -289,7 +289,7 @@ export async function updateEntityById(
   // previously succeeded is now rejected.
   let seq = 0;
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`), once the space has room for what the patch adds.
-  const beforeWrite = await withRoom(spaceId, () => updateGrowth(spaceId, 'entity', existing, $set, $unset), () => admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (at) => {
+  const beforeWrite = await withRoom(spaceId, () => updateGrowth(spaceId, 'entity', id, existing, $set, $unset), () => admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (at) => {
     seq = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);

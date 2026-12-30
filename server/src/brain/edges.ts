@@ -284,7 +284,7 @@ export async function updateEdgeById(
   // write and in what the re-key carries (`alsoSet`, which `rekeyEdges` writes onto the moved row), or in `$unset` (its `alsoUnset`).
   foldConvertedOp(convertedOpOfUpdate(write, 'edge', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
   /** What the patch adds, asked before the edge is moved and before it is written in place. */
-  const growth = () => updateGrowth(spaceId, 'edge', existing, $set, $unset);
+  const growth = () => updateGrowth(spaceId, 'edge', existing._id, existing, $set, $unset);
 
   /*
    * A LABEL CHANGE IS AN IDENTITY CHANGE, so the edge moves onto the id its identity derives. So is a new start of its period (Q-879).

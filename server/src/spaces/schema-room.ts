@@ -22,7 +22,9 @@
  *   that is only being created has no limit of its own yet: the instance's are asked.
  * - **A space locked out of its own settings.** A write that does not grow the schema is never refused: it returns before the size test, so a
  *   space whose stored schema is already over the bound (it grew past it before, or the bound was lowered) still takes a settings change and a
- *   shrink, and at the storage limit an owner can still remove types to make room.
+ *   shrink, and at the storage limit an owner can still remove types to make room. The copy of the larger schema is kept then too, unasked.
+ * - **Copies nobody asked for.** The door that keeps the schema it replaces in a file names the size of that file, so that saving large schemas in turn
+ *   does not fill a space past its limit.
  *
  * Every door that writes a type schema asks {@link schemaRoomRefusal} before it writes anything: the settings write (`writeSpaceMeta`: the
  * space PATCH, `schema_update`, the schema-from-RDF write), the schema-from-RDF dry run and the data import's schema option (through
@@ -51,21 +53,25 @@ const SHOWN_DIGITS = 2;
 // One snapshot row must hold the bound and what it holds beside the text: the bound that binds first is the peer's, never the document's.
 if (SCHEMA_SNAPSHOT_MAX_BYTES >= MAX_BSON_OBJECT_SIZE) throw new Error('SCHEMA_SNAPSHOT_MAX_BYTES is no longer below one stored document: a schema inside it would not fit its snapshot row');
 
-/** The refusal of a write that would store `next` as the schema of `spaceId`, which now holds `current`, or null when there is room. Asked before anything is written. */
-export async function schemaRoomRefusal(spaceId: string, current: SpaceMeta | undefined, next: SpaceMeta): Promise<SchemaRoomRefusal | null> {
+/**
+ * The refusal of a write that would store `next` as the schema of `spaceId`, which now holds `current`, or null when there is room. Asked before anything is
+ * written. `backup`: the bytes of the file in which the door keeps the schema it replaces.
+ */
+export async function schemaRoomRefusal(spaceId: string, current: SpaceMeta | undefined, next: SpaceMeta, backup = 0): Promise<SchemaRoomRefusal | null> {
   const nextText = schemaTextOf(next);
   const nextBytes = Buffer.byteLength(nextText, 'utf8');
   const growth = nextBytes - Buffer.byteLength(schemaTextOf(current), 'utf8');
-  // First: a write that does not grow the schema is never asked, whatever the stored size (the bound is for what a write adds).
-  if (growth <= 0) return null;
-  if (nextBytes > SCHEMA_SNAPSHOT_MAX_BYTES) {
+  // First: a smaller schema is never asked for, its backup included, and one of the same size for its backup alone.
+  if (growth < 0 || growth + backup === 0) return null;
+  // The bound is for what a write adds, whatever the stored size.
+  if (growth > 0 && nextBytes > SCHEMA_SNAPSHOT_MAX_BYTES) {
     return { status: TOO_LARGE, body: { code: SCHEMA_TOO_LARGE, error:
       `The schema would take ${nextBytes} bytes (${(nextBytes / MiB).toFixed(SHOWN_DIGITS)} MiB), more than the ${SCHEMA_SNAPSHOT_MAX_BYTES} bytes (${SCHEMA_SNAPSHOT_MAX_BYTES / MiB} MiB) `
       + 'a schema may take: peers refuse to fetch a larger one, so it could never sync. Nothing was written; remove or shorten types to fit.' } };
   }
   try {
     // The caller writes after this answer, or is refused for something else: either way the bytes count until the next measurement.
-    (await holdRoom(spaceId, { brain: growth })).end();
+    (await holdRoom(spaceId, { brain: growth, files: backup })).end();
     return null;
   } catch (err) {
     const noRoom = quotaAnswer(err);

@@ -215,6 +215,8 @@ If the unstructured sidecar is unavailable, `write_file` still succeeds. The ori
 
 Conversion input is size-bounded: documents over `maxDocumentConversionBytes` in `config.json` (default 100 MiB; HTML additionally capped at 25 MiB because jsdom parses it in-process) are stored as-is with `embeddingStatus: "skipped"` — the conversion job fails permanently rather than retrying. Images extracted during hi-res conversion are capped at 50 per document / 100 MiB aggregate.
 
+How much a document holds is known only once it is read. When a [storage limit](17-quotas-pagination-oidc.md#storage-quotas) has no room for its passages, its converted text and its images, none of them is stored: the file stays, its job ends at once with `embeddingStatus: "failed"`, and the job's error names the limit. Make room, then process the file again (`retry_embed_file`).
+
 Setting `CONVERSION_SIDECAR_URL=""` only disables the **sidecar-backed** formats: in-process formats (HTML/Markdown/plain text) still convert, but PDF/DOCX/EPUB uploads then fail with `conversionError: sidecar_down` (`embeddingStatus: failed`). There is no global "text bypass" — to skip conversion for a specific upload, send it with `inputFormat=text`.
 
 #### Page-render sidecar (`doc-render`)

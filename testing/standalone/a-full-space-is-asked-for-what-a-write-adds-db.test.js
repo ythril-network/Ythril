@@ -1,0 +1,198 @@
+/**
+ * A write is asked for the room it adds, no more and no less, whatever it is made of (Q-982).
+ *
+ * ## What it holds
+ *
+ * - **What adds nothing is taken by a full space.** A record sent again with its id, tags and links; links that become fewer; a record whose type has no
+ *   vector, sent again without naming the type; the schema that is stored already; a file that only moves to another space of a full instance. A space
+ *   that refused them would refuse a client that repeats a request, which is how a client recovers.
+ * - **What adds something is refused, also where it is easy to forget.** A longer label moves an edge to another id; a merge can be given a long value that
+ *   neither record had; a replaced schema leaves its backup in the space; a copy of a file moves into a full space; a schema comes with an RDF import.
+ *   Each is refused with the one answer of a full space, and what was there stays as it was.
+ * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too.
+ *
+ * Every case first shows that the same space refuses a save (`isFull`), so none passes in a server without limits. The other half, what a limit may never
+ * stop and what is refused as a whole, is `a-full-space-takes-what-makes-room-and-refuses-the-rest-whole-db`.
+ *
+ * Run: node --test testing/standalone/a-full-space-is-asked-for-what-a-write-adds-db.test.js (server build and the test MongoDB)
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { mongoSkipReason } from './_mongo-harness.mjs';
+import { rdfMeta } from './_rdf-import-doors.mjs';
+import { build } from './_push-door.mjs';
+import { KiB, GiB, id, text, inSpace, taken, refused, openFullSpaceDoors } from './_full-space-doors.mjs';
+
+const skip = await mongoSkipReason();
+const MiB = 1024 * KiB;
+
+/** A schema of `n` types. */
+const types = (n) => ({ entity: Object.fromEntries(Array.from({ length: n }, (_, i) => [`Type${i}`, { propertySchemas: { [`madeOf${i}`]: { type: 'string' } } }])) });
+
+const SPACES = {
+  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {},
+  quiet: { suppressEmbeddings: false, typeSchemas: { fact: { quiet: { suppressEmbeddings: true } } } },
+  loaded: rdfMeta('loaded', { validationMode: 'off' }),
+};
+
+describe('a full space is asked for what a write adds (real routes, real MongoDB)', { skip, timeout: 300_000 }, () => {
+  let d, limit, coll, seed, send, save, leaveIdle;
+  before(async () => {
+    d = await openFullSpaceDoors({ suite: 'full_space_adds', spaces: SPACES });
+    ({ limit, coll, seed, send, save, leaveIdle } = d);
+  });
+  after(async () => { await d?.close(); });
+
+  const isFull = async (space) => { limit(space, 1); refused(await save(space, 1), 'a save into the full space'); };
+  const holdsNow = async (space) => {
+    const { files, brain } = await (await import('../../server/dist/spaces/space-figure.js')).measureSpaceFigure(space);
+    return files + brain;
+  };
+  const ends = [id('e1'), id('e2'), id('e3')];
+  const entities = (space) => seed(space, 'entities', ...ends.map((e, i) => build.entity(space, e, i + 1)));
+  const inFiles = (space, ...rel) => path.join(process.env['DATA_ROOT'], 'files', space, ...rel);
+
+  describe('what adds nothing is taken', () => {
+    /** Send `fact` as a batch of one; the space gives it its id. */
+    const firstTime = async (space, fact) => {
+      taken(await send('POST', inSpace(space, 'bulk'), { facts: [fact] }), 'the first time');
+      return (await coll(space, 'facts').findOne({}))._id;
+    };
+
+    it('a record sent again with its id, its tags and its links', async () => {
+      const said = { fact: 'said twice', description: text(2), tags: ['one', 'two'], linkEntities: ends };
+      await entities('again');
+      const facts = [{ ...said, id: await firstTime('again', said) }];
+      await isFull('again');
+      taken(await send('POST', inSpace('again', 'bulk'), { facts }), 'the second time');
+      assert.equal(await coll('again', 'facts').countDocuments({}), 1);
+      refused(await send('POST', inSpace('again', 'bulk'), { facts: [{ ...facts[0], tags: ['one', 'two', 'a third one'] }] }), 'the same with one tag more');
+    });
+
+    it('links that become fewer', async () => {
+      await entities('fewer');
+      await seed('fewer', 'facts', build.fact('fewer', id('f1'), 5));
+      const linked = (to) => send('PATCH', inSpace('fewer', `facts/${id('f1')}`), { linkEntities: to });
+      taken(await linked(ends.slice(0, 2)), 'two links');
+      await isFull('fewer');
+      taken(await linked([ends[0]]), 'one of the two');
+      assert.deepEqual((await coll('fewer', 'links').find({}).toArray()).map((l) => l.to), [ends[0]]);
+      refused(await linked([ends[0], ends[2]]), 'a new one beside it');
+      assert.deepEqual((await coll('fewer', 'links').find({}).toArray()).map((l) => l.to), [ends[0]]);
+    });
+
+    it('a record whose type has no vector, sent again without its type', async () => {
+      const fact = { fact: 'has no vector', description: text(1) };
+      const stored = await firstTime('quiet', { ...fact, type: 'quiet' });
+      await isFull('quiet');
+      taken(await send('POST', inSpace('quiet', 'bulk'), { facts: [{ ...fact, id: stored }] }), 'the second time');
+    });
+
+    it('the schema that is stored already, which leaves no backup', async () => {
+      const put = (n) => send('PUT', '/api/spaces/schema/schema', { typeSchemas: types(n) });
+      const backups = () => (fs.existsSync(inFiles('schema')) ? fs.readdirSync(inFiles('schema')) : []).filter((f) => f.startsWith('_schema-backup-')).length;
+      const held = () => Object.keys(d.loader.getConfig().spaces.find((s) => s.id === 'schema').meta.typeSchemas.entity).length;
+      taken(await put(60), 'a schema');
+      await isFull('schema');
+      taken(await put(60), 'the same schema');
+      assert.equal(backups(), 0, 'a backup of a schema that was not replaced');
+      taken(await put(50), 'a smaller schema');
+      assert.equal(backups(), 1, 'the larger one is kept in a backup');
+      // Room for the type that is new, and not for the backup of the fifty that stand.
+      limit('schema', await holdsNow('schema') + KiB);
+      refused(await put(51), 'a schema with one type more, whose backup does not fit');
+      assert.deepEqual([held(), backups()], [50, 1]);
+      limit('schema', await holdsNow('schema') + 100 * KiB);
+      taken(await put(51), 'the same with room for both');
+      assert.deepEqual([held(), backups()], [51, 2]);
+    });
+  });
+
+  describe('what adds something is refused, and what was there stays', () => {
+    it('a longer label of an edge', async () => {
+      const edge = id('a1');
+      await entities('labels');
+      await seed('labels', 'edges', build.edge('labels', edge, 5, { from: ends[0], to: ends[1], label: 'a label of some length' }));
+      const relabel = async (label) => send('PATCH', inSpace('labels', `edges/${(await coll('labels', 'edges').findOne({}))._id}`), { label });
+      await isFull('labels');
+      refused(await relabel('a label that is a good deal longer than the one it had'), 'a longer label');
+      assert.deepEqual((await coll('labels', 'edges').find({}).toArray()).map((e) => [e._id, e.label]), [[edge, 'a label of some length']]);
+      taken(await relabel('short'), 'a shorter label');
+      assert.deepEqual((await coll('labels', 'edges').find({}).toArray()).map((e) => e.label), ['short']);
+    });
+
+    it('a merge with a long value that neither record had', async () => {
+      await seed('merged', 'entities', build.entity('merged', ends[0], 1, { properties: { note: 'one' } }), build.entity('merged', ends[1], 2, { properties: { note: 'two' } }));
+      const merge = (customValue) => send('POST', inSpace('merged', `entities/${ends[0]}/merge/${ends[1]}`), { resolutions: [{ key: 'note', resolution: 'custom', customValue }] });
+      const notes = async () => (await coll('merged', 'entities').find({}).sort({ _id: 1 }).toArray()).map((e) => e.properties.note);
+      await isFull('merged');
+      refused(await merge(text(20)), 'a merge that makes them longer than they were');
+      assert.deepEqual(await notes(), ['one', 'two']);
+      taken(await merge('three'), 'a merge with a short value');
+      assert.deepEqual(await notes(), ['three']);
+    });
+
+    it('a schema that comes with an RDF import', async () => {
+      const person = '<http://people.example/ada> a <http://people.example/Person> ; <http://www.w3.org/2000/01/rdf-schema#label> "Ada" .';
+      const load = () => d.importRest(d.key, 'loaded', person, { params: { schema: 'generate', from: ['data'], inferMinSupport: 1 } });
+      const held = () => Object.keys(d.loader.getConfig().spaces.find((s) => s.id === 'loaded').meta.typeSchemas?.entity ?? {});
+      await isFull('loaded');
+      const answer = await load();
+      refused(answer, 'an import with its schema');
+      assert.ok(answer.body.usedGiB > answer.body.limitGiB, answer.text);
+      assert.deepEqual([held(), await coll('loaded', 'entities').countDocuments({})], [[], 0]);
+      limit('loaded', MiB);
+      taken(await load(), 'the same with room');
+      assert.deepEqual([held(), await coll('loaded', 'entities').countDocuments({})], [['Person'], 1]);
+    });
+  });
+
+  describe('the instance', () => {
+    const total = (bytes) => d.loader.mutateConfig((cfg) => { if (bytes === null) delete cfg.storage; else cfg.storage = { total: { softLimitGiB: bytes / GiB, hardLimitGiB: bytes / GiB } }; });
+    const instanceHolds = async () => {
+      const { files, brain } = await (await import('../../server/dist/quota/quota.js')).measureUsage();
+      return (files + brain) * GiB;
+    };
+
+    it('takes a copy that moves to another space while it is full, and a full space does not', async () => {
+      const COPY = 'doc.conflict-peer.txt', copies = ['one', 'two'];
+      const conflict = async (name) => {
+        for (const rel of [`${name}/doc.txt`, `${name}/${COPY}`]) taken(await send('POST', `/api/files/from?path=${rel}`, undefined, { raw: text(20) }), rel);
+        const made = await send('POST', '/api/conflicts/seed', { spaceId: 'from', originalPath: `${name}/doc.txt`, conflictPath: `${name}/${COPY}`, peerInstanceId: 'a-peer' });
+        taken(made, 'the conflict');
+        return made.body.id;
+      };
+      const move = (conflictId) => send('POST', `/api/conflicts/${encodeURIComponent(conflictId)}/resolve`, { action: 'save-to-space', targetSpaceId: 'to' });
+      const at = (name) => ['from', 'to'].map((space) => fs.existsSync(inFiles(space, name, COPY)));
+      const [first, second] = [await conflict(copies[0]), await conflict(copies[1])];
+      total(1);
+      try {
+        refused(await save('from', 1), 'a save on the full instance');
+        taken(await move(first), 'the copy, whose bytes the instance holds already');
+        assert.deepEqual(at(copies[0]), [false, true]);
+      } finally { total(null); }
+      await isFull('to');
+      refused(await move(second), 'a copy into a full space');
+      assert.deepEqual(at(copies[1]), [true, false]);
+      assert.equal(await coll('from', 'conflicts').countDocuments({ _id: second }), 1, 'the conflict was closed though nothing was done');
+      limit('to', MiB);
+      taken(await move(second), 'the same with room');
+      assert.deepEqual(at(copies[1]), [false, true]);
+    });
+
+    it('gives the room of an upload nobody continues to a save in another space', async () => {
+      const whole = 50 * MiB;
+      total(await instanceHolds() + whole + 10 * MiB);
+      try {
+        taken(await send('POST', '/api/files/left?path=film.bin', undefined, { raw: text(1), headers: { 'Content-Range': `bytes 0-${KiB - 1}/${whole}` } }), 'the first part of an upload');
+        total(await instanceHolds() + 10 * MiB);
+        refused(await save('asks', 1), 'a save beside an upload that goes on');
+        leaveIdle('left');
+        taken(await save('asks', 1), 'the same save once nobody had continued it for an hour');
+        assert.deepEqual(d.staged('left').filter((f) => f.endsWith('.bin')), []);
+      } finally { total(null); }
+    });
+  });
+});

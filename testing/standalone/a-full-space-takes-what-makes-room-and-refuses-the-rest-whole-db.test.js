@@ -20,20 +20,15 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { openRdfImportDoors, rdfMeta, baseOf } from './_rdf-import-doors.mjs';
+import { rdfMeta, baseOf } from './_rdf-import-doors.mjs';
+import { KiB, id, text, inSpace, taken, refused, openFullSpaceDoors } from './_full-space-doors.mjs';
 import { build } from './_push-door.mjs';
 import { conversionSettled } from './_conversion-settled.mjs';
 import { restoreModules, takeBackup, restoreAsActs, settleRestoreActs, servingOnly, assertRestoreCovers } from './_restore-act.mjs';
 
 const skip = await mongoSkipReason();
 const SUITE = 'full_space';
-const KiB = 1024, GiB = 1024 ** 3;
-const HOUR = 60 * 60_000;
-const id = (n) => `aaaaaaaa-0000-4000-8000-0000000000${n}`;
-const text = (kib) => 'x'.repeat(kib * KiB);
 
 /** A weight that carries a unit: the records that hold one are converted when the unit is stamped on them. */
 const weighed = (unit) => ({ suppressEmbeddings: true, validationMode: 'warn', typeSchemas: { entity: { Product: { propertySchemas: {
@@ -49,33 +44,12 @@ const SPACES = {
 };
 
 describe('a full space takes what makes room and refuses the rest whole (real routes, real MCP, real MongoDB)', { skip, timeout: 300_000 }, () => {
-  let d, key;
+  let d, key, limit, coll, seed, send, save, staged, leaveIdle;
   before(async () => {
-    d = await openRdfImportDoors({ suite: SUITE, spaces: Object.entries(SPACES).map(([space, meta]) => ({ id: space, meta: { suppressEmbeddings: true, ...meta } })) });
-    key = (await d.mint('writer', {}, { admin: true })).key;
-    // As every space has it after its first start: a deletion reads the links of what it deletes.
-    d.loader.mutateConfig((cfg) => { for (const space of cfg.spaces) space.completeLinkage = true; });
+    d = await openFullSpaceDoors({ suite: SUITE, spaces: SPACES });
+    ({ key, limit, coll, seed, send, save, staged, leaveIdle } = d);
   });
   after(async () => { await d?.close(); });
-
-  const limit = (space, bytes) => d.loader.mutateConfig((cfg) => { cfg.spaces.find(s => s.id === space).maxGiB = bytes / GiB; });
-  const coll = (space, kind) => d.door.coll(space, kind);
-  const seed = async (space, kind, ...docs) => { await coll(space, kind).insertMany(docs); await d.door.setCounter(space, 100); };
-
-  async function send(method, url, body, { raw, headers = {} } = {}) {
-    const r = await fetch(`${d.server.url}${url}`, {
-      method, signal: AbortSignal.timeout(60_000), body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': raw === undefined ? 'application/json' : 'application/octet-stream', ...headers },
-    });
-    const answer = await r.text();
-    let json = null; try { json = JSON.parse(answer); } catch { /* not JSON */ }
-    return { status: r.status, body: json, text: `${r.status} ${answer.slice(0, 300)}` };
-  }
-  const inSpace = (space, rest) => `/api/brain/spaces/${space}/${rest}`;
-  /** Save a fact that takes `kib`: its text is stored twice, as it was sent and as a search reads it. */
-  const save = (space, kib) => send('POST', inSpace(space, 'facts'), { fact: `a fact of ${kib} KiB`, description: text(kib / 2), checkDuplicates: false });
-  const taken = (answer, what) => assert.ok(answer.status >= 200 && answer.status < 300, `${what} was not taken: ${answer.text}`);
-  const refused = (answer, what) => assert.deepEqual([answer.status, answer.body?.code], [507, 'storage_exceeded'], `${what}: ${answer.text}`);
 
   describe('there is a way back', () => {
     const fact = id('f1'), gone = id('f2'), stays = id('e1'), goes = id('e2'), parent = id('f3');
@@ -238,10 +212,6 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
     const part = (space, n, total = TOTAL) => send('POST', `/api/files/${space}?path=film.bin`, undefined, {
       raw: text(HALF / KiB), headers: { 'Content-Range': `bytes ${n * HALF}-${(n + 1) * HALF - 1}/${total}` },
     });
-    const staged = (space) => {
-      const dir = path.join(process.env['DATA_ROOT'], '.chunks', space);
-      return fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f)) : [];
-    };
 
     it('an upload keeps the room for the rest of itself, and one that does not fit stages no part', async () => {
       limit('parts', 350 * KiB);
@@ -259,8 +229,7 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
       limit('idle', 350 * KiB);
       taken(await part('idle', 0), 'the first part');
       refused(await save('idle', 180), 'a save beside an upload that goes on');
-      const then = new Date(Date.now() - 2 * HOUR);
-      for (const f of staged('idle')) fs.utimesSync(f, then, then);
+      leaveIdle('idle');
       taken(await save('idle', 180), 'the save after an hour');
       assert.deepEqual(staged('idle').filter(f => f.endsWith('.bin')), []);
     });

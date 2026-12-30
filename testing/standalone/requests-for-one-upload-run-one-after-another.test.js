@@ -1,0 +1,184 @@
+/**
+ * One request at a time works on an upload that comes in ranges, from storing its range to the stored file (Q-982; found by the reader of Q-1268).
+ *
+ * ## The defect
+ *
+ * Two senders upload the same path with the same length at one moment. Their ranges share one folder, so a range of the one took away a range of the other
+ * while the file was put together from them, and that upload ended with a fault of the server. A last range that arrived twice had two requests put the
+ * file together, and the slower one found the ranges gone.
+ *
+ * ## The rule
+ *
+ *  - The request that gets the last range has the upload to itself until it ends its room: other ranges wait, a discard and a cleaning leave it alone.
+ *  - Whoever drops ranges that do not fit together drops those it saw, and none that was answered as staged later.
+ *  - The wait ends before the sender gives up its own (ten minutes, `sync/file-push.ts`), with an answer that says to send the range again.
+ *  - Few wait at a time, because each holds the bytes of its range in memory: whoever comes after them gets that answer at once.
+ *  - Ranges that could not be removed keep their room until somebody has removed them, and a file keeps its own between its ranges and its place, where no
+ *    measurement finds it.
+ *
+ * What the ranges of one upload do to its room in any order is held by `an-upload-is-promised-what-it-still-lacks-in-any-order`.
+ *
+ * Run: node --test testing/standalone/requests-for-one-upload-run-one-after-another.test.js
+ * (requires a prior `npm run build` in server/)
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { openStagedUploads, filesBelow, ageUploads } from './_staged-uploads.mjs';
+import { logLinesDuring } from './_log-lines.mjs';
+
+const MINUTE = 60_000;
+const PART = 100;
+const TOTAL = 2 * PART;
+const FIRST = Buffer.alloc(PART, 'a'), SECOND = Buffer.alloc(PART, 'b'), WHOLE = Buffer.concat([FIRST, SECOND]);
+/** A range of a sender that cuts the file differently. */
+const OTHER = Buffer.alloc(PART + PART / 2, 'c');
+/** How many ranges wait for one upload, as the guide says it (`docs/integration-guide/05-files-api.md`). */
+const WAITING = 8;
+
+describe('the requests of one upload run one after another', { timeout: 60_000 }, () => {
+  const S = 'first';
+  let up, others = 0;
+  before(async () => { up = await openStagedUploads('ythril-upload-turns-'); });
+  after(() => up?.close());
+
+  const store = (name, data, start) => up.chunks.storeChunk(S, name, data, start, TOTAL);
+  const staged = (name) => filesBelow(up.folderOf(S, name, TOTAL)).map((file) => path.basename(file)).sort();
+  /** Follow a request without waiting for it. */
+  const follow = (request) => {
+    const seen = { answer: undefined };
+    seen.done = request.then((answer) => { seen.answer = answer; }, (err) => { seen.answer = err; });
+    return seen;
+  };
+  /** Three ranges of other uploads are stored, one after the other: what a range sent before them could do without waiting is done by then. */
+  const meanwhile = async () => { for (let i = 0; i < 3; i++) await store(`beside-${++others}`, FIRST, 0); };
+  /** Both ranges are staged, and the answer to the second one is the upload. */
+  const bothRanges = async (name) => {
+    await store(name, FIRST, 0);
+    const last = await store(name, SECOND, PART);
+    assert.equal(last.complete, true, `the last range of ${name} did not complete it`);
+    return last;
+  };
+  /** As the door does it. Answers what stands in the file then. */
+  const putTogether = async (name, last) => {
+    const target = path.join(up.treeOf(S), name);
+    try { await up.chunks.assembleChunks(S, name, TOTAL, target, undefined, last.room); } finally { last.room.end(); }
+    return fs.readFileSync(target);
+  };
+
+  it('a range of another sender waits while the file is put together, and the file is the first sender\'s', async () => {
+    const last = await bothRanges('two-senders.bin');
+    const late = follow(store('two-senders.bin', OTHER, 0));
+    await meanwhile();
+    assert.equal(late.answer, undefined, 'the range was stored among those the file is put together from');
+    assert.deepEqual(await putTogether('two-senders.bin', last), WHOLE);
+    await late.done;
+    assert.deepEqual(late.answer, { received: OTHER.length, complete: false }, 'the other sender begins an upload of its own');
+    assert.deepEqual(staged('two-senders.bin'), [`0-${OTHER.length}.bin`]);
+  });
+
+  it('a last range that arrives twice completes the upload once', async () => {
+    await store('twice.bin', FIRST, 0);
+    const both = [store('twice.bin', SECOND, PART), store('twice.bin', SECOND, PART)];
+    const last = await Promise.race(both);
+    assert.equal(last.complete, true);
+    assert.deepEqual(await putTogether('twice.bin', last), WHOLE);
+    const answers = await Promise.all(both);
+    assert.deepEqual(answers.map((a) => a.complete).sort(), [false, true], 'two requests were told to put the file together');
+  });
+
+  it('ranges that do not fit are dropped by the request that saw them, and a range that waited stays', async () => {
+    const name = 'mixed.bin';
+    await store(name, FIRST, 0);
+    const last = await store(name, OTHER, PART / 2);
+    assert.equal(last.complete, true, 'the ranges of two senders are as long as the file');
+    const late = follow(store(name, SECOND, PART));
+    await meanwhile();
+    await assert.rejects(up.chunks.assembleChunks(S, name, TOTAL, path.join(up.treeOf(S), name), undefined, last.room), /coverage/i);
+    await up.chunks.discardStagedChunks(S, name, TOTAL, last.room);
+    last.room.end();
+    await late.done;
+    assert.deepEqual(late.answer, { received: PART, complete: false });
+    assert.deepEqual(staged(name), [`${PART}-${PART}.bin`], 'a range that was answered as staged is gone');
+  });
+
+  it('a range that waits too long is to be sent again, and it staged nothing', async (t) => {
+    const name = 'slow.bin';
+    const last = await bothRanges(name);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const late = follow(store(name, OTHER, 0));
+    t.mock.timers.tick(10 * MINUTE);
+    t.mock.timers.reset();
+    await late.done;
+    assert.equal(late.answer?.code, 'write_race_lost', `it was answered ${JSON.stringify(late.answer)}`);
+    assert.match(late.answer.message, /'slow\.bin' is still being written by another request.*nothing was written/);
+    assert.deepEqual(staged(name), [`0-${PART}.bin`, `${PART}-${PART}.bin`]);
+    // Whoever gave up holds up nobody.
+    assert.deepEqual(await putTogether(name, last), WHOLE);
+    assert.deepEqual(await store(name, OTHER, 0), { received: OTHER.length, complete: false });
+  });
+
+  it('eight ranges wait for one upload at the most, and each further one is to be sent again at once', async () => {
+    const name = 'crowd.bin';
+    // Twice: whoever waited in the first round must not count in the second.
+    for (const round of ['first', 'second']) {
+      const last = await bothRanges(name);
+      const sent = Array.from({ length: 3 * WAITING }, () => follow(store(name, OTHER, 0)));
+      await meanwhile();
+      const waits = sent.flatMap((request, i) => (request.answer === undefined ? [i] : []));
+      assert.deepEqual(waits, Array.from({ length: WAITING }, (_, i) => i), `${round} round: these of ${sent.length} ranges wait, each with its bytes in memory`);
+      for (const { answer } of sent.slice(WAITING)) assert.equal(answer?.code, 'write_race_lost', `it was answered ${JSON.stringify(answer)}`);
+      assert.deepEqual(await putTogether(name, last), WHOLE);
+      await Promise.all(sent.map((request) => request.done));
+      for (const { answer } of sent.slice(0, WAITING)) assert.deepEqual(answer, { received: OTHER.length, complete: false });
+      await up.chunks.discardStagedChunks(S, name, TOTAL);
+    }
+  });
+
+  it('neither a cleaning nor a discard by somebody else takes the ranges of a file that is put together', async () => {
+    const name = 'old.bin';
+    const last = await bothRanges(name);
+    ageUploads(up.stagingOf(S), 120 * MINUTE);
+    await logLinesDuring(() => up.chunks.dropIdleUploads(S));
+    await up.chunks.discardStagedChunks(S, name, TOTAL);
+    assert.deepEqual(staged(name), [`0-${PART}.bin`, `${PART}-${PART}.bin`]);
+    assert.deepEqual(await putTogether(name, last), WHOLE);
+  });
+
+  it('ranges that cannot be removed keep their room, and the cleaning that removes them gives it back', async () => {
+    const space = 'limited', name = 'stuck.bin';
+    up.addSpace(space, 2 * TOTAL);
+    const save = () => up.room.withRoom(space, { files: TOTAL + PART }, async () => {});
+    await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+
+    const folder = up.folderOf(space, name, TOTAL), real = fsp.rm;
+    fsp.rm = async (at, ...rest) => { if (String(at) === folder) throw Object.assign(new Error('EACCES: permission denied, rm'), { code: 'EACCES' }); return real.call(fsp, at, ...rest); };
+    await logLinesDuring(async () => {
+      try { await up.chunks.discardStagedChunks(space, name, TOTAL).catch(() => {}); } finally { fsp.rm = real; }
+      assert.equal(filesBelow(folder).length, 1, 'the range was to stay');
+      await assert.rejects(save(), { name: 'QuotaError' }, 'the room of an upload that still stands was given to a save');
+      ageUploads(up.stagingOf(space), 120 * MINUTE);
+      await save();
+    });
+    assert.deepEqual(filesBelow(folder), []);
+  });
+
+  it('a file on its way from its ranges to its place keeps its room', async () => {
+    const space = 'between', name = 'moving.bin';
+    up.addSpace(space, 2 * TOTAL);
+    const save = (bytes) => up.room.withRoom(space, { files: bytes }, async () => {});
+    await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+    const last = await up.chunks.storeChunk(space, name, SECOND, PART, TOTAL);
+    await logLinesDuring(async () => {
+      const { file } = await up.chunks.stageAssembledChunks(space, name, TOTAL, path.join(up.treeOf(space), name), undefined, last.room);
+      try {
+        assert.deepEqual([...filesBelow(up.folderOf(space, name, TOTAL)), ...filesBelow(up.treeOf(space))], [], 'a measurement was to find neither the ranges nor the file');
+        await assert.rejects(save(TOTAL + 1), { name: 'QuotaError' }, 'its room was given to a save');
+        await save(TOTAL);
+      } finally { await file.discard(); last.room.cancel(); }
+      await save(2 * TOTAL);
+    });
+  });
+});

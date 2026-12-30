@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Router } from 'express';
 import { voteOnSchemaEditIfNetworked, unitStampsOfOwnTypeEdit, type WriteCaller } from '../spaces/meta-update.js';
 import { unitStampPrice, type UnitStampPlan } from '../spaces/schema-convert-acts.js';
@@ -69,6 +70,7 @@ import { termClashRefusalOfOwnTypeEdit, carriesRefusalOfOwnTypeEdit } from '../s
 import { writeSpaceMeta } from '../spaces/space-meta-write-act.js';
 import { describeFieldRequirement } from '../auth/space-field-rights.js';
 import { schemaRoomRefusal } from '../spaces/schema-room.js';
+import { storedWithoutAsking } from '../quota/space-room.js';
 import { beginSchemaValidate } from '../spaces/schema-validate-door.js';
 import { refuseFaceWidthChange } from '../spaces/face-width-change.js';
 import { planSpaceCreate, applySpaceCreate } from '../spaces/space-create.js';
@@ -449,9 +451,16 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   const notices = unitStampsOfOwnTypeEdit(space, parsed.data.typeSchemas as SpaceMeta['typeSchemas'], 'replace');
   const stamps: UnitStampPlan = { spaceId: id, ...(notices.length > 0 ? { unitStamps: notices } : {}) };
 
-  // Room for the schema (Q-981): one stored document and the storage quota, asked before the backup below is written, and before the price: the
-  // allowance is spent last, after every refusal of the call (final review, N8).
-  const room = await schemaRoomRefusal(id, space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] });
+  // The file in which the schema that is replaced is kept: none for one without a type, none when the same schema is sent again, none where a network votes.
+  const backup = (): string | undefined => {
+    const stored = space.meta?.typeSchemas ?? {};
+    if (Object.keys(stored).length === 0 || isDeepStrictEqual(stored, parsed.data.typeSchemas) || networksHolding(id).length > 0) return undefined;
+    const content = JSON.stringify({ typeSchemas: stored }, null, 2);
+    return content;
+  };
+  // Room for the schema and that file (Q-981, Q-982): one stored document and the storage limits, asked before the file is written, and before the price:
+  // the allowance is spent last, after every refusal of the call (final review, N8).
+  const room = await schemaRoomRefusal(id, space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] }, Buffer.byteLength(backup() ?? ''));
   if (room) {
     res.status(room.status).json(room.body);
     return;
@@ -463,16 +472,16 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   }
   const unitStamps = await countUnitStamps(id, notices);
 
-  // Write a backup of the previous schema before replacing it
   // Q-52: a networked space's schema is the network's to decide, as on PATCH — this answers 202 with the round.
   const voted = await voteOnSchemaEditIfNetworked(id, parsed.data.typeSchemas, 'replace', req.authToken as WriteCaller);
   if (voted) { res.status(voted.status).json(voted.body); return; }
   const previousTypeSchemas = space.meta?.typeSchemas;
-  if (previousTypeSchemas && Object.keys(previousTypeSchemas).length > 0) {
+  const kept = backup();
+  if (kept !== undefined) {
     try {
       const backupTimestamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupContent = JSON.stringify({ typeSchemas: previousTypeSchemas }, null, 2);
-      await writeSpaceFile(id, `_schema-backup-${backupTimestamp}.json`, backupContent);
+      await writeSpaceFile(id, `_schema-backup-${backupTimestamp}.json`, kept);
+      storedWithoutAsking(id);   // where the new schema is smaller, nobody was asked for it
     } catch (err) {
       log.warn(`PUT /${id}/schema: could not write schema backup: ${err}`);
       // Non-fatal — proceed with replacement

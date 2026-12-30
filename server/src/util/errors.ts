@@ -330,13 +330,15 @@ export const WRITE_RACE_LOST = 'write_race_lost';
  * they wait outside the tree until the row write commits, and a refused row write discards them (`files/store-file.ts`, bundle-380, Q-979). The
  * record is there, so it is no 404. `409`, `{ error, code, id }` on every door that edits a record (`connectionRefusalAnswer`; MCP carries the same
  * body and sentence). What it prevents: a record that exists answered `not found` because a writer lost a race.
+ *
+ * `why` is said in place of the attempts where the write never got its turn: a range of an upload that another request works on (`files/upload-room.ts`).
  */
 export class RecordWriteRaceLost extends Error {
   override readonly name = 'RecordWriteRaceLost';
   readonly code = WRITE_RACE_LOST;
   readonly status = 409 as const;
-  constructor(readonly id: string, readonly attempts: number) {
-    super(`'${id}' was changed by other writes on each of this write's ${attempts} attempts; nothing was written. Retry it (write_race_lost).`);
+  constructor(readonly id: string, readonly attempts: number, why = `was changed by other writes on each of this write's ${attempts} attempts`) {
+    super(`'${id}' ${why}; nothing was written. Retry it (write_race_lost).`);
   }
 }
 

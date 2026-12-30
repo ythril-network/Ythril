@@ -23,9 +23,9 @@ import { log, peerText } from '../util/log.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isSpaceNotWritable } from '../spaces/space-write-gate.js';
 import { toDocId } from '../util/paths.js';
 import { withinFsBound } from '../util/time-bound.js';
-import { QuotaError } from '../quota/quota.js';
 import type { Growth, RoomHold } from '../quota/room-ledger.js';
 import { holdRoom } from '../quota/space-room.js';
+import { UploadRooms, type CompleteUpload, type StoredRange } from './upload-room.js';
 
 /**
  * The staged ranges of an upload do not make a file: a gap, an overlap, or a range that holds another length than its name records.
@@ -124,92 +124,32 @@ async function stagedBytes(dir: string): Promise<number> {
   return received;
 }
 
-/**
- * The room each upload that goes on was promised, by its id (Q-982): its whole declared size, asked for at its first range. So a later range is never
- * refused, a file that does not fit stages nothing, and nobody else is promised what is still to come.
- *
- * It lasts as long as the staged ranges do: whoever removes them gives it back ({@link giveBackRoomOfGone}), and the last range takes it along. In
- * memory only: after a restart the next range asks for what is still missing.
- */
-interface UploadRoom {
-  readonly id: string;
-  readonly spaceId: string;
-  readonly hold: Promise<RoomHold>;
-  /** The bytes of it that are staged, as far as they are taken out of the hold. */
-  staged: number;
-  /** How many of its ranges are being stored now. */
-  storing: number;
-}
-const uploadRooms = new Map<string, UploadRoom>();
-
-function openUploadRoom(id: string, spaceId: string, growth: () => Growth): UploadRoom {
-  const hold = holdRoom(spaceId, async () => {
-    const staged = await orMissing(stagedBytes(uploadDir(spaceId, id)), 0);
-    upload.staged = staged;
-    const whole = growth();
-    return { ...whole, files: (whole.files ?? 0) - staged };
-  });
-  const upload: UploadRoom = { id, spaceId, hold, staged: 0, storing: 0 };
-  uploadRooms.set(id, upload);
-  return upload;
-}
-
-async function giveBackRoom(upload: UploadRoom | undefined): Promise<void> {
-  if (!upload) return;
-  if (uploadRooms.get(upload.id) === upload) uploadRooms.delete(upload.id);
-  // One that was refused holds nothing.
-  await upload.hold.then(hold => hold.cancel(), () => undefined);
-}
-
-/** Give back the room of each upload of the space that has no staged range any more, whoever removed them. True when there was one. */
-async function giveBackRoomOfGone(spaceId: string): Promise<boolean> {
-  const staged = new Set(await stagedNames(stagedUploadsRoot(spaceId), spaceId));
-  const gone = [...uploadRooms.values()].filter(upload => upload.spaceId === spaceId && upload.storing === 0 && !staged.has(upload.id));
-  for (const upload of gone) await giveBackRoom(upload);
-  return gone.length > 0;
-}
-
-/** A stored range: what has come so far, and with the last one the room of the whole upload, which the caller ends when the file is in its place. */
-export type StoredRange = { received: number; complete: false } | { received: number; complete: true; room: RoomHold };
+/** The uploads that go on: whose turn each is, and the room each is promised. */
+const uploadRooms = new UploadRooms({
+  hold: holdRoom,
+  stagedBytes: ({ spaceId, id }) => orMissing(stagedBytes(uploadDir(spaceId, id)), 0),
+  removeStaged: ({ spaceId, id }) => removeTree(uploadDir(spaceId, id)),
+});
 
 /**
  * Stage one range of an upload of `total` bytes, once the space has room for all of it: `growth` says what the whole file brings, its bytes alone when
- * the caller does not know more. A range that was sent before replaces what it staged then.
+ * the caller does not know more. A range that was sent before replaces what it staged then. Requests for one upload run one after another, and the
+ * one that gets `complete` has the upload to itself until it ends its room (`files/upload-room.ts`).
  *
- * @throws QuotaError when there is no room. What an earlier process staged of the upload goes too, since nothing can complete it.
+ * @throws QuotaError when there is no room. What was staged of the upload goes too, since nothing can complete it.
+ * @throws RecordWriteRaceLost when other requests worked on the upload for longer than this one waits.
  */
 export async function storeChunk(
   spaceId: string, filePath: string, data: Buffer, start: number, total: number, growth: () => Growth = () => ({ files: total }),
 ): Promise<StoredRange> {
   const id = uploadId(spaceId, filePath, total);
-  const upload = uploadRooms.get(id) ?? openUploadRoom(id, spaceId, growth);
-  upload.storing++;
-  try {
-    const room = await upload.hold;
-    const { received, complete } = await stageRange(spaceId, filePath, data, start, total);
-    if (received > upload.staged) {
-      room.landed({ files: received - upload.staged });
-      upload.staged = received;
-    }
-    if (!complete) return { received, complete };
-    uploadRooms.delete(id);
-    return { received, complete, room };
-  } catch (err) {
-    await giveBackRoom(upload);
-    if (err instanceof QuotaError && !uploadRooms.has(id)) await removeTree(uploadDir(spaceId, id));
-    throw err;
-  } finally {
-    upload.storing--;
-  }
+  return uploadRooms.storeRange({ id, spaceId, path: filePath, total, growth }, () => stageRange(spaceId, filePath, id, data, start));
 }
 
-async function stageRange(
-  spaceId: string, filePath: string, data: Buffer, start: number, total: number,
-): Promise<{ received: number; complete: boolean }> {
+async function stageRange(spaceId: string, filePath: string, id: string, data: Buffer, start: number): Promise<void> {
   // One counted write unit from its check (`admitSpaceWrite`): the staged bytes are space data a deletion removes with the tree, so an act
   // registered while a range is being staged waits for it instead of deleting under it.
-  return admitSpaceWrite(spaceId, 'files', async () => {
-    const id = uploadId(spaceId, filePath, total);
+  await admitSpaceWrite(spaceId, 'files', async () => {
     const dir = uploadDir(spaceId, id);
     // Staging holds the same bytes as the finished file, so it gets the same protection. A half-uploaded document
     // is not less confidential than a complete one.
@@ -225,11 +165,7 @@ async function stageRange(
     }
     // Through the stored-bytes door, so a chunk is ciphertext at rest like the file it becomes (F-43).
     await writeStored(path.join(dir, name), data);
-
-    // PLAINTEXT sizes, read from the names, or resume would count tags.
-    const received = await stagedBytes(dir);
     openSessions.set(sessionKey(spaceId, filePath), { at: Date.now(), id });
-    return { received, complete: received >= total };
   });
 }
 
@@ -248,6 +184,8 @@ async function stageRange(
  * it always matches the file on disk. With `expectedSha256` (the chunked door's `x-expected-sha256`, bound to the assembly) the tap
  * decides in its `flush`, BEFORE the temp file is renamed: an assembly that is not the bytes it was promised throws a
  * `StreamVerificationError` and stores nothing at the target. The staged chunks are left for the caller, who discards them.
+ *
+ * `room`: the upload's own, as in {@link stageAssembledChunks}.
  */
 export async function assembleChunks(
   spaceId: string,
@@ -255,12 +193,13 @@ export async function assembleChunks(
   total: number,
   targetPath: string,
   expectedSha256?: string,
+  room?: RoomHold,
 ): Promise<string> {
   // The assembly writes the target INTO the space's tree, so it is a counted write unit from its own check like every other writer of it
   // (`admitSpaceWrite`): the staging's check was made a request earlier, and a deletion or wipe registered since then must meet this write
   // in its drain, not delete under it.
   return admitSpaceWrite(spaceId, 'files', async () => {
-    const staged = await stageAssembledChunks(spaceId, filePath, total, targetPath, expectedSha256);
+    const staged = await stageAssembledChunks(spaceId, filePath, total, targetPath, expectedSha256, room);
     try {
       await commitStaged(targetPath, staged.file);
       return staged.file.sha256;
@@ -277,6 +216,8 @@ export async function assembleChunks(
  * {@link assembleChunks} does; then the staged ranges are removed, so a retry starts from range 0.
  *
  * It holds no lock and admits no write: nothing in the tree is written here. The holder commits the staged file or discards it.
+ *
+ * `room`: the upload's own. The bytes of the ranges are promised in it again before those go, because the file is in no measured place until it is committed.
  */
 export async function stageAssembledChunks(
   spaceId: string,
@@ -284,6 +225,7 @@ export async function stageAssembledChunks(
   total: number,
   targetPath: string,
   expectedSha256?: string,
+  room?: RoomHold,
 ): Promise<StagedFile> {
   const dir = uploadDir(spaceId, uploadId(spaceId, filePath, total));
   const sized = await tiledChunks(dir, filePath, total);
@@ -295,6 +237,7 @@ export async function stageAssembledChunks(
 
   // Clean up chunk directory. One that cannot be removed refuses the upload: a success would leave chunks behind that the next upload of the same
   // path and length meets, and without a promised hash nothing would tell the two apart.
+  room?.comesAgain({ files: total });
   try {
     await removeTree(dir);
   } catch (err) {
@@ -367,15 +310,16 @@ export async function hashStagedChunks(spaceId: string, filePath: string, total:
 }
 
 /**
- * Drop the staged chunks of an upload that is not to be assembled. The door's answer is decided by then, so this never throws: a directory that cannot be
- * removed is said as the clean-up says one ({@link CLEANUP_STEP}), which takes it once it is a day old.
+ * Drop the staged chunks of an upload that is not to be assembled. `held`: what the caller got with the last chunk. Without it the chunks stay while another
+ * request works on the upload, which decides about them. The door's answer is decided by then, so this never throws: a directory that cannot be removed is
+ * said as the clean-up says one ({@link CLEANUP_STEP}), which takes it once it is a day old.
  */
-export async function discardStagedChunks(spaceId: string, filePath: string, total: number): Promise<void> {
+export async function discardStagedChunks(spaceId: string, filePath: string, total: number, held?: CompleteUpload): Promise<void> {
   const id = uploadId(spaceId, filePath, total);
   try {
-    await removeTree(uploadDir(spaceId, id));
+    if (held) await held.discard();
+    else if (!await uploadRooms.discard({ id, spaceId })) return;
     openSessions.delete(sessionKey(spaceId, filePath));
-    await giveBackRoom(uploadRooms.get(id));
   } catch (err) {
     reportSpaceFailure(CLEANUP_STEP, spaceId, err, { unit: id, when: 'once it is a day old' });
   }
@@ -408,6 +352,9 @@ const orMissing = async <T>(read: Promise<T>, whenMissing: T): Promise<T> => {
   }
 };
 
+/** What a failure is said of that concerns no single space. */
+const EVERY_SPACE = 'every space';
+
 /** The longest wait for one look at staged uploads: past it the look has failed, and what waited for it goes on. */
 const STAGED_LOOK_MS = 10_000;
 /** The same for the removal of one upload, which may be many files. */
@@ -426,7 +373,7 @@ async function stagedFolderSince(dir: string, of: string): Promise<number | null
 /**
  * Remove the staged uploads of ONE space that have had no new range for `maxAgeMs`, and its folder once it is empty; answers their ids. An upload that
  * cannot be looked at or removed is reported by its id, and the others still go. Whoever sends a range of a removed upload later begins again from its
- * first byte, so one that a range is being stored for now is left alone, however old its last one is.
+ * first byte, so one that a request works on now is left alone, however old its last range is.
  */
 async function removeUploadsOlderThan(spaceId: string, maxAgeMs: number): Promise<string[]> {
   // A deletion or a wipe that stands for the space clears them itself. No act stands for a space that is no longer configured.
@@ -435,15 +382,15 @@ async function removeUploadsOlderThan(spaceId: string, maxAgeMs: number): Promis
   const uploads = await stagedNames(spaceDir, spaceId);
   const now = Date.now();
   const removed: string[] = [];
-  await eachUnitOfSpace(spaceId, CLEANUP_STEP, uploads, async (upload) => {
-    if (uploadRooms.get(upload)?.storing) return;
-    const uploadPath = path.join(spaceDir, upload);
-    const since = await stagedFolderSince(uploadPath, spaceId);   // gone since the listing: nothing left to clean
-    if (since === null || now - since <= maxAgeMs) return;
+  await eachUnitOfSpace(spaceId, CLEANUP_STEP, uploads, id => uploadRooms.whenIdle({ id, spaceId }, async () => {
+    const uploadPath = path.join(spaceDir, id);
+    const since = await stagedFolderSince(uploadPath, spaceId);
+    if (since === null || now - since <= maxAgeMs) return false;   // null: gone since the listing, and `giveBackRoomOfGone` sees to its room
     await withinFsBound(() => removeTree(uploadPath), STAGED_REMOVAL_MS, `the removal of a staged upload of ${spaceId}`);
-    removed.push(upload);
-    for (const [key, session] of openSessions) if (session.id === upload) openSessions.delete(key);
-  });
+    removed.push(id);
+    for (const [key, session] of openSessions) if (session.id === id) openSessions.delete(key);
+    return true;
+  }));
 
   // One that gained an upload since the listing is not empty, and one already gone is done.
   if ((await stagedNames(spaceDir, spaceId)).length === 0) {
@@ -454,17 +401,44 @@ async function removeUploadsOlderThan(spaceId: string, maxAgeMs: number): Promis
   return removed;
 }
 
+/** Give back the room of each upload of the space whose ranges are gone, whoever removed them: a wipe knows nothing of uploads. True when there was one. */
+async function giveBackRoomOfGone(spaceId: string): Promise<boolean> {
+  let gaveBack = false;
+  for (const upload of uploadRooms.promised()) {
+    if (upload.spaceId !== spaceId) continue;
+    const isGone = await uploadRooms.whenIdle(upload, async () => await stagedFolderSince(uploadDir(spaceId, upload.id), spaceId) === null);
+    gaveBack = gaveBack || isGone;
+  }
+  return gaveBack;
+}
+
+/** The spaces with a folder of staged uploads, and those room is still promised in: a space that was removed or renamed has no folder here any more. */
+async function spacesWithUploads(): Promise<string[]> {
+  const folders = await stagedNames(chunksRoot(), EVERY_SPACE);
+  return [...new Set([...folders, ...uploadRooms.promised().map(upload => upload.spaceId)])];
+}
+
 /**
- * Make room in a space that has none for a write: remove its staged uploads that nobody has continued for {@link IDLE_UPLOAD_MS}, and name each
- * in the log. They would go after a day in any case (`cleanupStaleChunks`); until then their bytes count against the space, and the room for the rest of
- * them is promised. True when one went, or when room was still promised to one that a wipe or a discard had removed. It never throws: the write that
- * asks has no room, and that is its answer, whatever kept this from looking.
+ * Make room for a write that has none: remove the staged uploads that nobody has continued for {@link IDLE_UPLOAD_MS}, and name each in the log. Those of
+ * the space whose limit has no room or, for a limit of the instance (`null`), of every space.
+ *
+ * They would go after a day in any case (`cleanupStaleChunks`); until then their bytes count, and the room for the rest of them is promised. True when
+ * one went, or when room was still promised to one that a wipe had removed. It never throws: the write that asks has no room, and that is its
+ * answer, whatever kept this from looking.
  */
-export async function dropIdleUploads(spaceId: string): Promise<boolean> {
+export async function dropIdleUploads(of: string | null): Promise<boolean> {
+  if (of !== null) return dropIdleUploadsOf(of);
+  const spaceIds = await spacesWithUploads().catch((err: unknown) => { reportSpaceFailure(CLEANUP_STEP, EVERY_SPACE, err); return []; });
+  let freed = false;
+  for (const spaceId of spaceIds) if (await dropIdleUploadsOf(spaceId)) freed = true;
+  return freed;
+}
+
+async function dropIdleUploadsOf(spaceId: string): Promise<boolean> {
   try {
     const removed = await removeUploadsOlderThan(spaceId, IDLE_UPLOAD_MS);
     for (const id of removed) {
-      log.info(`Removed the staged upload ${peerText(id)} of space ${peerText(spaceId)}: no part of it came for an hour, and the space had no room for a write`);
+      log.info(`Removed the staged upload ${peerText(id)} of space ${peerText(spaceId)}: no part of it came for an hour, and there was no room for a write`);
     }
     const gaveBack = await giveBackRoomOfGone(spaceId);
     return removed.length > 0 || gaveBack;
@@ -497,10 +471,7 @@ export async function dropIdleUploads(spaceId: string): Promise<boolean> {
 export async function cleanupStaleChunks(maxAgeMs = STAGED_UPLOAD_MAX_AGE_MS): Promise<number> {
   let cleaned = 0;
 
-  const spaceDirs = await stagedNames(chunksRoot(), 'every space');
-  // Those with a directory, and those room is still promised in: a space that was removed or renamed has no directory here any more.
-  const spaceIds = [...new Set([...spaceDirs, ...[...uploadRooms.values()].map(upload => upload.spaceId)])];
-  await eachSpace(CLEANUP_STEP, spaceIds, async (spaceId) => {
+  await eachSpace(CLEANUP_STEP, await spacesWithUploads(), async (spaceId) => {
     // A space no longer configured is exactly what this sweep is for.
     const isThere = await stagedFolderSince(stagedUploadsRoot(spaceId), spaceId) !== null;
     if (isThere) cleaned += (await removeUploadsOlderThan(spaceId, maxAgeMs)).length;

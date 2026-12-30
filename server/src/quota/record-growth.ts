@@ -1,12 +1,13 @@
 /**
  * How much bigger does a write of records make its space? The size that is asked for with `withRoom` (Q-982).
  *
- * ## Five callers, one way to count
+ * ## Several callers, one way to count
  *
  * - {@link plansGrowth}: a write that is planned, so the record it leaves is known.
  * - {@link arrivalsGrowth}: a page of records from another member.
  * - {@link linkGrowth}: one link that is written on its own.
  * - {@link updateGrowth}: a patch that has read its record and settled its `$set` and `$unset`.
+ * - {@link mergeGrowth}: a record that takes over what another one holds, which is deleted.
  * - {@link bodiesGrowth}: a request that is several writes (a record with its links and edges, a batch), before the first of them is planned.
  *
  * ## What it prevents
@@ -30,7 +31,7 @@ import { embeddingSuppressedFor } from '../brain/suppress-embeddings.js';
 import { declaredEdge, tripletsToRead, type EdgeEnds } from '../brain/write-plan/edge-declared-form.js';
 import type { WritePlan } from '../brain/write-plan/types.js';
 import { getEmbeddingConfig } from '../config/loader.js';
-import { LINK_INPUT_FIELDS, RECORD_COLLECTION, REF_KINDS, isRefKind, type RecordType, type RefKind } from '../config/types-knowledge.js';
+import { LINK_INPUT_FIELDS, RECORD_COLLECTION, REF_KINDS, isRefKind, type DesiredLinks, type RecordType, type RefKind } from '../config/types-knowledge.js';
 import { operationBytes } from '../db/one-command.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection, type SpacePart } from '../db/space-collection.js';
@@ -97,14 +98,20 @@ async function replacedBytes(spaceId: string, rows: readonly Row[]): Promise<num
   return bytes;
 }
 
-/** What `record` holds at `paths` (dots go into a map), as bytes that compare with those of a `$set` of the same paths. */
-function bytesAt(record: Fields, paths: Iterable<string>): number {
-  const held: Record<string, unknown> = {};
-  for (const path of paths) {
-    const value = path.split('.').reduce<unknown>((at, key) => (at !== null && typeof at === 'object' ? (at as Fields)[key] : undefined), record);
-    if (value !== undefined) held[path] = value;
-  }
-  return operationBytes(held);
+const isFields = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * What of `stored` a request takes the place of that names `fields`. Properties are joined with the stored ones, and a list may be: of those it is the keys
+ * and the elements that are named.
+ */
+function placeTaken(stored: Fields, fields: Fields): Fields {
+  return Object.fromEntries(Object.entries(fields).flatMap(([key, value]) => {
+    const held = stored[key];
+    if (held === undefined) return [];
+    if (Array.isArray(value)) return [[key, Array.isArray(held) ? value.filter(each => held.includes(each)) : []]];
+    if (key === 'properties' && isFields(value) && isFields(held)) return [[key, Object.fromEntries(Object.entries(held).filter(([name]) => name in value))]];
+    return [[key, held]];
+  }));
 }
 
 const linkRow = (from: string, fromKind: RefKind, to: string, toKind: RefKind, bytes: number): Row => (
@@ -160,29 +167,50 @@ export async function plansAdd(spaceId: string, plans: readonly WritePlan[]): Pr
   return brain - ((await replaced?.())?.brain ?? 0);
 }
 
-/** What a patch brings to the `stored` record it was settled against, with `links` more link rows. Below zero when it makes the record smaller. */
-export function updateGrowth(spaceId: string, kind: RecordType, stored: object, set: Fields, unset: Fields, links = 0): Growth {
-  const before = stored as Fields;
+/**
+ * What a patch brings to the `stored` record with this `id` it was settled against, and the links it names. Below zero when it makes the record smaller. A
+ * link it no longer names goes only after the record is written, so its room is not counted as free.
+ */
+export function updateGrowth(
+  spaceId: string, kind: RecordType, id: string, stored: object, set: Fields, unset: Fields, links: DesiredLinks = {},
+): Growth {
+  const record = newRow(RECORD_COLLECTION[kind], updateAdds(spaceId, kind, stored as Fields, set, unset));
+  if (kind === 'edge') return growthOf(spaceId, [record]);
+  return growthOf(spaceId, [record, ...REF_KINDS.flatMap(toKind => (links[toKind] ?? []).map(to => linkRow(id, kind, to, toKind, LINK_ROW_BYTES)))]);
+}
+
+/** The record after the update less the record before it. */
+function updateAdds(spaceId: string, kind: RecordType, before: Fields, set: Fields, unset: Fields): number {
   const after = Object.fromEntries(Object.entries({ ...before, ...set }).filter(([key]) => !(key in unset)));
-  return { brain: wholeRecord(spaceId, kind, after) - wholeRecord(spaceId, kind, before) + links * LINK_ROW_BYTES };
+  return wholeRecord(spaceId, kind, after) - wholeRecord(spaceId, kind, before);
+}
+
+/** What a merge brings: the `survivor` with what it takes over, less what it and the `absorbed` record are. What pointed at the one points at the other. */
+export function mergeGrowth(spaceId: string, kind: RecordType, survivor: object, absorbed: object, set: Fields, unset: Fields): Growth {
+  return { brain: updateAdds(spaceId, kind, survivor as Fields, set, unset) - wholeRecord(spaceId, kind, absorbed as Fields) };
 }
 
 /** A record as a request states it: `id` where it names one that may be stored. Its links and inline edges are in `body`, as every door takes them. */
 export interface RequestedRecord { readonly kind: RecordType; readonly id?: string | undefined; readonly body: unknown }
 
-const isFields = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
 const textAt = (record: Fields, key: string): string | undefined => (typeof record[key] === 'string' ? record[key] : undefined);
 
 const kindAt = (record: Fields, key: string): RefKind | undefined => (isRefKind(record[key]) ? record[key] : undefined);
 
-/** The record itself. A list may be joined with the stored one, and properties are: neither counts as replaced beyond the keys that are named. */
-function requestedRow(spaceId: string, kind: RecordType, ids: readonly string[], fields: Fields): Row {
-  const paths = Object.entries(fields).flatMap(([key, value]) => (
-    Array.isArray(value) ? [] : key === 'properties' && isFields(value) ? Object.keys(value).map(name => `${key}.${name}`) : [key]));
-  const searched = paths.filter(path => SEARCHED_FIELDS.has(path.split('.')[0]!));
+/** What a request says beside its record: where it goes, how it is written, what is linked with it. Its row holds none of it. */
+const NOT_IN_THE_ROW: ReadonlySet<string> = new Set([
+  'id', 'space', 'ttlDays', 'deleteFields', 'waitForEmbedding', 'checkDuplicates', 'checkContradictions', 'dupeThreshold', ...Object.values(LINK_INPUT_FIELDS),
+]);
+
+/** The record itself. */
+function requestedRow(spaceId: string, kind: RecordType, ids: readonly string[], body: Fields): Row {
+  const fields = Object.fromEntries(Object.entries(body).filter(([key]) => !NOT_IN_THE_ROW.has(key)));
+  const says = (named: Fields): number => OWN_FIELDS_BYTES + operationBytes(named) + searchedText(named);
+  const itsVector = vectorOf(spaceId, kind, fields);
   return {
-    collection: RECORD_COLLECTION[kind], ids, bytes: OWN_FIELDS_BYTES + operationBytes(fields) + searchedText(fields) + vectorOf(spaceId, kind, fields),
-    replaces: (stored) => OWN_FIELDS_BYTES + bytesAt(stored, paths) + bytesAt(stored, searched) + vectorOf(spaceId, kind, stored),
+    collection: RECORD_COLLECTION[kind], ids, bytes: says(fields) + itsVector,
+    // The type decides about the vector, and a request may leave it out: then the stored one does.
+    replaces: (stored) => says(placeTaken(stored, fields)) + itsVector + vectorOf(spaceId, kind, stored) - vectorOf(spaceId, kind, { ...stored, ...fields }),
   };
 }
 

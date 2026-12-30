@@ -38,8 +38,10 @@ with the refused write. An MCP tool answers the same fields in the `structuredCo
 - **Every write that makes a space bigger is asked**, on REST and MCP alike: a new or longer record, a link, a file or its description, a
   larger schema. A batch, an RDF import, a SPARQL Update and an ingest are asked once for all they bring, an ingest before its model is
   called, and an upload in chunks at its first chunk for the whole file.
-- **A write that makes nothing bigger is never refused**, however full the space is: a delete, a merge, a shorter text, a smaller file. After a
-  delete the next write is judged by a new measurement, so the room is there at once.
+- **A write that makes nothing bigger is never refused**, however full the space is: a delete, a shorter text, a smaller file, and a merge unless a
+  value given for it is longer than what both records held. After a delete the next write is judged by a new measurement, so the room is there at once.
+- **A document is asked for twice**: when it is stored, and once it is read, for its passages, converted text and images. When those have no room, the file
+  stays and is not processed ([conversion](05a-conversion-pipeline.md)).
 - **What a network brings waits when there is no room for it.** Nothing is lost and no member counts as failing: it is offered again on every sync cycle,
   and deletions still arrive ([Sync API](09-sync-api.md#no-room-for-what-arrives)).
 - **Four operations end whatever the space holds**, because half of one is worse than a space over its limit: the restore of a backup, an
