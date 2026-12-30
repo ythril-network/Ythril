@@ -81,20 +81,22 @@ export function seqGuard(id: string, seq: number | undefined): Record<string, un
  * The write guard of a PARENT SWAP (Q-324): the filter under which an arriving copy that WINS the tie replaces the stored copy at the SAME seq.
  * `seqGuard` cannot be it (it admits only a lower seq), and "the same seq" alone cannot be either: a racing push of a third body at that seq would be
  * replaced unseen, and its text stored nowhere. So the guard names the stored copy the verdict rested on, by its id, its seq and every BODY field as it was
- * read (an absent field by `null`, which matches absent and null alike). A local edit meanwhile stamps a higher seq and fails it, as does any other write
- * to the body: the copy is kept, and the miss goes to the divergence path (`Q-232`), which plans again against what is stored now.
+ * read (an absent field by `null`, which matches absent and null alike). Each under `$eq`, because a property can have the name of an operator. A local edit
+ * meanwhile stamps a higher seq and fails it, as does any other write to the body: the copy is kept, and the miss goes to the divergence path (`Q-232`),
+ * which plans again against what is stored now.
  *
  * What it prevents: a swap that overwrites a version the planner never saw.
  */
 export function equalSeqSwapGuard(family: string, id: string, seq: number, stored: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const asRead = (field: string) => [field, { $eq: stored[field] ?? null }] as const;
   if (family === 'files') {
     // A file's list of its own (Q-426): what the space hash sees of it (`FILE_HASH_PROJECTION`), derived there and never spelled here. A row this instance
     // flagged deleted is its own audit record and is never swapped into.
-    return { _id: id, seq, ...Object.fromEntries(FILE_SWAP_GUARD_FIELDS.map(f => [f, stored[f] ?? null])), deletedAt: { $exists: false } };
+    return { _id: id, seq, ...Object.fromEntries(FILE_SWAP_GUARD_FIELDS.map(asRead)), deletedAt: { $exists: false } };
   }
   const fields = BODY_FIELDS_OF[family];
   if (!fields) throw new Error(`equalSeqSwapGuard: '${family}' is neither a family that forks nor files`);
-  return { _id: id, seq, ...Object.fromEntries(fields.map(f => [f, stored[f] ?? null])) };
+  return { _id: id, seq, ...Object.fromEntries(fields.map(asRead)) };
 }
 
 /** The fields of a file row a swap's guard names beside its id and seq: the hashed projection, derived from it so a field added there is guarded here. */
