@@ -288,11 +288,13 @@ describe('a change set becomes record writes or a named reason', () => {
     const docs = [['chrono', doc]];
     const repeat = mapper.recordTriples(META, 'chrono', doc, { edgeDetails: 'rdf12' }).quads.filter(x => x.predicate.value.startsWith(`${Y}recurrence`));
     assert.equal(repeat.length, 3, 'the fixture states a repeat of three statements');
+    // The two sides of a change set are read from two stores: one statement on both is two objects.
+    const again = (statement) => ({ ...statement });
     const until = repeat.find(x => x.predicate.value === `${Y}recurrenceUntil`);
-    const out = ask(repeat, [until], { docs });
+    const out = ask(repeat, [again(until)], { docs });
     assert.deepEqual(out.ops.flatMap(o => o.deleteFields ?? []).sort(), ['recurrence.freq', 'recurrence.interval'], 'the end of the repeat was removed with the rest of it');
     const start = stored('c1', `${SCHEMA_ORG}startDate`);
-    const two = ask([start], [start, q(at('chrono', 'c1'), `${SCHEMA_ORG}startDate`, lit('2026-03-02', `${XSD}date`))]);
+    const two = ask([start], [again(start), q(at('chrono', 'c1'), `${SCHEMA_ORG}startDate`, lit('2026-03-02', `${XSD}date`))]);
     assert.deepEqual(codes(two), ['several-values'], 'one of two starts was taken without a word');
   });
 
