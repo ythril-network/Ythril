@@ -41,6 +41,8 @@ const PLAIN = ['8r', '8m', '9', '11', '20a', '20b', '24', '28r', '28m', '31', 'i
 const MANY = Object.fromEntries(Array.from({ length: 199 }, (_, i) => [`held${i}`, {}]));
 /** A space holding 201 edge types: more than the per-kind count limit this release removed (Q-981). */
 const PAST_CAP = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`old${i}`, {}]));
+/** The entry of `notInferred` about a long address: the answer holds only the start of it, and the number of characters it left out. */
+const leftOut = (inferred, long) => (inferred?.notInferred ?? []).find(n => n.iri.startsWith(long.slice(0, 100)) && /…\(\+\d+ chars\)$/.test(n.iri));
 
 describe('an RDF import inferring a schema is bounded and judged on both doors (real routes, real MongoDB)', { skip, timeout: 300_000 }, () => {
   let d, writer, act;
@@ -212,8 +214,7 @@ describe('an RDF import inferring a schema is bounded and judged on both doors (
     const edges = Object.keys(d.heldTypes(id('i3')).edge ?? {});
     assert.equal(edges.length, 200, 'the 199 held edge types and `knows`');
     assert.ok(edges.includes('knows') && !edges.includes('linkedTo'), edges.filter(e => !e.startsWith('held')).join());
-    const left = (stepOf(r)?.inferred?.notInferred ?? []).find(n => n.iri === LONG);
-    assert.equal(left?.why, 'invalid', JSON.stringify(stepOf(r)?.inferred?.notInferred ?? []).slice(0, 600));
+    assert.equal(leftOut(stepOf(r)?.inferred, LONG)?.why, 'invalid',JSON.stringify(stepOf(r)?.inferred?.notInferred ?? []).slice(0, 600));
   });
 
   it('R1: the open side of an edge label whose definition turned out invalid is not carried to the edge that takes its released name', async () => {
@@ -229,7 +230,7 @@ describe('an RDF import inferring a schema is bounded and judged on both doors (
     const r = await d.importRestOne(writer.key, id('r1'), file, { schema: 'expand', from: ['data'] });
     assert.equal(r.status, 200, r.text.slice(0, 600));
     const inferred = stepOf(r)?.inferred ?? {};
-    assert.equal((inferred.notInferred ?? []).find(n => n.iri === LONG)?.why, 'invalid', JSON.stringify(inferred.notInferred ?? []).slice(0, 600));
+    assert.equal(leftOut(inferred, LONG)?.why, 'invalid',JSON.stringify(inferred.notInferred ?? []).slice(0, 600));
     assert.deepEqual(d.heldTypes(id('r1')).edge?.rel?.endpoints, { from: ['Person'], to: ['Org'] }, JSON.stringify(d.heldTypes(id('r1')).edge ?? {}));
     assert.deepEqual((inferred.openEndpoints ?? []).filter(o => o.type === 'rel'), [], `the released name's open side: ${JSON.stringify(inferred.openEndpoints ?? [])}`);
   });
