@@ -445,6 +445,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** when a space holds more than 100,000 file deletions, a member is sent all of them over several cycles.
 - **Sync:** after a restore, a rename of a space or a reload of `config.json`, a member is sent every new record and file deletion. Before, some were passed over.
 - **Sync:** a member's version of a file that is kept as a conflict copy is stored once. Before, every sync and every upload of that version added one more copy.
+- **Sync:** a member is offered a file again when it lost it or holds another version of it by now. Before, its earlier answer held until the file changed here or the server restarted.
 - **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
