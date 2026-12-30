@@ -26,7 +26,7 @@
 import type { Config } from '../config/types.js';
 import { getConfig, saveConfigSoon } from '../config/loader.js';
 import { membersServing, peerTokensReaching, peersOutside } from './served-watermark.js';
-import { setMemberSpaceMark } from './member-space-mark.js';
+import { readMemberSpaceMark, setMemberSpaceMark } from './member-space-mark.js';
 import { isComparableIso } from '../util/comparable-iso.js';
 import { acknowledgedPosition, fileTombstonePosition } from '../files/tombstone-publish-rules.js';
 
@@ -142,6 +142,11 @@ export function recordFileTombstoneAck(
   let cfg: Config;
   try { cfg = getConfig(); } catch { return; }   // pre-setup
   if (applyFileTombstoneAck(cfg, peerInstanceId, spaceId, ackedAt)) saveConfigSoon(cfg);
+}
+
+/** The position that `peerInstanceId` has confirmed for the space, by its record on this network. Undefined when it has confirmed none that counts. */
+export function confirmedPosition(networkId: string, peerInstanceId: string, spaceId: string): string | undefined {
+  return acknowledgedPosition(readMemberSpaceMark(networkId, peerInstanceId, spaceId, 'lastFileTombstoneAckedAt'));
 }
 
 /** Write the ack into a config object; returns whether anything changed. Mutates in place, takes no `await`. */
