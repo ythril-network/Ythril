@@ -158,6 +158,16 @@ describe('SpacesComponent — storageInfo / fmtGiB', () => {
     expect(c.fmtGiB(1.5)).toBe('1.50 GiB');
   });
 
+  it('a figure that lacks a part is marked as "at least", and an unmeasured space is not shown as an empty one', () => {
+    const c = create().componentInstance;
+    const usageIncomplete = ['records: not measured'];
+    expect(c.storageInfo(space({ usageGiB: 2, usageIncomplete })).label).toBe('≥ 2.00 GiB');
+    expect(c.storageInfo(space({ usageGiB: 5, maxGiB: 10, usageIncomplete }))).toMatchObject({ pct: 50, label: '≥ 5.00 GiB / 10 GiB' });
+    expect(c.storageInfo(space({ usageGiB: 0, usageIncomplete })).label).toBe('≥ 0 MB');
+    const row = (create([space({ usageGiB: 0, usageIncomplete })]).nativeElement as HTMLElement).querySelector('tbody tr')?.textContent ?? '';
+    expect(row).toContain('storageDetail.incomplete');
+  });
+
   it('the row says what the figure is made of, and at the limit that saves are refused', () => {
     // What stands there is `space-storage-detail.component.spec.ts`'s subject; that it stands in the row is this one's.
     const row = (create([space({ maxGiB: 10, usageGiB: 10, usageRecordsGiB: 10 })]).nativeElement as HTMLElement).querySelector('tbody tr')?.textContent ?? '';

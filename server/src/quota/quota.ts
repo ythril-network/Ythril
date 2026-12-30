@@ -287,7 +287,8 @@ let usageGeneration = 0;
 
 /** Drop the cached usage so the next measureUsage() re-reads from disk/DB. Call
  *  after an operation that frees space (delete, wipe) so freed capacity is honoured
- *  immediately instead of after the TTL. A walk already running is no longer allowed to store
+ *  immediately instead of after the TTL, and after one whose files stand in another place
+ *  then (the end of an upload in parts, a rename). A walk already running is no longer allowed to store
  *  its figure (it read the tree before the act). Writes need no explicit call — the next
  *  exact check re-measures anyway. */
 export function invalidateUsageCache(): void {

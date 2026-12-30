@@ -67,7 +67,6 @@ import type { ToolCallerRecord } from './tools/types.js';
 import { validatorFor } from './validate-args.js';
 import { withUnknownFieldRows } from './schema-warnings.js';
 import { withRoomNotes } from './room-notes-answer.js';
-import { collectRoomNotes } from '../quota/room-notes.js';
 import { answerUnknownWriteFields, writeBodyOfToolCall, writeDoorOfTransport } from '../contract/write-accepts.js';
 import { judgedOperationOfTool, isBatchWriteOperation } from '../contract/judged-write-operations.js';
 import type { UnknownFieldRow } from '../contract/unknown-field-rows.js';
@@ -187,8 +186,7 @@ export async function callTool(req: ToolCallRequest): Promise<ToolCallOutcome> {
   try {
     // The audit row of the call is written at THIS exit, once, whatever the dispatch answered (`auditedToolCall`, Q-444). So is what the question for
     // room noted while the tool ran (Q-982): no tool puts it on its own answer.
-    return await auditedToolCall(req.name, req.caller, req.args, facts =>
-      collectRoomNotes(async (notes) => withRoomNotes(await dispatchTool(req, admitted, facts), notes())));
+    return await auditedToolCall(req.name, req.caller, req.args, facts => withRoomNotes(() => dispatchTool(req, admitted, facts)));
   } finally {
     for (const release of admitted) release();
   }

@@ -159,7 +159,7 @@ export async function schemaAtDoor(input: {
   if (proposal.kind === 'refused') return proposal;
   const judged = await judgeSchemaProposal(spaceId, proposal, input.caller, {
     nothing: NOTHING_IMPORTED, proposed: () => proposedBodyOf(spaceId, { mode: schema.mode, dryRun: input.dryRun }, schema.from, options.format, proposal),
-  });
+  }, input.dryRun);
   if (judged.kind === 'refused') return judged;
   const names = typeNamesOf(proposal);
   const changeList = proposal.answer.changes;

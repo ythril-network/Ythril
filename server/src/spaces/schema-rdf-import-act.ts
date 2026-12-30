@@ -486,9 +486,10 @@ export interface JudgedProposal {
  * by the write act's one function, then the planner's verdict. The step the schema door and the data import's schema option (Q-955) share, so a
  * dry run of either is refused what its write is refused: the room check (the size bound and the storage limits, `schemaRoomRefusal`) is asked here
  * too, so a dry run does not answer 200 where the write answers 507 `storage_exceeded`, or 422 `schema_rdf_refused` with the reason `schema_too_large`.
+ * `dryRun`: no write follows, so a refusal of the room check is not counted as a refused one.
  */
 export async function judgeSchemaProposal(
-  spaceId: string, proposal: SchemaProposal, caller: SchemaRdfImportInput['caller'], door: DoorSays,
+  spaceId: string, proposal: SchemaProposal, caller: SchemaRdfImportInput['caller'], door: DoorSays, dryRun: boolean,
 ): Promise<JudgedProposal | SchemaRdfImportRefusal> {
   const instanceAdmin = !!caller && isInstanceAdmin(caller);
   const fields = fieldRefusalsOf(spaceId, writeBodyOf(proposal), { rights: caller?.rights, instanceAdmin });
@@ -498,7 +499,7 @@ export async function judgeSchemaProposal(
   if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string; [k: string]: unknown }, door);
   const mergedMeta = verdict.plan.mergedMeta as SpaceMeta | undefined;
   // Where the write would be a vote (no merged meta), the proposal is asked of the round's own door, as a networked PATCH is: when proposed.
-  const room = mergedMeta === undefined ? null : await schemaRoomRefusal(spaceId, space?.meta, mergedMeta);
+  const room = mergedMeta === undefined ? null : await schemaRoomRefusal(spaceId, space?.meta, mergedMeta, { onlyTried: dryRun });
   if (room) return chainRefusal(room.status, room.body, door);
   const merged = (mergedMeta?.typeSchemas ?? proposal.answer.typeSchemas) as SpaceMeta['typeSchemas'];
   return { kind: 'judged', merged: structuredClone(merged), mergedMeta };
@@ -605,7 +606,7 @@ async function readAndBuild(input: SchemaRdfImportInput, p: SchemaRdfImportParam
 
   // What the write would refuse, the dry run refuses (the shared judgement: the field rungs, then the planner's verdict).
   const door: DoorSays = { nothing: NOTHING_BUILT, proposed: () => proposed };
-  const judged = await judgeSchemaProposal(input.spaceId, proposal, input.caller, door);
+  const judged = await judgeSchemaProposal(input.spaceId, proposal, input.caller, door, dryRun);
   if (judged.kind === 'refused') return judged;
   // A dry run writes nothing, and a build that changes nothing writes nothing either (R3): a write raises the version and pushes a history
   // snapshot, and a space in a network would be refused for a vote that has nothing to carry. Whether the space is in a network is asked once,

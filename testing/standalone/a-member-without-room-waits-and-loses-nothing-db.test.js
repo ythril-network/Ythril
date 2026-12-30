@@ -14,8 +14,11 @@
  * - Deletions arrive all the same, and the network's other spaces are exchanged as ever, a full re-read of one of them included.
  * - A member that answers `507 storage_exceeded` is waited for, for a file too: after one only files of at most half its size are sent in that cycle, so a
  *   large file costs no more than twice its bytes and keeps no small one back.
- * - A member that sends a page is told that there is no room, and never how much is stored here.
- * - A full member says so beside its Merkle root, and a difference with it is no possible loss.
+ * - A member that sends a page is told that there is no room, and never how much is stored here. A page of records that are as long as those they replace
+ *   is taken by a full space, or a member that corrects a record would be held for ever.
+ * - A full member says so beside its Merkle root, for a page it refused as for one it did not fetch, and a difference with it is no possible loss.
+ * - The cycle lists the space with the side that is full, or with both, and names the families that wait, the repair read of the file records among them. Its
+ *   event names the space once and is not raised again in each cycle in which nothing else is new.
  *
  * ## How it is driven
  *
@@ -33,6 +36,7 @@ import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { clearPositionMarks, positionedTombstone, readMark, seedRows } from './_b81b-positions.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 import { fakeRes } from './_vote-round-instance.mjs';
+import { captureWebhooks } from './_webhook-capture.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -57,6 +61,7 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
     clearPositionMarks(door);
     door.member().consecutiveFailures = 0;
     delete door.member().fullRereadState;
+    delete door.member().fileMetaRereadAt;
     door.config().networks.find(n => n.id === door.NET).merkle = false;
     // A generous limit first: the space's size is then known before a case takes its room away.
     limit(1);
@@ -82,6 +87,24 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
   const stored = async (space) => (await door.coll(space, 'facts').find({}).toArray()).map(f => f._id).sort();
   const theirs = (space, id, seq, more = {}) => build.fact(space, id, seq, { author: PEER_AUTHOR, ...more });
   const ours = (space, id, seq, more = {}) => build.fact(space, id, seq, { author: { instanceId: door.instanceId, instanceLabel: 'Receiver' }, ...more });
+  /** What the member sends to this instance. */
+  const send = (body, route = '/batch-upsert') => door.push(route, body, { spaceId: FULL, networkId: door.NET });
+  /** A record of ours that the next cycle offers to the member. */
+  const offerOurs = () => door.push('/batch-upsert', { facts: [ours(FULL, 'waits', 3)] }, { spaceId: FULL, networkId: door.NET, token: ADMIN_TOKEN });
+  const noRoomForFacts = (key) => (key === 'facts' ? { status: 507, body: NO_ROOM } : undefined);
+  /** Why the full space is listed as held in the network's newest cycle: the side that is full, and the families that wait. */
+  const heldAs = async () => {
+    const [row] = await door.mongo.col('_sync_history').find({ networkId: door.NET }).sort({ triggeredAt: -1, completedAt: -1 }).limit(1).toArray();
+    return (row.held ?? []).filter(h => h.spaceId === FULL)
+      .map(h => `${/^no room here/.test(h.reason) ? 'here' : /^the member has no room/.test(h.reason) ? 'there' : h.reason}: ${(h.families ?? []).join(', ')}`).sort();
+  };
+  /** What a member asks for beside its own root: does something wait for room here? */
+  const saysItWaits = async () => {
+    const res = fakeRes();
+    await door.handler('get', '/merkle')({ query: { spaceId: FULL }, params: {}, headers: {}, authToken: ADMIN_TOKEN, get: () => undefined }, res);
+    assert.equal(res.code, 200);
+    return res.body?.heldForRoom === true;
+  };
 
   describe('while this instance has no room', () => {
     it('a page is not stored, a deletion is, the other space goes on, and the page comes once there is room', async () => {
@@ -98,6 +121,7 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.deepEqual(await stored(FREE), ['beside'], 'the other space was not exchanged');
       assert.deepEqual(await stored(FULL), [], 'the deletion did not arrive, or a page without room was stored');
       assert.equal(readMark(door, 'received', FULL), mark, 'the mark moved past records that are not stored');
+      assert.deepEqual(await heldAs(), ['here: facts']);
 
       limit();
       assertCounted(await cycle(), WENT_WELL);
@@ -118,7 +142,6 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
     });
 
     it('a page a member sends is answered 507 and taken once there is room, and a deletion it sends is applied', async () => {
-      const send = (body, route = '/batch-upsert') => door.push(route, body, { spaceId: FULL, networkId: door.NET });
       // Written by the member that sends: it may delete nothing of another author.
       assert.equal((await send({ facts: [build.fact(FULL, 'doomed', 3)] })).code, 200);
       limit(ONE_BYTE);
@@ -128,25 +151,52 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.deepEqual([refused.body.limit, /\d/.test(JSON.stringify(refused.body))], ['space', false], `a member is told how much is stored here: ${JSON.stringify(refused.body)}`);
       assert.equal((await send({ tombstones: [build.tombstone(FULL, 'doomed', 'fact', 4)] }, '/tombstones')).code, 200);
       assert.deepEqual(await stored(FULL), []);
+      assert.equal(await saysItWaits(), true, 'a page that was sent here and refused is not told beside the root');
       limit();
       assert.equal((await send(late)).code, 200);
       assert.deepEqual(await stored(FULL), ['late']);
+      assert.equal(await saysItWaits(), false);
+    });
+
+    it('a record that is as long as the one it replaces is taken, and a longer one is not', async () => {
+      const says = async () => (await door.coll(FULL, 'facts').findOne({ _id: 'kept' })).fact;
+      assert.equal((await send({ facts: [build.fact(FULL, 'kept', 3, { fact: 'said before' })] })).code, 200);
+      limit(ONE_BYTE);
+      const same = await send({ facts: [build.fact(FULL, 'kept', 5, { fact: 'said after.' })] });
+      assert.equal(same.code, 200, JSON.stringify(same.body));
+      assert.equal(await says(), 'said after.');
+      const longer = { facts: [build.fact(FULL, 'kept', 7, { fact: 'said at greater length' })] };
+      assert.equal((await send(longer)).code, 507);
+      assert.equal(await says(), 'said after.');
+      // Only the member's own next try takes back that its page waits.
+      limit();
+      assert.equal((await send(longer)).code, 200);
+      assert.equal(await says(), 'said at greater length');
     });
 
     it('it says so beside its root for as long as something waits', async () => {
-      const root = async () => {
-        const res = fakeRes();
-        await door.handler('get', '/merkle')({ query: { spaceId: FULL }, params: {}, headers: {}, authToken: ADMIN_TOKEN, get: () => undefined }, res);
-        return [res.code, res.body?.heldForRoom === true];
-      };
       await door.seedPeerRecords(FULL, 'facts', [theirs(FULL, 'late', 5)]);
       limit(ONE_BYTE);
       await cycle();
-      assert.deepEqual(await root(), [200, true]);
+      assert.equal(await saysItWaits(), true);
       limit();
       await cycle();
       assert.deepEqual(await stored(FULL), ['late']);
-      assert.deepEqual(await root(), [200, false]);
+      assert.equal(await saysItWaits(), false);
+    });
+
+    it('the repair read of the file records waits like every other page, and is told', async () => {
+      await door.seedPeerRecords(FULL, 'filemeta', [build.filemeta(FULL, 'lost.md', 5, { author: PEER_AUTHOR, sizeBytes: 11, sha256: 'a'.repeat(64) })]);
+      assertCounted(await cycle(), WENT_WELL);
+      // Behind the mark of the ordinary pull now: only the repair read brings it again.
+      assert.equal((await door.coll(FULL, 'files').deleteOne({ _id: 'lost.md' })).deletedCount, 1, 'fixture: the record did not arrive');
+      door.member().fileMetaRereadAt = { [FULL]: '1:0' };
+      limit(ONE_BYTE);
+      assertCounted(await cycle(), WAITED);
+      assert.deepEqual(await heldAs(), ['here: filemeta']);
+      limit();
+      assertCounted(await cycle(), WENT_WELL);
+      assert.equal(await door.coll(FULL, 'files').countDocuments({ _id: 'lost.md' }), 1);
     });
 
     it('it does not keep the turn for a full re-read from the other space', async () => {
@@ -163,15 +213,16 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
 
   describe('while the member has no room', () => {
     it('it is sent its deletions, the page waits, and is sent again', async () => {
-      await door.push('/batch-upsert', { facts: [ours(FULL, 'waits', 3)] }, { spaceId: FULL, networkId: door.NET, token: ADMIN_TOKEN });
+      await offerOurs();
       // As a local delete leaves it: only what was deleted here is sent on.
       await seedRows(door, FULL, 'tombstones', [positionedTombstone(FULL, 'gone', 'fact', 4, { instanceId: door.instanceId, issuedHere: true })]);
       const mark = readMark(door, 'pushed', FULL);
-      door.state.batchUpsert = (key) => (key === 'facts' ? { status: 507, body: NO_ROOM } : undefined);
+      door.state.batchUpsert = noRoomForFacts;
       assertCounted(await cycle(), WAITED);
       assert.ok(door.state.batchRequests.some(b => b.ids.includes('waits')), 'control: the page was never offered');
       assert.ok(door.state.received.some(t => t._id === 'gone'), 'the deletion was not sent');
       assert.equal(readMark(door, 'pushed', FULL), mark, 'the mark moved past a page the member did not take');
+      assert.deepEqual(await heldAs(), ['there: facts']);
       door.state.batchUpsert = null;
       assertCounted(await cycle(), WENT_WELL);
       assert.ok(door.state.pushedRecords.some(r => r._id === 'waits'));
@@ -191,15 +242,48 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.deepEqual(new Set(door.state.fileUploads.map(u => u.path)), new Set([...LARGE, 'tiny.bin']));
     });
 
-    it('a difference between the roots is a possible loss only while it does not say that it waits for room', async () => {
+    it('a difference between the roots is a possible loss only while nothing is known to wait for room, on either side', async () => {
       const divergence = async (more) => {
         door.config().networks.find(n => n.id === door.NET).merkle = true;
         door.state.merkle = (req, res) => { res.json({ root: 'another-root', leafCount: 3, ...more }); };
         const { lines, failures } = await cycle();
-        return { failures, said: lines.some(l => l.includes('MERKLE_DIVERGENCE')) };
+        // Of the full space only: the other one differs too, has nothing that waits, and is rightly told.
+        return { failures, said: lines.some(l => l.includes('MERKLE_DIVERGENCE') && l.includes(FULL)) };
       };
-      assert.deepEqual(await divergence({ heldForRoom: true }), { failures: 0, said: false });
-      assert.deepEqual(await divergence({}), { failures: 0, said: true }, 'control: a difference is never told');
+      const quiet = { failures: 0, said: false }, told = { failures: 0, said: true };
+      assert.deepEqual(await divergence({ heldForRoom: true }), quiet);
+      assert.deepEqual(await divergence({}), told, 'control: a difference is never told');
+      // A member that does not say it: an older one, or one that has not heard yet what waits here.
+      await offerOurs();
+      door.state.batchUpsert = noRoomForFacts;
+      assert.deepEqual(await divergence({}), quiet, 'what the member refused for room is told as lost');
+      door.state.batchUpsert = null;
+      assert.deepEqual(await divergence({}), told);
+      await door.seedPeerRecords(FULL, 'facts', [theirs(FULL, 'late', 5)]);
+      limit(ONE_BYTE);
+      assert.deepEqual(await divergence({}), quiet, 'what waits here is told as lost');
     });
+  });
+
+  it('while neither side has room the space is listed with both, and the event of the cycle names it once and is not raised again', async () => {
+    const rig = await captureWebhooks({ dispatcher: await import('../../server/dist/webhooks/dispatcher.js'), store: await import('../../server/dist/webhooks/store.js') });
+    try {
+      /** One cycle, and the events it raised about the network. */
+      const eventsOf = async (wanted) => {
+        const before = rig.bodies.length;
+        assertCounted(await cycle(), wanted);
+        await rig.settle(FREE);
+        return rig.bodies.slice(before).filter(b => b.event.startsWith('sync.cycle.'));
+      };
+      await eventsOf(WENT_WELL);
+      await offerOurs();
+      door.state.batchUpsert = noRoomForFacts;
+      await door.seedPeerRecords(FULL, 'facts', [theirs(FULL, 'late', 5)]);
+      limit(ONE_BYTE);
+      const events = await eventsOf(WAITED);
+      assert.deepEqual(await heldAs(), ['here: facts', 'there: facts']);
+      assert.deepEqual(events.map(e => [e.event, e.entry.held]), [['sync.cycle.partial', [{ spaceId: FULL, members: [PEER] }]]]);
+      assert.deepEqual(await eventsOf(WAITED), [], 'the event is raised in every cycle for as long as the space is full');
+    } finally { await rig.stop(); }
   });
 });

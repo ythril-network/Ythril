@@ -41,7 +41,7 @@ with the refused write. An MCP tool answers the same fields in the `structuredCo
 - **A write that makes nothing bigger is never refused**, however full the space is: a delete, a shorter text, a smaller file, and a merge unless a
   value given for it is longer than what both records held. After a delete the next write is judged by a new measurement, so the room is there at once.
 - **A document is asked for twice**: when it is stored, and once it is read, for its passages, converted text and images. When those have no room, the file
-  stays and is not processed ([conversion](05a-conversion-pipeline.md)).
+  stays and is not processed ([conversion](05a-conversion-pipeline.md)). One that is processed again keeps the passages it had.
 - **What a network brings waits when there is no room for it.** Nothing is lost and no member counts as failing: it is offered again on every sync cycle,
   and deletions still arrive ([Sync API](09-sync-api.md#no-room-for-what-arrives)).
 - **Four operations end whatever the space holds**, because half of one is worse than a space over its limit: the restore of a backup, an
@@ -59,8 +59,9 @@ A write that made something bigger while a limit is nearly used up carries two m
   "storageWarningText": "Space 'research' has used 92 % of its storage limit: 1.84 of 2 GiB." }
 ```
 
-`storageWarningText` has a sentence for each such limit. On MCP the two stand in `structuredContent`, and the text of the result ends with the same
-sentences after `⚠️ Storage warning:`. A write that makes nothing bigger carries neither field, and neither does the answer to a peer's token. Setting a space's `maxGiB` answers with them when the
+`storageWarningText` has a sentence for each such limit, by a figure that is at most five minutes old. On MCP the two stand in `structuredContent`, and
+`content` ends with an item of its own that says the same after `⚠️ Storage warning:`. A write that makes nothing bigger carries neither field, and neither
+does the answer to a peer's token. A dry run is refused as its write would be, and that refusal is in no log line and no metric. Setting a space's `maxGiB` answers with them when the
 space holds as much already, and turning on RDF for a space with a limit answers that its index takes room. **Changed in 7.0**: only a new fact and an
 upload carried `storageWarning`, only for a soft limit, and `write_file` named the sentence `warning`.
 

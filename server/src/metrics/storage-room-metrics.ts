@@ -3,8 +3,8 @@
  *
  * ## What it prevents
  *
- * - **A scrape that measures.** Both are read from what the question for room keeps (`quota/space-room.ts`): a space nobody has written to since the start
- *   shows the figure measured then, and a scrape asks neither the disk nor the store.
+ * - **A scrape that waits for a measurement.** Both are read from what the question for room keeps (`quota/space-room.ts`). A figure of more than an hour
+ *   is measured again behind the scrape, for the next one: a space nobody writes to would show for ever what it held at the last write.
  * - **A share of a limit that is gone.** A space without a limit has no series, and one whose limit was taken away loses it: 0 would read as "empty".
  *
  * `space` is a label whose values an administrator sets, one for each space with a limit. Every value of `limit` is declared at 0.

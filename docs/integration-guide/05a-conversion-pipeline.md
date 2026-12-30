@@ -217,6 +217,8 @@ Conversion input is size-bounded: documents over `maxDocumentConversionBytes` in
 
 How much a document holds is known only once it is read. When a [storage limit](17-quotas-pagination-oidc.md#storage-quotas) has no room for its passages, its converted text and its images, none of them is stored: the file stays, its job ends at once with `embeddingStatus: "failed"`, and the job's error names the limit. Make room, then process the file again (`retry_embed_file`).
 
+**A document that is processed again keeps what was made of it until it has been read and the new result has room**, as long as its bytes are the same: a run that finds no room, or that cannot read the document this time, takes no passage, converted text or image away. After that the old passages are gone, and the new ones are found once their vectors are computed. What was made of other bytes is removed before the run begins.
+
 Setting `CONVERSION_SIDECAR_URL=""` only disables the **sidecar-backed** formats: in-process formats (HTML/Markdown/plain text) still convert, but PDF/DOCX/EPUB uploads then fail with `conversionError: sidecar_down` (`embeddingStatus: failed`). There is no global "text bypass" — to skip conversion for a specific upload, send it with `inputFormat=text`.
 
 #### Page-render sidecar (`doc-render`)

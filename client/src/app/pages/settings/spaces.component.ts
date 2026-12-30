@@ -14,7 +14,7 @@ import { PhIconComponent } from '../../shared/ph-icon.component';
 import { StatusPillComponent } from '../../shared/status-pill.component';
 import { actKindKey, actStateVariant } from '../../core/space-act-view';
 import { SummaryStripComponent, type SummaryItem } from '../../shared/summary-strip.component';
-import { SpaceStorageDetailComponent } from '../../shared/space-storage-detail.component';
+import { SpaceStorageDetailComponent, isAtLeast } from '../../shared/space-storage-detail.component';
 import { SpaceSettingsState } from './space-settings-state.service';
 import { SpacesStore } from './spaces-store.service';
 import { SPACE_DIALOG_STYLES } from './space-dialog.styles';
@@ -280,10 +280,12 @@ export class SpacesComponent implements OnInit {
   storageInfo(s: Space): { pct: number; label: string; cls: string } {
     const used = s.usageGiB ?? 0;
     const max  = s.maxGiB;
-    if (!max && !used) return { pct: 0, label: '—', cls: 'ok' };
-    if (!max)          return { pct: 0, label: this.fmtGiB(used), cls: 'ok' };
+    const atLeast = isAtLeast(s);
+    if (!max && !used && !atLeast) return { pct: 0, label: '—', cls: 'ok' };
+    const size = `${atLeast ? '≥ ' : ''}${this.fmtGiB(used)}`;
+    if (!max) return { pct: 0, label: size, cls: 'ok' };
     const pct = Math.min(100, Math.round(used / max * 100));
-    return { pct, label: `${this.fmtGiB(used)} / ${max} GiB`, cls: pct > 90 ? 'danger' : pct > 70 ? 'warn' : 'ok' };
+    return { pct, label: `${size} / ${max} GiB`, cls: pct > 90 ? 'danger' : pct > 70 ? 'warn' : 'ok' };
   }
 
   fmtGiB(gib: number): string {

@@ -1,6 +1,6 @@
 /**
- * A text run clears EVERY derived row of its file at its start, under its own claim and in chunks, and stops the instant the claim is lost
- * (bundle-236, Q-698, DESIGN v3 C3 and C16).
+ * A text run clears EVERY derived row of its file before it stores its own, under its own claim and in chunks, and stops the instant the claim is lost
+ * (bundle-236, Q-698, DESIGN v3 C3 and C16). When in the run that is: `a-text-whose-parts-do-not-fit-is-kept-and-not-processed-db.test.js`.
  *
  * ## The defect that bought it
  *

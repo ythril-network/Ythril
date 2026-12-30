@@ -460,7 +460,7 @@ spacesRouter.put('/:id/schema', globalRateLimit, requireSpaceAuthMfaScoped('id')
   };
   // Room for the schema and that file (Q-981, Q-982): one stored document and the storage limits, asked before the file is written, and before the price:
   // the allowance is spent last, after every refusal of the call (final review, N8).
-  const room = await schemaRoomRefusal(id, space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] }, Buffer.byteLength(backup() ?? ''));
+  const room = await schemaRoomRefusal(id, space.meta, { ...space.meta, typeSchemas: parsed.data.typeSchemas as SpaceMeta['typeSchemas'] }, { backup: Buffer.byteLength(backup() ?? '') });
   if (room) {
     res.status(room.status).json(room.body);
     return;

@@ -861,17 +861,18 @@ export async function getEmbedJobCounts(
  * the jobs page, a reindex's progress), and the `ythril_embed_jobs{lane,status}` gauge reads it per space, so every surface counts one way.
  *
  * A job with no priority, or one outside the lanes, counts as `write`, the lane the claim takes it in (`embedLaneOf`). A missing collection
- * reports all-zero. One aggregation, so the numbers describe one instant. `only.rebuild` counts a reindex's jobs only.
+ * reports all-zero. One aggregation, so the numbers describe one instant. `only.rebuild` counts a reindex's jobs only; `maxTimeMS` is for a caller
+ * somebody waits for: past it the store ends the count, and this throws.
  */
 export async function countEmbedJobsByLane(
   spaceId: string,
-  only: { rebuild?: true } = {},
+  { maxTimeMS, ...only }: { rebuild?: true; maxTimeMS?: number } = {},
 ): Promise<EmbedLaneCounts> {
   const rows = await jobs(spaceId)
     .aggregate([
       ...(only.rebuild ? [{ $match: { rebuild: true } }] : []),
       { $group: { _id: { status: '$status', priority: '$priority' }, n: { $sum: 1 } } },
-    ])
+    ], maxTimeMS === undefined ? {} : { maxTimeMS })
     .toArray() as Array<{ _id: { status?: unknown; priority?: unknown }; n: number }>;
   const out = Object.fromEntries(EMBED_LANE_NAMES.map(lane => [lane, zeroEmbedJobCounts()])) as EmbedLaneCounts;
   for (const r of rows) {

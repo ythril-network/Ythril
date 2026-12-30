@@ -133,7 +133,7 @@ export async function pullFamily(o: {
     // A transfer that stopped has more to give, so it caps the mark AND keeps making progress next cycle.
     stopped: (why, heldAt) => log.warn(peerText(truncationWarn(`Pull ${key} from`, member.label ?? '', spaceId, why, heldAt))),
   });
-  noteTransfer({ spaceId, memberId: member.instanceId, side: 'here', what: key }, outcome);
+  noteTransfer({ spaceId, memberId: member.instanceId, side: 'here', door: 'pull', what: key }, outcome);
   return { count, converged, refused, recorded, ...(behind ? { behind } : {}), ...outcome };
 }
 

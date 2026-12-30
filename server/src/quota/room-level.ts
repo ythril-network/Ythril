@@ -11,7 +11,7 @@
  * - **Good news nobody waited for.** That there is room again is said only after a refusal.
  * - **One large file that makes a half empty space "full".** It is refused, and the space goes on taking what fits.
  *
- * It measures nothing and keeps no figure: `quota/space-room.ts` hands in what is used.
+ * It measures nothing and keeps no figure: `quota/space-room.ts` hands in what is used, and sees to it that this is new enough to be told.
  */
 import { log, peerText } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
@@ -27,6 +27,10 @@ const NEARLY_FULL = 0.9;
 /** The share below which it no longer does. */
 const ROOM_AGAIN_BELOW = 0.85;
 
+/** From where on something is told of these limits: a hard one that is nearly used up, a soft one that is reached. */
+export const toldFrom = (limits: readonly RoomLimit[], soft: readonly RoomLimit[]): RoomLimit[] => (
+  [...limits.map(({ name, bytes }) => ({ name, bytes: bytes * NEARLY_FULL })), ...soft]);
+
 /** The part of a limit that is used: 1 is all of it. A limit of nothing is always used up. */
 export const shareOf = (used: number, limit: number): number => (limit > 0 ? used / limit : 1);
 
@@ -40,18 +44,18 @@ type RoomNews = 'near' | 'full' | 'large' | 'room';
 class RoomLevel {
   private state: 'roomy' | 'near' | 'full' = 'roomy';
 
-  /** What is new since the last call, now that `share` of the limit is used and a write was `refused` or passed. */
-  next(share: number, refused: boolean): RoomNews | undefined {
+  /** What is new since the last call, in the order it is said, now that `share` of the limit is used and a write was `refused` or passed. */
+  next(share: number, refused: boolean): RoomNews[] {
     const was = this.state;
-    if (share < NEARLY_FULL) {
-      if (refused) return was === 'full' ? undefined : 'large';
-      if (share >= ROOM_AGAIN_BELOW) return undefined;
-      this.state = 'roomy';
-      return was === 'full' ? 'room' : undefined;
+    if (share >= NEARLY_FULL) {
+      if (was === 'full' || (was === 'near' && !refused)) return [];
+      this.state = refused ? 'full' : 'near';
+      return [this.state];
     }
-    if (was === 'full' || (was === 'near' && !refused)) return undefined;
-    this.state = refused ? 'full' : 'near';
-    return this.state;
+    const large: RoomNews[] = refused ? ['large'] : [];
+    if (share >= ROOM_AGAIN_BELOW) return was === 'full' ? [] : large;
+    this.state = 'roomy';
+    return was === 'full' ? ['room', ...large] : large;
   }
 }
 
@@ -87,12 +91,13 @@ export class LimitWatch {
       if (used === undefined) continue;
       const refused = refusal?.area === limit.name ? refusal : undefined;
       const share = shareOf(used, limit.bytes);
-      switch (this.levelOf(limit.name).next(share, refused !== undefined)) {
-        case 'near': log.warn(usedSentence(this.who, limit, used)); break;
-        case 'full': log.warn(`A write was refused, and further ones are not logged until there is room again: ${peerText(refused?.message)}`); break;
-        case 'large': largeSaid(`${this.who} ${limit.name}`, () => log.warn(`A write was refused: ${peerText(refused?.message)}`)); break;
-        case 'room': log.info(`${this.who} has room again: ${percentOf(share)} % of its ${limitWords('storage', limit.name)} is used.`); break;
-        case undefined: break;
+      for (const news of this.levelOf(limit.name).next(share, refused !== undefined)) {
+        switch (news) {
+          case 'near': log.warn(usedSentence(this.who, limit, used)); break;
+          case 'full': log.warn(`A write was refused, and further ones are not logged until there is room again: ${peerText(refused?.message)}`); break;
+          case 'large': largeSaid(`${this.who} ${limit.name}`, () => log.warn(`A write was refused: ${peerText(refused?.message)}`)); break;
+          case 'room': log.info(`${this.who} has room again: ${percentOf(share)} % of its ${limitWords('storage', limit.name)} is used.`); break;
+        }
       }
     }
   }

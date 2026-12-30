@@ -5,8 +5,8 @@
  *
  * - **One request at a time works on an upload,** from storing its range to the end of the request that got the last one and puts the file together.
  *   The turn is taken when the body of the range is here, so a slow sender holds up nobody.
- * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room once, before its first range is staged; when
- *   nothing of it is staged it is promised nothing.
+ * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room once, before its first range is staged, and
+ *   again for the rest when another limit stands than then; when nothing of it is staged it is promised nothing.
  *
  * ## What they prevent
  *
@@ -17,7 +17,8 @@
  * - **A file that is put together while another sender changes its ranges,** and one that two requests put together.
  * - **A range that was answered as staged and is gone.** Whoever cleans up asks here first ({@link UploadRooms.whenIdle}).
  * - **Room that is promised to nobody.** Every way in which the ranges go ends in giving it back: the end of the upload, a discard, a cleaning, and
- *   for a wipe, which knows nothing of uploads, the next look of the cleaning.
+ *   for a wipe, which knows nothing of uploads, the next look of the cleaning. A range whose sender left while it waited is not staged, since it would
+ *   begin an upload that nobody goes on with.
  *
  * ## Who waits for whom
  *
@@ -46,8 +47,15 @@ const comesTooLate = (path: string): RecordWriteRaceLost => new RecordWriteRaceL
 
 export interface UploadName { readonly id: string; readonly spaceId: string }
 
-/** An upload as the sender of a range describes it. `growth` is what the whole file brings; it is asked for only where the upload has no room yet. */
-export interface UploadToStage extends UploadName { readonly path: string; readonly total: number; readonly growth: () => Growth }
+/** An upload as the sender of a range describes it. */
+export interface UploadToStage extends UploadName {
+  readonly path: string;
+  readonly total: number;
+  /** What the whole file brings; asked for only where there is a limit and the upload has no room yet. */
+  readonly growth: () => Growth | Promise<Growth>;
+  /** Is the sender gone, so that nobody hears an answer? Asked of a range that had to wait. */
+  readonly hasLeft: () => boolean;
+}
 
 /** An upload whose ranges all came, in the hands of the one request that puts it together. The turn is that request's until it calls `end` or `cancel`. */
 export interface CompleteUpload extends RoomHold {
@@ -59,14 +67,18 @@ export interface CompleteUpload extends RoomHold {
 export type StoredRange = { received: number; complete: false } | { received: number; complete: true; room: CompleteUpload };
 
 export interface UploadRoomDeps {
-  readonly hold: (spaceId: string, growth: () => Growth) => Promise<RoomHold>;
+  readonly hold: (spaceId: string, growth: () => Growth | Promise<Growth>) => Promise<RoomHold>;
+  /** What a hold in the space counts in now (`countedIn`, `quota/space-room.ts`). */
+  readonly countedIn: (spaceId: string) => readonly object[];
   /** The bytes staged of an upload now: 0 where it has no folder. */
   readonly stagedBytes: (upload: UploadName) => Promise<number>;
   readonly removeStaged: (upload: UploadName) => Promise<void>;
 }
 
-/** An upload that is promised room. `staged`: the bytes of its ranges that are taken out of the hold. */
-interface PromisedUpload extends UploadName { readonly hold: RoomHold; staged: number }
+/** An upload that is promised room, and what that counts in. `staged`: the bytes of its ranges that are taken out of the hold. */
+interface PromisedUpload extends UploadName { readonly hold: RoomHold; readonly countsIn: readonly object[]; staged: number }
+
+const areSame = (a: readonly object[], b: readonly object[]): boolean => a.length === b.length && a.every((one, i) => one === b[i]);
 
 export class UploadRooms {
   private readonly uploads = new Map<string, PromisedUpload>();
@@ -80,7 +92,8 @@ export class UploadRooms {
    * Stage one range of an upload with `stage`, once there is room for the whole of it.
    *
    * @throws QuotaError when there is no room. What was staged of the upload before goes too, since nothing can complete it.
-   * @throws RecordWriteRaceLost when other requests worked on the upload for longer than this one waits, and at once when enough of them wait already.
+   * @throws RecordWriteRaceLost when other requests worked on the upload for longer than this one waits, at once when enough of them wait already, and to a
+   *   sender that left meanwhile.
    */
   async storeRange(sent: UploadToStage, stage: () => Promise<void>): Promise<StoredRange> {
     const leave = await this.takeTurn(sent);
@@ -133,7 +146,7 @@ export class UploadRooms {
     return [...this.uploads.values()];
   }
 
-  private async takeTurn({ id, path }: UploadToStage): Promise<() => void> {
+  private async takeTurn({ id, path, hasLeft }: UploadToStage): Promise<() => void> {
     const ahead = this.waiting.get(id) ?? 0;
     if (this.turns.isHeld(id) && ahead >= WAITING_AT_MOST) throw comesTooLate(path);
     this.waiting.set(id, ahead + 1);
@@ -141,7 +154,7 @@ export class UploadRooms {
       const until = Date.now() + TURN_WAIT_MS;
       while (this.turns.isHeld(id)) {
         const waited = await settledWithin(this.turns.idle(id), until - Date.now());
-        if (!waited.finished) throw comesTooLate(path);
+        if (!waited.finished || hasLeft()) throw comesTooLate(path);
       }
       return await this.turns.take(id);
     } finally {
@@ -175,13 +188,17 @@ export class UploadRooms {
   }
 
   private async promise({ id, spaceId, growth }: UploadToStage, staged: number): Promise<PromisedUpload> {
+    const countsIn = this.deps.countedIn(spaceId);
     const known = this.uploads.get(id);
-    if (!known) {
-      const hold = await this.deps.hold(spaceId, () => {
-        const whole = growth();
+    if (!known || !areSame(known.countsIn, countsIn)) {
+      // A limit that was set since would never hear of it.
+      known?.hold.cancel();
+      this.uploads.delete(id);
+      const hold = await this.deps.hold(spaceId, async () => {
+        const whole = await growth();
         return { ...whole, files: (whole.files ?? 0) - staged };
       });
-      const upload: PromisedUpload = { id, spaceId, hold, staged };
+      const upload: PromisedUpload = { id, spaceId, hold, countsIn, staged };
       this.uploads.set(id, upload);
       return upload;
     }

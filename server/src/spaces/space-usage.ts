@@ -77,8 +77,8 @@ const usageOf = ({ files, uploads, records, pending }: Parts, incomplete: string
 /**
  * What each requested space holds, one entry per id. The files come from the instance's usage measurement (`quota/quota.ts`): ONE pooled walk
  * of the files tree split by space folder, reused while younger than {@link LISTING_USAGE_MAX_AGE_MS} (bundle-29, Q-106), else a walk of the files
- * tree alone, kept for the next listing. The rest of a space ({@link restOf}) is kept as long. An act that frees space (`invalidateUsageCache`)
- * makes the next listing measure again.
+ * tree alone, kept for the next listing. The rest of a space ({@link restOf}) is kept as long. An act that takes files away or to another place
+ * (`invalidateUsageCache`) makes the next listing measure again; of a deleted record it knows when what is kept has aged.
  *
  * A space without a folder uses no files: a complete zero. A path the walk could not read outside every space folder (the files root
  * itself) makes every space's figure a floor. A walk that THROWS outright — as opposed to reading part of its subject — is
@@ -127,20 +127,26 @@ function failedUsage(spaceIds: readonly string[], err: unknown): Map<string, Spa
 
 /** How many spaces are measured at once. Each asks the store for the size of every one of its collections. */
 const SPACES_AT_ONCE = 4;
-/** The longest a list waits for what its spaces hold beside their files. The list is what a page begins with, so a store that hangs must not hold it. */
+/**
+ * The longest a list waits for what its spaces hold beside their files. The list is what a page begins with, so a store that hangs must not hold it. A
+ * measurement that has run as long hangs: no list waits for it again.
+ */
 const LISTING_WAIT_MS = 5_000;
+/** The age from which a measurement that hangs is given up: the next list begins a new one. */
+const GIVEN_UP_AFTER_MS = 60_000;
 
 /** Each space's figure from one walk split by space folder and what the space holds beside its files. */
 async function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[]): Promise<Map<string, SpaceUsage>> {
   dropStaleRests();
   const came = new Map<string, Rest>();
-  await settledWithin(mapLimit(spaceIds, SPACES_AT_ONCE, async (id) => { came.set(id, await restOf(id)); }), LISTING_WAIT_MS);
+  const asked = spaceIds.filter(id => !hangs(rests.get(id)));
+  await settledWithin(mapLimit(asked, SPACES_AT_ONCE, async (id) => { came.set(id, await restOf(id)); }), LISTING_WAIT_MS);
   return new Map(spaceIds.map((id): [string, SpaceUsage] => {
     const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
     const { uploads, stored } = came.get(id) ?? NOT_IN_TIME;
     return [id, usageOf({ files: own.bytes, uploads: uploads.bytes, records: stored?.records ?? 0, pending: stored?.pending ?? 0 }, [
       ...unreadPaths([...measured.unreadableOutside, ...own.unreadable, ...uploads.unreadable]),
-      ...(stored ? [] : [came.has(id) ? 'records: the database did not say how much it holds' : 'records and uploads: not measured in time']),
+      ...(stored?.incomplete ?? [came.has(id) ? 'records: the database did not say how much it holds' : 'records and uploads: not measured in time']),
     ])];
   }));
 }
@@ -148,16 +154,19 @@ async function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[])
 /** What a space holds beside its files; without `stored` the store did not answer. */
 interface Rest { readonly uploads: DirSize; readonly stored: Awaited<ReturnType<typeof measureStoredPart>> | undefined }
 const NOT_IN_TIME: Rest = { uploads: { bytes: 0, unreadable: [] }, stored: undefined };
-/** `at` is when it came back; one that still runs has none and is shared by every listing that needs it. */
-interface KeptRest { readonly rest: Promise<Rest>; readonly begunUnder: number; at: number | undefined }
+/** `since` is when it began, `at` when it came back; one that still runs has no `at` and is shared by every listing that needs it. */
+interface KeptRest { readonly rest: Promise<Rest>; readonly begunUnder: number; readonly since: number; at: number | undefined }
 
 const rests = new Map<string, KeptRest>();
 /** Runs a measurement outside the listing that needs it first: others share it, so it must not end with that request or be written into its log lines. */
 const outsideEveryRequest = AsyncLocalStorage.snapshot();
 const storeSilent = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
-const isFresh = ({ begunUnder, at }: KeptRest): boolean =>
-  begunUnder === usageInvalidations() && (at === undefined || Date.now() - at < LISTING_USAGE_MAX_AGE_MS);
+const isFresh = ({ begunUnder, since, at }: KeptRest): boolean => (
+  begunUnder === usageInvalidations() && (at === undefined ? Date.now() - since < GIVEN_UP_AFTER_MS : Date.now() - at < LISTING_USAGE_MAX_AGE_MS));
+
+/** Does it run for so long that a list has waited for it in vain, or could have? */
+const hangs = (kept: KeptRest | undefined): boolean => kept !== undefined && kept.at === undefined && Date.now() - kept.since >= LISTING_WAIT_MS;
 
 /** A space that is gone, or that nobody lists any more, leaves no entry behind. */
 function dropStaleRests(): void {
@@ -178,7 +187,7 @@ function restOf(spaceId: string): Promise<Rest> {
     return rest;
   };
   const kept: KeptRest = {
-    begunUnder: usageInvalidations(), rest: trackInBackground('storage-measurement', spaceId, outsideEveryRequest(measure)), at: undefined,
+    begunUnder: usageInvalidations(), since: Date.now(), rest: trackInBackground('storage-measurement', spaceId, outsideEveryRequest(measure)), at: undefined,
   };
   rests.set(spaceId, kept);
   return kept.rest;

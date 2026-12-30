@@ -418,7 +418,8 @@ export async function upsertDerivedFileRow(spaceId: string, claim: JobClaim, doc
  * a run with no known hash) counts as the same bytes and stays, and a claim with no `sourceSha256` (an extracted image's job) clears nothing: with no
  * hash to compare there is nothing to call different. A same-bytes re-run (a deferred job's faces-only run) keeps its caption, as it always has.
  * Only the rows whose `parentFileId` is the file are read: a media file's derived rows are one level deep. A text run clears EVERY derived row of its
- * file instead (`deleteConversionArtifactsUnderClaim`), because a conversion's rows are not the same set twice.
+ * file instead (`deleteConversionArtifactsUnderClaim`), because a conversion's rows are not the same set twice: at its start when they are of other bytes,
+ * else when it has something to put in their place ({@link isMadeOfTheseBytes}).
  */
 export async function clearRowsOfOtherBytes(spaceId: string, claim: JobClaim, fileId: string): Promise<number> {
   const bytes = claim.sourceSha256;
@@ -435,6 +436,20 @@ export async function clearRowsOfOtherBytes(spaceId: string, claim: JobClaim, fi
     await retireEmbedWorkOfRemovedRows(spaceId, { ids });
     cleared += ids.length;
   }
+}
+
+/**
+ * Was all that is derived from `fileId` made of the very bytes the run reads, and is there something? By the stamp {@link clearRowsOfOtherBytes} reads. A row
+ * without one counts as made of other bytes here, and so does everything for a claim with no hash: what is answered as the file's own stays searchable while
+ * the run reads the file, and after that when it cannot be read or has no room, so it must not be the text of a file that was replaced.
+ */
+export async function isMadeOfTheseBytes(spaceId: string, claim: JobClaim, fileId: string): Promise<boolean> {
+  const bytes = claim.sourceSha256;
+  if (!bytes) return false;
+  const files = col<FileMetaDoc>(spaceCollection(spaceId, 'files'));
+  const isThereOne = async (sourceSha256: unknown): Promise<boolean> => (
+    await files.countDocuments(asFilter<FileMetaDoc>({ parentFileId: fileId, sourceSha256 } as never), { limit: 1 }) === 1);
+  return await isThereOne(bytes) && !await isThereOne({ $ne: bytes });
 }
 
 /**

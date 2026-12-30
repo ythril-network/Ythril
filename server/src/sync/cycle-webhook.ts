@@ -90,6 +90,13 @@ function repeatsDeclines(c: FinishedCycle): boolean {
   return repeated;
 }
 
+/** Each held space once, with every member it is held with: the event names no reason, so two entries of one space would read as a repetition. */
+function heldOnce(held: readonly SpaceMembers[]): { spaceId: string; members: string[] }[] {
+  const members = new Map<string, Set<string>>();
+  for (const h of held) members.set(h.spaceId, new Set([...(members.get(h.spaceId) ?? []), ...h.members]));
+  return [...members].map(([spaceId, of]) => ({ spaceId, members: [...of] }));
+}
+
 /** Raise the cycle's event, if its verdict has one and it says something new, each member's reason one of `reasons`. Never throws and never waits. */
 export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string, string>>): void {
   const event = cycleWebhookEvent(c.verdict);
@@ -105,7 +112,7 @@ export function announceCycle(c: FinishedCycle, reasons: Readonly<Record<string,
       pushed: c.pushed,
       members: c.members.map(m => ({ instanceId: eventText(m.instanceId), label: eventText(m.label), outcome: m.outcome, reason: fixedReason(m, reasons) })),
       errorCount: c.errorCount,
-      ...(c.held && c.held.length > 0 ? { held: c.held.map(h => ({ spaceId: h.spaceId, members: [...h.members] })) } : {}),
+      ...(c.held && c.held.length > 0 ? { held: heldOnce(c.held) } : {}),
       ...(c.declined && c.declined.length > 0 ? { declined: c.declined.map(d => ({ spaceId: d.spaceId, members: [...d.members], ...(d.reasons ? { reasons: { ...d.reasons } } : {}) })) } : {}),
     }),
   });

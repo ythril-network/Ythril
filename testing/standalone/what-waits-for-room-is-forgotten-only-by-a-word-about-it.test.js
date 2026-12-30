@@ -12,6 +12,8 @@
  * - `sync/waits-for-room.ts`: a refusal for room notes the transfer, a transfer that ended or reached the bound of its cycle takes it back, and one that
  *   broke off for another reason changes nothing. A word nobody repeats counts for a day.
  * - A file pushed here takes back the refusal of one before it only when it is as large.
+ * - What is pushed here and what is fetched from here are two transfers. A small page a member sends finds room where the page this instance asked it for
+ *   had none, and says nothing about that one.
  * - `sync/files-without-room.ts`: after a refusal files of at most half the size are offered. How many wait is said once per window, and again after all
  *   of them went over. What is no answer to the question for room is thrown on.
  *
@@ -37,8 +39,8 @@ const MEMBER = 'peer-1', OTHER = 'peer-2';
 describe('what waits for room is known by the last word of each transfer', () => {
   it('a refusal is known on its own side only, with its member, until the same transfer is taken', () => {
     const spaceId = freshSpace();
-    const facts = { spaceId, memberId: MEMBER, side: 'here', what: 'facts' };
-    const pushed = { spaceId, memberId: OTHER, side: 'there', what: 'facts' };
+    const facts = { spaceId, memberId: MEMBER, side: 'here', door: 'pull', what: 'facts' };
+    const pushed = { spaceId, memberId: OTHER, side: 'there', door: 'push', what: 'facts' };
     const seen = () => [waits.waitsHere(spaceId), waits.waitsWith(spaceId, MEMBER), waits.waitsWith(spaceId, OTHER)];
     assert.deepEqual(seen(), [false, false, false]);
     waits.noteRoom(pushed, true);
@@ -52,7 +54,7 @@ describe('what waits for room is known by the last word of each transfer', () =>
 
   it('a word nobody repeats counts for a day', () => {
     const spaceId = freshSpace();
-    waits.noteRoom({ spaceId, memberId: MEMBER, side: 'here', what: 'facts' }, true, 1_000);
+    waits.noteRoom({ spaceId, memberId: MEMBER, side: 'here', door: 'pull', what: 'facts' }, true, 1_000);
     assert.equal(waits.waitsHere(spaceId, 1_000 + waits.COUNTS_FOR_MS - 1), true);
     assert.equal(waits.waitsHere(spaceId, 1_000 + waits.COUNTS_FOR_MS), false);
   });
@@ -66,7 +68,7 @@ describe('what waits for room is known by the last word of each transfer', () =>
   ]) {
     it(`a transfer that ${how} ${waiting ? 'leaves it waiting' : 'takes it back'}`, () => {
       const spaceId = freshSpace();
-      const transfer = { spaceId, memberId: MEMBER, side: 'here', what: 'facts' };
+      const transfer = { spaceId, memberId: MEMBER, side: 'here', door: 'pull', what: 'facts' };
       waits.noteTransfer(transfer, { truncated: true, stoppedBy: 'room' });
       waits.noteTransfer(transfer, outcome);
       assert.equal(waits.waitsHere(spaceId), waiting);
@@ -80,6 +82,31 @@ describe('what waits for room is known by the last word of each transfer', () =>
     assert.equal(waits.waitsHere(spaceId), true, 'a small file that found room says that the large one has some');
     waits.notePushedFile(spaceId, MEMBER, 100, false);
     assert.equal(waits.waitsHere(spaceId), false);
+  });
+
+  it('what a member sends here and finds room says nothing about what this instance asked it for and had no room for', () => {
+    const pages = freshSpace(), bytes = freshSpace();
+    const facts = { spaceId: pages, memberId: MEMBER, side: 'here', what: 'facts' };
+    waits.noteRoom({ ...facts, door: 'pull' }, true);
+    waits.noteRoom({ ...facts, door: 'push' }, false);
+    assert.equal(waits.waitsHere(pages), true, 'a page that was sent here takes back the refusal of one that was fetched');
+    const leg = new files.FilesWithoutRoom(bytes, { instanceId: MEMBER, label: 'The member' });
+    leg.here(new QuotaError('files', 2, 1));
+    leg.ended('here', true);
+    waits.notePushedFile(bytes, MEMBER, 1_000_000, false);
+    assert.equal(waits.waitsHere(bytes), true, 'a file that was sent here takes back the refusal of one that was to be fetched');
+  });
+});
+
+describe('the spaces of a cycle that were held', () => {
+  it('one that is held for two reasons is listed with both, with the members and the families of each', async () => {
+    const { mergeNotExchanged } = await importOrFail('server/dist/sync/spaces-not-exchanged.js', 'which spaces a cycle did not exchange, and why');
+    const held = (reason, member, ...families) => ({ held: [{ spaceId: 'full', members: [member], reason, families }] });
+    const merged = mergeNotExchanged([held('no room here', MEMBER, 'facts'), held('no room there', OTHER, 'files'), held('no room here', OTHER, 'edges', 'facts')]);
+    assert.deepEqual(merged.held, [
+      { spaceId: 'full', members: [MEMBER, OTHER], reason: 'no room here', families: ['facts', 'edges'] },
+      { spaceId: 'full', members: [OTHER], reason: 'no room there', families: ['files'] },
+    ]);
   });
 });
 

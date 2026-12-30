@@ -552,7 +552,7 @@
   "brain.overview.openTabAriaLabel": "Otwórz zakładkę",
   "brain.overview.storage": "Pamięć",
   "brain.overview.storageUnlimited": "bez limitu",
-  "brain.overview.storageIncomplete": "częściowo nieczytelne",
+  "storageDetail.incomplete": "częściowo niezmierzone",
   "storageDetail.files": "pliki",
   "storageDetail.records": "rekordy",
   "storageDetail.uploads": "niedokończone przesyłania",

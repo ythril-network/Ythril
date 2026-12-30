@@ -5,7 +5,8 @@
  * took no room. Another member of a network gets neither, whichever route it writes through: how much this instance holds is not its business, and its
  * answers are read by a machine that takes no fields it does not know.
  *
- * It stands below the body parsers, which lose the async context the notes are collected in.
+ * It stands below the parsers of the whole app. A route that parses its body itself, as an upload does, runs its parser inside the async context the notes
+ * are collected in, and keeps it (`a-save-near-a-storage-limit-says-so-on-every-door-db` sends a body that arrives in many pieces).
  */
 import type express from 'express';
 import { peerBoundTo } from '../auth/peer-bound.js';

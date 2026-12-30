@@ -12,7 +12,7 @@
  *   the version it read as `ifMatch`), and the change made meanwhile stands.
  * - A schema the space has no room for is refused by the dry run as by the build, and nothing is stored. At a storage limit the answer is the one of
  *   every write: 507 `storage_exceeded` with what it would take and what is allowed. Past the bound a peer takes a snapshot of it is 422
- *   `schema_rdf_refused` with the reason `schema_too_large`.
+ *   `schema_rdf_refused` with the reason `schema_too_large`. The dry run is no refused write: an alarm on refused writes stays quiet for it.
  * - A file whose types inherit more than the limit in all (Q-1256) is refused by both alike: 422 `schema_rdf_refused`, and its reason row is what a
  *   save of these types answers: `type_relation_refused` with the first 1,000 causes and the number of all.
  *
@@ -20,6 +20,8 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { logLinesDuring } from './_log-lines.mjs';
+import { metricValue } from './_metric-series.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { seedActEntry, clearActEntries } from './_space-act-harness.mjs';
 import { openSchemaRdfImportDoors, spaceWith, baseOf, knobs, actModule } from './_schema-rdf-import-doors.mjs';
@@ -134,6 +136,20 @@ describe('a dry run of the schema-from-RDF door answers what its write answers (
       assert.deepEqual(d.heldTypes(id), {}, `${door}: the stale build was written`);
       assert.equal(d.heldMeta(id).purpose, 'changed meanwhile', `${door}: the change made meanwhile was lost`);
     }
+  });
+
+  it('a dry run that finds no room is no refused write: it is neither counted nor logged, and the build is counted', async () => {
+    const counted = () => metricValue('ythril_storage_refused_total', { limit: 'brain' });
+    d.loader.mutateConfig(cfg => { cfg.storage = { brain: { softLimitGiB: 0, hardLimitGiB: 0 } }; });
+    try {
+      for (const [dryRun, more] of [[true, 0], [false, 2]]) {
+        const before = await counted();
+        const { lines, result } = await logLinesDuring(() => d.both(admin.key, [FULL.rest, FULL.mcp], file, params({ mode: 'expand', dryRun })));
+        assert.deepEqual([result.rest.code, result.mcp.code], ['storage_exceeded', 'storage_exceeded'], `fixture, dryRun ${dryRun}: ${result.rest.text.slice(0, 300)}`);
+        assert.equal(await counted() - before, more, `dryRun ${dryRun}: refused writes counted, on both doors together`);
+        if (dryRun) assert.deepEqual(lines.filter(l => l.includes('A write was refused')), []);
+      }
+    } finally { d.loader.mutateConfig(cfg => { delete cfg.storage; }); }
   });
 
   it('a schema that would not fit is refused by the dry run as by the build: 507 with the figures at the storage limit, 422 with the reason past the bound', async () => {

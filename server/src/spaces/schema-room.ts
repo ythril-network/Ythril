@@ -55,9 +55,12 @@ if (SCHEMA_SNAPSHOT_MAX_BYTES >= MAX_BSON_OBJECT_SIZE) throw new Error('SCHEMA_S
 
 /**
  * The refusal of a write that would store `next` as the schema of `spaceId`, which now holds `current`, or null when there is room. Asked before anything is
- * written. `backup`: the bytes of the file in which the door keeps the schema it replaces.
+ * written. `backup`: the bytes of the file in which the door keeps the schema it replaces. `onlyTried`: nothing is going to be written (a dry run), so an
+ * alarm on refused writes stays quiet.
  */
-export async function schemaRoomRefusal(spaceId: string, current: SpaceMeta | undefined, next: SpaceMeta, backup = 0): Promise<SchemaRoomRefusal | null> {
+export async function schemaRoomRefusal(
+  spaceId: string, current: SpaceMeta | undefined, next: SpaceMeta, { backup = 0, onlyTried = false }: { backup?: number; onlyTried?: boolean } = {},
+): Promise<SchemaRoomRefusal | null> {
   const nextText = schemaTextOf(next);
   const nextBytes = Buffer.byteLength(nextText, 'utf8');
   const growth = nextBytes - Buffer.byteLength(schemaTextOf(current), 'utf8');
@@ -71,7 +74,7 @@ export async function schemaRoomRefusal(spaceId: string, current: SpaceMeta | un
   }
   try {
     // The caller writes after this answer, or is refused for something else: either way the bytes count until the next measurement.
-    (await holdRoom(spaceId, { brain: growth, files: backup })).end();
+    (await holdRoom(spaceId, { brain: growth, files: backup }, { onlyTried })).end();
     return null;
   } catch (err) {
     const noRoom = quotaAnswer(err);

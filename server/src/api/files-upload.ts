@@ -31,7 +31,7 @@ import {
 import { StoredFileUnreadable } from '../files/stored-bytes.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
-import { QuotaError } from '../quota/quota.js';
+import { QuotaError, invalidateUsageCache } from '../quota/quota.js';
 import { notePushedFile } from '../sync/waits-for-room.js';
 import type { CompleteUpload } from '../files/upload-room.js';
 import { withHeldRoom, withRoom } from '../quota/space-room.js';
@@ -156,9 +156,20 @@ async function answeredPeerCopy(
   }
   const copy = conflictCopyPath(key, from.instanceLabel, new Date());
   await writeCopy(copy, await resolveSafePathChecked(spaceId, copy));
+  // It had room, as a file that is stored over ours has: nothing of this size waits for it any more.
+  notePushedFile(spaceId, from.instanceId, bytes.size, false);
   await recordFileConflict(spaceId, key, copy, peer, facts);
   res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: copy } });
   return true;
+}
+
+/**
+ * Will a peer's upload in parts become a conflict copy, which takes the place of nothing? As far as its first part can tell: the last one decides over what
+ * stands at the path then ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours.
+ */
+async function landsBesideOurs(spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }): Promise<boolean> {
+  const { action, sameBytes } = await decidePeerCopy(spaceId, fileKeyOf(spaceId, filePath).key, sha256 ?? '', from.instanceId);
+  return action === 'conflict-copy' && !sameBytes;
 }
 
 /** The network a pushing peer says its upload goes over (`?networkId=`), or undefined: a claim, which the conflict writer checks. */
@@ -279,8 +290,11 @@ export function registerUploadRoute(router: Router): void {
           // A destination a file blocks is refused at the FIRST range, before a byte is staged, and again before the assembly
           // (below): the blocker may appear between the two.
           if (firstChunk) await assertDestinationReachable(targetSpace, filePath);
-          const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total,
-            () => fileGrowth(targetSpace, filePath, range.total, { ...(contentType ? { contentType } : {}) }));
+          const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total, {
+            growth: async () => (arrivedFrom && await landsBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom)
+              ? { files: range.total } : fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {})),
+            hasLeft: () => req.socket.destroyed,
+          });
 
           if (!stored.complete) {
             // `maxBodyBytes`: the single-body limit this door enforces, so a peer pushing a file above it sizes its ranges under it.
@@ -360,7 +374,10 @@ export function registerUploadRoute(router: Router): void {
           if (arrivedFrom && err instanceof QuotaError) notePushedFile(targetSpace, arrivedFrom.instanceId, range.total, true);
           sendCaughtFailure(res, `Chunked upload error for space ${targetSpace}, path ${filePath}`, err, { error: 'Chunked upload failed' });
         } finally {
-          room?.end();
+          if (room) {
+            room.end();
+            invalidateUsageCache(); // its ranges are a file now, or gone: the next list of the spaces must not show an upload
+          }
         }
         return;
       }

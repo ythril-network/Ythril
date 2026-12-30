@@ -6,12 +6,15 @@
  *  1. A write that fits by the kept figure is not kept waiting for a measurement; the figure is renewed behind it, 10 s after the last one at the
  *     earliest and never sooner than ten times as long as the last one took.
  *  2. A write that does not fit by it is refused only on a figure whose measurement began after the question. All who wait at one moment share one.
- *  3. What a write replaces is read only when the write does not fit without it.
+ *  3. What a write replaces is read only when the write does not fit without it, or comes near a limit: then it is promised only what it adds.
  *  4. A write that makes nothing bigger passes at any figure.
  *  5. What a writer promised counts until a measurement begun after its end has seen it, and never twice in a refusal.
- *  6. What arrives from another member is turned away by the kept figure, however old, since it comes again; only a first figure is waited for.
+ *  6. What arrives from another member is turned away by the kept figure, however old, since it comes again; only a first figure is waited for. Behind the
+ *     refusal what can be freed is freed and the figure is renewed, and the store has its rest after it as after any other. An old figure turns nothing
+ *     away while the store gives no newer one.
  *  7. A measurement that fails, or takes over 5 s, refuses nobody, and it is said. While one hangs, nobody waits for it a second time.
  *  8. A figure that is off lets through and refuses by what it says, and corrects itself with the next measurement.
+ *  9. Who only says how full it is gets a figure of the age it asks for, and does not ask a store again that has just failed.
  *
  * The orders these rules can meet in are the seeded checker's (`promised-room-never-passes-a-limit-in-any-order`); here each rule stands alone.
  *
@@ -190,10 +193,23 @@ describe('what a writer promised', () => {
   });
 });
 
+it('near a limit a write is promised only what it adds: what it replaces would count twice until the next measurement', async () => {
+  const it_ = await measured({ brain: 50 });
+  let read = 0;
+  const replacing = (brain) => it_.ask({ brain, replaced: async () => { read++; return { brain }; } }, { near: [{ name: 'space', bytes: 90 }] });
+  (await replacing(20)).held.cancel();
+  assert.equal(read, 0, 'what it replaces was read far below the limit');
+  assert.ok((await replacing(45)).held);
+  assert.equal(it_.ledger.used('space'), 50, 'a replacement of the same size is told as growth');
+});
+
 describe('an arriving page', () => {
   const arriving = { arriving: true };
+  /** The same with the rest over that the store has after its measurement. */
+  const rested = async (of) => { const it_ = await measured(of); await it_.time.advance(1_000); return it_; };
+
   it('does not wait for a newer figure: the kept one decides, and the next page finds the renewed one', async () => {
-    const it_ = await measured({ brain: 95 });
+    const it_ = await rested({ brain: 95 });
     it_.stored.brain = 10;
     const page = it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
     assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited');
@@ -214,6 +230,63 @@ describe('an arriving page', () => {
     const page = it_.ledger.ask({ brain: 20, replaced: async () => ({ brain: 20 }) }, LIMIT, arriving);
     assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited for a measurement');
     assert.ok((await page).held);
+  });
+
+  it('has the store measured again behind it, and many that find no room leave the store its rest', async () => {
+    const it_ = await rested({ brain: 95, takes: 100 });
+    for (let i = 0; i < 40; i++) {
+      assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, arriving)).short);
+      await it_.time.advance(100);
+    }
+    // 4 s of refusals: a measurement of 0.1 s, then a second without one.
+    assert.ok(it_.measured >= 3 && it_.measured <= 6, `${it_.measured} measurements`);
+  });
+
+  it('has what can be freed removed behind it, so the next page finds the room', async () => {
+    const it_ = await rested({ brain: 95 });
+    let freed = 0;
+    const makeRoom = async () => { freed++; it_.stored.brain = 10; return true; };
+    const page = it_.ledger.ask({ brain: 20 }, LIMIT, { arriving: true, makeRoom });
+    assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited');
+    assert.ok((await page).short);
+    await it_.time.advance(50);
+    assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, { arriving: true, makeRoom })).held, 'nothing was freed for a member');
+    assert.equal(freed, 1);
+  });
+
+  for (const [how, measure] of [['fails', async () => { throw new Error('the store did not answer'); }], ['hangs', HANGS]]) {
+    it(`is not turned away for ever by an old figure: once the measurement behind it ${how}, it passes and that is said`, async () => {
+      const it_ = await rested({ brain: 95 });
+      it_.measure = measure;
+      assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, arriving)).short, 'fixture: the kept figure has no room');
+      await it_.time.advance(6_000);
+      assert.ok((await it_.ask({ brain: 20 }, arriving)).held);
+      assert.equal(it_.said.length, 1);
+    });
+  }
+});
+
+describe('who only says how full it is', () => {
+  const MINUTE = 60_000;
+  it('gets the kept figure while it is young enough, and waits for a newer one when it is not', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.stored.brain = 10;
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.known(5 * MINUTE)), 'it waited though the figure is new');
+    assert.equal(it_.ledger.used('space'), 95);
+    await it_.time.advance(6 * MINUTE);
+    assert.equal(await it_.time.settledWithoutWaiting(it_.ledger.known(5 * MINUTE)), false, 'it was told a figure of six minutes ago');
+    await it_.time.advance(50);
+    assert.equal(it_.ledger.used('space'), 10);
+  });
+
+  it('does not ask a store again that has just failed: the write before it has waited for it already', async () => {
+    const it_ = await ledgerOf({ measure: async () => { throw new Error('the store did not answer'); } });
+    assert.ok((await it_.ask({ brain: 20 })).held);
+    await it_.time.drive(it_.ledger.known(5 * MINUTE), { stepMs: 10 });
+    assert.equal(it_.measured, 1, 'measured a second time for the same write');
+    await it_.time.advance(11_000);
+    await it_.time.drive(it_.ledger.known(5 * MINUTE), { stepMs: 10 });
+    assert.equal(it_.measured, 2, 'never asked again after a failure');
   });
 });
 

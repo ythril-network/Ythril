@@ -6,9 +6,12 @@
  *  1. `usageGiB` is all a space holds, and `usageFilesGiB`, `usageUploadsGiB`, `usageRecordsGiB` and `usagePendingGiB` add up to it. It used to be the
  *     files alone, so the bar beside `maxGiB` stood near nothing in a space whose records filled it.
  *  2. `GET /api/spaces` and MCP `list_spaces` answer the same figures.
- *  3. The list is loaded with every overview page, so the store is asked for sizes at most once in 30 s; what frees a file's room is seen at once.
+ *  3. The list is loaded with every overview page, so the store is asked for sizes at most once in 30 s. What moves or frees a file's room is seen at once:
+ *     a delete, the last part of an upload, a new id of the space.
  *  4. A store that does not say its sizes costs the list nothing but the records' part: the files still stand in the figure, `usageIncomplete` says in
- *     words of ours why it is a floor, and no text of the driver is passed on.
+ *     words of ours why it is a floor, and no text of the driver is passed on. A size that cannot be right is such a reason too. What failed is not kept:
+ *     the next list asks again.
+ *  5. A store that hangs holds the list for 5 s and no longer, holds the next list not at all, and is asked again once a minute has passed.
  *
  * What counts as a part, and how it is measured, is `a-write-that-does-not-fit-its-space-never-starts-db.test.js`'s.
  *
@@ -19,6 +22,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
+import { backgroundSettled } from '../_shared/background-settled.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openViewDoors } from './_view-doors.mjs';
 import { build } from './_push-door.mjs';
@@ -27,6 +31,7 @@ const skip = await mongoSkipReason();
 const { Db } = createRequire(path.resolve('server/package.json'))('mongodb');
 const S = 'partsspace';
 const EMPTY = 'emptyspace';
+const MOVED = 'oldname', MOVED_TO = 'newname';
 const GiB = 1024 ** 3;
 const FILE_BYTES = 5000, UPLOAD_BYTES = 3000, WAITING = 10;
 const PARTS = ['usageFilesGiB', 'usageUploadsGiB', 'usageRecordsGiB', 'usagePendingGiB'];
@@ -36,11 +41,11 @@ const DRIVER_SAYS = 'connection 7 to 172.16.0.9:27017 timed out';
 describe('what a space holds, in the list of spaces', { skip, timeout: 120_000 }, () => {
   let d, key, quota;
   const realCommand = Db.prototype.command;
-  /** How often the store was asked for a size since the case began, and whether it answers. */
+  /** How often the store was asked for a size since the case began, and what it does then: `true` it answers, `false` it fails, or a function of its answer. */
   let asked = 0, answers = true;
 
   before(async () => {
-    d = await openViewDoors({ suite: 'space-parts', spaces: [S, EMPTY] });
+    d = await openViewDoors({ suite: 'space-parts', spaces: [S, EMPTY, MOVED] });
     key = (await d.mint('parts', {}, { admin: true })).key;
     quota = await import('../../server/dist/quota/quota.js');
     await d.door.coll(S, 'facts').insertMany(Array.from({ length: 50 }, (_, i) => build.fact(S, `f${i}`, i + 1, { fact: 'x'.repeat(1000) })));
@@ -51,7 +56,8 @@ describe('what a space holds, in the list of spaces', { skip, timeout: 120_000 }
       if (what?.dataSize === undefined) return realCommand.call(this, what, ...rest);
       asked++;
       if (!answers) throw new Error(DRIVER_SAYS);
-      return realCommand.call(this, what, ...rest);
+      const said = await realCommand.call(this, what, ...rest);
+      return answers === true ? said : answers(what.dataSize, said);
     };
   });
   after(async () => { Db.prototype.command = realCommand; await d?.close(); });
@@ -116,7 +122,68 @@ describe('what a space holds, in the list of spaces', { skip, timeout: 120_000 }
     assert.ok(asked > 0, 'a list after 30 s shows the old figure');
   });
 
+  it('sees the last part of an upload at once: it is a file, and no longer an unfinished upload', async () => {
+    const half = 2000, whole = half * 2;
+    const part = (start) => fetch(`${d.server.url}/api/files/${S}?path=in-parts.bin`, {
+      method: 'POST', signal: AbortSignal.timeout(60_000), body: Buffer.alloc(half),
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes ${start}-${start + half - 1}/${whole}` },
+    });
+    const shown = async () => { const { usageFilesGiB, usageUploadsGiB } = await listed('rest'); return { files: bytes(usageFilesGiB), uploads: bytes(usageUploadsGiB) }; };
+    assert.equal((await part(0)).status, 202);
+    const begun = await shown();
+    assert.equal(begun.uploads, UPLOAD_BYTES + half, 'fixture: the first part is not listed');
+    const last = await part(half);
+    assert.ok(last.ok, `${last.status} ${await last.text()}`);
+    assert.deepEqual(await shown(), { files: begun.files + whole, uploads: UPLOAD_BYTES });
+  });
+
+  it('sees the files of a space under its new id at once', async () => {
+    write('files', MOVED, 'moves.bin', FILE_BYTES);
+    assert.equal(bytes((await listed('rest', MOVED)).usageFilesGiB), FILE_BYTES);
+    const a = await d.rest(key, 'PATCH', `/api/spaces/${MOVED}/rename`, { newId: MOVED_TO });
+    assert.ok(a.status < 300, a.text.slice(0, 300));
+    assert.equal(bytes((await listed('rest', MOVED_TO)).usageFilesGiB), FILE_BYTES);
+  });
+
+  it('a store that did not say its sizes is asked again by the next list', async () => {
+    answers = false;
+    assert.equal((await listed('rest')).usageIncomplete?.length, 1);
+    answers = true;
+    const { usageIncomplete, usageRecordsGiB } = await listed('rest');
+    assert.deepEqual([usageIncomplete, bytes(usageRecordsGiB) > 50 * 1000], [undefined, true]);
+  });
+
+  it('a store that hangs holds one list for a moment and the next not at all, and is asked again after a minute', async (t) => {
+    let goOn;
+    const hangs = new Promise((resolve) => { goOn = resolve; });
+    answers = (_, said) => hangs.then(() => said);
+    try {
+      const late = (row) => assert.match(row.usageIncomplete?.join() ?? '', /not measured in time/);
+      late(await listed('rest'));
+      const askedFirst = asked;
+      const second = listed('rest');
+      // clock-limit: that the second list does not wait the 5 s of the first is what the case is about; it asks nothing of the store.
+      const inTime = await Promise.race([second.then(() => true), new Promise((resolve) => { setTimeout(resolve, 4_000, false).unref(); })]);
+      assert.equal(inTime, true, 'every list waits anew for a measurement that hangs');
+      late(await second);
+      assert.equal(asked, askedFirst, 'a measurement that runs is begun once more');
+      const real = Date.now;
+      t.mock.method(Date, 'now', () => real() + 61_000);
+      late(await listed('rest'));
+      assert.ok(asked > askedFirst, 'a measurement that hangs is shared for ever, so the list never shows the records again');
+    } finally { goOn(); }
+    await backgroundSettled({ kind: 'storage-measurement' }, { what: 'the measurements that hung' });
+  });
+
   for (const door of Object.keys(LISTS)) {
+    it(`${door}: a size that cannot be right leaves a floor that names the records it belongs to`, async () => {
+      answers = (collection, said) => (collection.endsWith(`.${S}_facts`) ? { ...said, size: -5 } : said);
+      const row = await listed(door);
+      assert.equal(row.usageIncomplete?.length, 1, JSON.stringify(row.usageIncomplete));
+      assert.match(row.usageIncomplete[0], /^records: .*facts/);
+      assert.ok(bytes(row.usageRecordsGiB) < 50 * 1000, 'fixture: the facts are still counted');
+    });
+
     it(`${door}: a store that does not say its sizes leaves a floor with its reason`, async () => {
       answers = false;
       const { rows, text } = await LISTS[door]();

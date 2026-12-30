@@ -20,7 +20,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { BESIDE, eachWrite, openStorageLimitDoors, S } from './_storage-limit-doors.mjs';
+import { BESIDE, openStorageLimitDoors, S, writesOf } from './_storage-limit-doors.mjs';
 
 const skip = await mongoSkipReason();
 /** One byte: whatever stands in the space is past it. */
@@ -54,10 +54,12 @@ describe('a write past a storage limit answers 507 on every door (real routes, r
       before(() => d.loader.mutateConfig(at.set));
       after(() => d.loader.mutateConfig(at.unset));
 
-      eachWrite(at.key, (write) => at.key === 'instance' || !write.makesTheSpace, async (write, door, mark) => {
-        assertRefused(await d.through(door, write, mark, at.key), at);
-        assert.equal(await d.isStored(write, mark, door), false, 'it was refused and is stored all the same');
-      });
+      for (const { title, write, door, mark } of writesOf(at.key, (w) => at.key === 'instance' || !w.makesTheSpace)) {
+        it(title, async () => {
+          assertRefused(await d.through(door, write, mark, at.key), at);
+          assert.equal(await d.isStored(write, mark, door), false, 'it was refused and is stored all the same');
+        });
+      }
 
       it('the tool over REST, POST /api/save_fact', async () => {
         const a = await d.send({ route: 'POST /api/save_fact' }, { body: { space: S, fact: `over-rest-${at.key}`, checkDuplicates: false } }, at.key);
@@ -74,9 +76,11 @@ describe('a write past a storage limit answers 507 on every door (real routes, r
   }
 
   describe('with no limit', () => {
-    eachWrite('room', () => true, async (write, door, mark) => {
-      const answer = await d.taken(door, write, mark, 'room');
-      assert.equal(await d.isStored(write, mark, door), true, `it was taken and is not stored: ${answer.text.slice(0, 400)}`);
-    });
+    for (const { title, write, door, mark } of writesOf('room')) {
+      it(title, async () => {
+        const answer = await d.taken(door, write, mark, 'room');
+        assert.equal(await d.isStored(write, mark, door), true, `it was taken and is not stored: ${answer.text.slice(0, 400)}`);
+      });
+    }
   });
 });

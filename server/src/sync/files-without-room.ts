@@ -54,7 +54,8 @@ export class FilesWithoutRoom {
     const { instanceId, label } = this.member;
     const count = this.count[side];
     const key = `${side} ${this.spaceId} ${instanceId}`;
-    if (count > 0 || complete) noteRoom({ spaceId: this.spaceId, memberId: instanceId, side, what: 'bytes' }, count > 0);
+    // This leg fetches what comes here and sends what goes there.
+    if (count > 0 || complete) noteRoom({ spaceId: this.spaceId, memberId: instanceId, side, door: side === 'here' ? 'pull' : 'push', what: 'bytes' }, count > 0);
     if (count === 0) { if (complete) said.forget(key); return; }
     said(key, () => log.warn(`File sync with ${peerText(label ?? instanceId)}: space '${peerText(this.spaceId)}': ${count} file(s) ${SENTENCE[side]}. `
       + (side === 'here' ? peerText(this.why) : '')));
