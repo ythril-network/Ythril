@@ -25,7 +25,8 @@
  *  4. **Carry the records in BATCHES**, each one transaction under a byte budget (`files/move-timing.ts`): the file rows, every row
  *     derived from them, their hash cache entries (`files/path-keyed-cache.ts`) and the jobs are re-keyed together (`files/rekey-rows.ts`),
  *     after the batch's links were converged onto the new ids and before the old ids' links are removed (`files/move-links.ts`). Whatever
- *     fails, each file is wholly at its old path or wholly at its new one.
+ *     fails, each file is wholly at its old path or wholly at its new one. A batch is one write unit of the space (`admitSpaceWrite`),
+ *     counted until its commit has ended: a wipe or a rename of the space waits for it, and the batch after it is refused.
  *  5. **Re-point the edges** that name a moved file (`files/move-edges.ts`), in slices, once every record is at its new path.
  *  6. **Re-queue the embed work** once every batch has committed (`files/file-embed-work.ts`): a moved file's embed text is built from
  *     its path, so the vector it carried is the old path's. Read from the rows at the destination, best-effort, never making the move owed.
@@ -43,7 +44,9 @@
  * `ythril_file_moves_finished_without_sidecar_total`. A sidecar destination holding only DEBRIS (the sidecars of a file that has
  * neither bytes nor a record) is removed before the bytes move (`assertDestinationFree` names it), so a move onto a name a converted
  * file once had finishes; a live record of ANOTHER file that arrived at an id the move still has to take is `DestinationHeldAfterMove`
- * (`409`), which keeps the move owed until that file is gone, and says the bytes already moved.
+ * (`409`), which keeps the move owed until that file is gone, and says the bytes already moved. The refusal of an act that took the space
+ * meanwhile (a wipe, a rename) is answered as that act's own `409`: the move is owed all the same, but nobody can promise that it will be
+ * completed in a space that is being emptied.
  *
  * ## A half-made link
  *
@@ -74,6 +77,7 @@ import { bytesHeldAt } from './held-spelling.js';
 import { actUnderPendingTombstones, pendingAmong, readFileDeletionClock, settleBegunMove, withPendingTombstones } from './tombstones.js';
 import { abandonMove, forgetFinishedMove, moveIsOwed, moveMarkerOf } from './move-markers.js';
 import { bytesIdentityAt, pairOnDisk } from './move-marker-reads.js';
+import { admitSpaceWrite, isActRefusal } from '../spaces/space-write-gate.js';
 import { ActNotRecorded, DestinationExists, DestinationHeldAfterMove, FileSystemFault, MoveStillOwed } from './act-answers.js';
 import { assertDestinationFree, assertDestinationReachable, assertNotMovedIntoItself } from './destination.js';
 import { batchesOf, holdsAtDestination, planMove, rebuiltFileRow, type MoveBatch, type MovePlan } from './move-plan.js';
@@ -220,7 +224,8 @@ async function carryBatchReplanning(spaceId: string, plan: MovePlan, batch: Move
   let current = batch;
   for (let replans = 0; ; replans++) {
     try {
-      await carryBatch(spaceId, plan, current, held);
+      // Both families that it writes, and its whole length: the two steps of the links stand outside the transaction.
+      await admitSpaceWrite(spaceId, ['files', 'links'], () => carryBatch(spaceId, plan, current, held));
       return;
     } catch (err) {
       if (!(err instanceof StaleRekeyPlan || isDuplicateKey(err)) || replans >= moveTiming().maxReplans) throw err;
@@ -273,7 +278,8 @@ function stillOwed(spaceId: string, src: string, dst: string, err: unknown): Mov
  * begun (`begun: true`, so its own half-made link is finished and not refused), and the rows at the new ids are classified as
  * `after-the-bytes` (`holdsAtDestination`). **The one thing it refuses** is a live record of ANOTHER file holding an id its records
  * need: `DestinationHeldAfterMove`, thrown before the first batch (nothing is half-carried) and by a re-plan that finds one later,
- * unwrapped: the marker stays, the jobs stay held, the move stays owed and says so, and deleting that file lets it finish.
+ * unwrapped: the marker stays, the jobs stay held, the move stays owed and says so, and deleting that file lets it finish. The refusal of an act that took the
+ * space (`isActRefusal`) is unwrapped too.
  */
 async function completeMove(spaceId: string, src: string, dst: string, held: readonly string[], actor: WebhookActor | undefined): Promise<void> {
   let unplacedAtSource: readonly string[] = [];
@@ -338,7 +344,7 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
     kindMoved = kind;
   } catch (err) {
     const owed = stillOwed(spaceId, src, dst, err);
-    throw err instanceof DestinationHeldAfterMove ? err : owed;
+    throw err instanceof DestinationHeldAfterMove || isActRefusal(err) ? err : owed;
   }
   // Every batch has committed: the moved rows are queued at their new ids — read from the rows at the destination, so the batches an earlier
   // attempt of an owed move committed are queued too — and their old ids' jobs retired. Best-effort, never thrown (`file-embed-work.ts`):
