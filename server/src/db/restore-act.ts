@@ -67,7 +67,7 @@ import type { SpaceActEntry, SpaceActKind, SpaceActSet } from '../config/types.j
 import { currentSeq } from '../util/seq.js';
 import { highestVersionBelowCap, raiseVersionTo } from '../util/version-stamp.js';
 import { owePositions, finishPositionsOf } from '../sync/positions-owed.js';
-import { finishStoredDatesOf, forgetStoredDatesRead } from '../sync/stored-dates.js';
+import { finishStoredDatesOf, holdStoredDatesOf } from '../sync/stored-dates.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { RESTORE_ABANDONED_OPERATION, RESTORE_COMPLETED_OPERATION } from '../audit/act-set-operations.js';
 import { log, peerText } from '../util/log.js';
@@ -351,8 +351,11 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   assertSpaceKeptItsId(ctx.entry);
   // The file deletions on record go with the rest, as in a wipe: a deletion judged before this and stored after it would stand beside a restored file.
   markFileTombstonesDropped(spaceId);
-  // The stored dates are read again from the first entry, whatever becomes of this restore (Q-631).
-  await forgetStoredDatesRead(spaceId);
+  // The restored rows may carry no position (a pre-6.0 backup, or one taken mid-carry) or no `writtenHere`, and entries of a backup from before 7.0 hold
+  // dates in another form. So the space owes its carry and the reading of its dates (Q-631), noted before its rows go: a restore that is abandoned
+  // half-way leaves a space that owes both, and the jobs do them. Until then every sync door answers `positions_building`.
+  await owePositions(spaceId, 'carry');
+  holdStoredDatesOf(spaceId);
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.
@@ -372,11 +375,9 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const target = Math.max(floor, await backupCounterOf(dir, counters, spaceId), await highestVersionBelowCap(spaceId));
   await raiseVersionTo(spaceId, target);
 
-  // The restored rows may carry no position (a pre-6.0 backup, or one taken mid-carry) or no `writtenHere`: the space owes its carry, and it runs inline, before the
-  // hold lifts. A 6.0 backup keeps its own positions (the carry fills only rows that have none). No mark moves: a restore forgets receive marks and keeps the rest
-  // (`KEPT_ON_RESTORE`), and the carry's marks are the first boot's. A failure leaves the marker, and the owed job finishes it; the space answers `positions_building`
-  // to every sync door meanwhile.
-  await owePositions(spaceId, 'carry');
+  // What the space owes since its rows went (above), inline, before the hold lifts. A 6.0 backup keeps its own positions (the carry fills only rows that have
+  // none). No mark moves: a restore forgets receive marks and keeps the rest (`KEPT_ON_RESTORE`), and the carry's marks are the first boot's. A failure leaves
+  // the marker, and the job finishes it.
   await finishPositionsOf(spaceId);
   await finishStoredDatesOf(spaceId);
   // The files are now the backup's: files written since are gone unreported and files deleted since are back below a client's cursor. The change feed's

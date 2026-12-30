@@ -242,6 +242,14 @@ export interface StoredCopy {
   fullContentHash?: string;
 }
 
+/** The forks of a record counted by what they say (`sync/repeated-versions.ts`): one that says what the record or another fork says takes no place. */
+export interface PlacesByContent {
+  /** Is there a place for `fork`? `entryAfter` is the copy that becomes the record with it; without one the record stays as it is. */
+  free(fork: ArrivalDoc, entryAfter?: ArrivalDoc): boolean;
+  /** The page holds `doc` from now on, as a record or as a fork. */
+  hold(doc: ArrivalDoc): void;
+}
+
 /**
  * Everything the planner is told, read by the door in a bounded number of queries per page.
  *
@@ -272,11 +280,8 @@ export interface ArrivalPlanInput {
   siblings?: ReadonlyMap<string, number>;
   /** The ids of every fork already stored for the candidate parents: a copy whose derived id is among them IS that fork. */
   existingForks?: ReadonlySet<string>;
-  /**
-   * The ids that stored forks of those parents would have with their dates in the standard form (chrono, Q-631): a copy that derives one of them says
-   * what is held already, so it is stored whatever the count, and the second of the two goes with the page (`sync/repeated-versions.ts`).
-   */
-  heldInOldText?: ReadonlySet<string>;
+  /** What is said beside the records this page can bring past `MAX_FORKS_PER_RECORD` (chrono, Q-631); absent when it can bring none there. */
+  places?: PlacesByContent;
   /** The ids, among the parents the page's fork rows name, that are stored here: a legacy fact fork is admitted only under a stored parent. */
   heldParents?: ReadonlySet<string>;
   /**
@@ -648,7 +653,8 @@ export function heldTombstoneLeavesFork(held: HeldTombstone, author: string | un
  * already has `MAX_FORKS_PER_RECORD` forks — stored ones and the ones this page is creating together, because a cap
  * that counts only stored siblings lets one page past it by any amount. A fork whose derived id is already stored
  * (or already created by this page) is that same fork: `forked`, with no second write and no cap consulted — matched by
- * ID, never by hashing a stored fork, because a fork's id proves its body.
+ * ID, never by hashing a stored fork, because a fork's id proves its body. A chrono fork from before 7.0 can say the same under another id, so at the
+ * cap the forks of an entry are counted by content (`places`), and what is said twice goes with the page.
  */
 export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: ArrivalPlanInput): ArrivalPlan<T> {
   const { kind, stored, tombstones } = input;
@@ -684,6 +690,7 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
   /** `doc` is now the version of its id this page holds: what a later copy is compared against, and the owner of its unique-index key. */
   const holdVersion = (doc: T): void => {
     overlay.set(doc._id, doc);
+    input.places?.hold(doc);
     const key = uniqueKey(kind, doc);
     if (key !== undefined) {
       const old = ownKey.get(doc._id);
@@ -692,15 +699,18 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
       ownKey.set(doc._id, key);
     }
   };
-  /** Has `id` room for the fork `forkId`: fewer than it may have, or one that says the same already? */
-  const hasRoom = (id: string, forkId: string): boolean => siblingsOf(id) < MAX_FORKS_PER_RECORD || input.heldInOldText?.has(forkId) === true;
-  /** May this page make `forkId`, one more fork of `id` (`known`: it already exists, so no cap is consulted)? */
-  const forkFits = (id: string, forkId: string): boolean => forkDepth(id, parentOf) < MAX_FORK_DEPTH && hasRoom(id, forkId);
-  /** Make `forkId` a fork of `id`, from `row`, written by the door at its own local version. */
-  const makeFork = (i: number, id: string, forkId: string, row: T, at: number): void => {
-    newForks.add(forkId);
+  /** `row` as the fork `forkId` of `id`, made at the version `at` the two copies share. */
+  const asFork = (row: T, id: string, forkId: string, at: number): T => ({ ...row, _id: forkId, forkOf: id, forkAt: at });
+  /** Has the record `id` room for `fork`? `entryAfter` is the arriving copy that becomes the record with it, when one does. */
+  const hasRoom = (id: string, fork: T, entryAfter?: T): boolean => siblingsOf(id) < MAX_FORKS_PER_RECORD || input.places?.free(fork, entryAfter) === true;
+  /** May this page make `fork`, one more fork of `id` (`known`: it already exists, so no cap is consulted)? */
+  const forkFits = (id: string, fork: T, entryAfter?: T): boolean => forkDepth(id, parentOf) < MAX_FORK_DEPTH && hasRoom(id, fork, entryAfter);
+  /** Make `fork` a fork of `id`, written by the door at its own local version. */
+  const makeFork = (i: number, id: string, fork: T): void => {
+    newForks.add(fork._id);
     forksMade.set(id, (forksMade.get(id) ?? 0) + 1);
-    plan.forks.push({ index: i, doc: { ...row, _id: forkId, forkOf: id, forkAt: at } });
+    input.places?.hold(fork);
+    plan.forks.push({ index: i, doc: fork });
   };
   /**
    * The arriving copy WINS the tie at an equal seq (Q-324): it takes the parent slot and the copy it displaces becomes the fork, under the id the peer
@@ -718,8 +728,9 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
       if (cur.row === undefined) throw new BodyNotRead(kind, id);
       const loserForkId = forkIdFor(id, doc.seq, cur.bodyHash!.text);
       const known = input.existingForks?.has(loserForkId) === true || newForks.has(loserForkId);
-      if (!known && !forkFits(id, loserForkId)) return false;
-      if (!known) makeFork(i, id, loserForkId, cur.row as unknown as T, doc.seq);
+      const fork = asFork(cur.row as unknown as T, id, loserForkId, doc.seq);
+      if (!known && !forkFits(id, fork, doc)) return false;
+      if (!known) makeFork(i, id, fork);
       plan.swaps.push({ index: i, doc, stored: cur.row, loserForkId });
       holdVersion(doc);
       plan.verdicts[i] = 'forked'; plan.forkIds[i] = loserForkId;
@@ -730,12 +741,13 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
     }
     const earlierForkId = forkIdFor(id, doc.seq, hashOf(earlier).text);
     const known = input.existingForks?.has(earlierForkId) === true || newForks.has(earlierForkId);
-    if (!known && !forkFits(id, earlierForkId)) return false;
+    const fork = asFork(earlier, id, earlierForkId, doc.seq);
+    if (!known && !forkFits(id, fork, doc)) return false;
     const swap = plan.swaps.find(s => s.doc === earlier);
     const earlierIndex = swap?.index ?? plan.accepts.get(id)?.find(a => a.doc === earlier)?.index;
     if (earlierIndex === undefined) throw new Error(`planArrivals: the earlier copy of '${id}' is neither accepted nor swapped in this page`);
     const earlierVerdict = plan.verdicts[earlierIndex]!;
-    if (!known) makeFork(earlierIndex, id, earlierForkId, earlier, doc.seq);
+    if (!known) makeFork(earlierIndex, id, fork);
     plan.verdicts[earlierIndex] = 'forked'; plan.forkIds[earlierIndex] = earlierForkId;
     if (swap) {
       // The stored-loser fork now belongs to the item that took the swap over: a failed write of it is that item's `rejected` (`forkFailed` is keyed by fork id, and
@@ -832,7 +844,7 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
       // A legacy fork cannot prove its body, so it is admitted only under a parent that is here.
       if (verdict === 'legacy' && !parentHeld(doc.forkOf)) { plan.verdicts[i] = 'invalidFork'; return; }
       // The cap counts the stored siblings and this page's, and a fork row already stored here is a re-delivery that the cap does not refuse.
-      if (cur === undefined && !hasRoom(doc.forkOf, doc._id)) { plan.verdicts[i] = 'forkRefused'; return; }
+      if (cur === undefined && !hasRoom(doc.forkOf, doc)) { plan.verdicts[i] = 'forkRefused'; return; }
     }
 
     const held = superseded.has(doc._id) ? undefined : tombstones.get(doc._id);
@@ -874,13 +886,12 @@ export function planArrivals<T extends ArrivalDoc>(docs: readonly T[], input: Ar
       if (known !== undefined) {
         plan.verdicts[i] = 'forked'; plan.forkIds[i] = known; return;
       }
-      if (!forkFits(doc._id, forkId)) { plan.verdicts[i] = 'forkRefused'; return; }
+      const fork = asFork(doc, doc._id, forkId, doc.seq);
+      if (!forkFits(doc._id, fork)) { plan.verdicts[i] = 'forkRefused'; return; }
       // No fork of a fork is minted: a stored row that carries `forkOf` is one body under one derived id, so a divergent copy of it is no new version of
       // anything the author wrote. A legacy fact chain keeps its depth cap above (a copy refused there is still dropped and said), and is never extended.
       if (cur.forkOf !== undefined) { plan.verdicts[i] = 'skipped'; return; }
-      newForks.add(forkId);
-      forksMade.set(doc._id, (forksMade.get(doc._id) ?? 0) + 1);
-      plan.forks.push({ index: i, doc: { ...doc, _id: forkId, forkOf: doc._id, forkAt: doc.seq } });
+      makeFork(i, doc._id, fork);
       plan.verdicts[i] = 'forked'; plan.forkIds[i] = forkId;
       return;
     }

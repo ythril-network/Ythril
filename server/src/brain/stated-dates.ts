@@ -8,9 +8,9 @@
  *   what to send ({@link statedDates}).
  * - **An entry nobody can change.** Only what the caller states is judged. An entry stored before 7.0 may hold a date that is not clear, and a new
  *   title of it is no statement about that date; so this stands at the doors, and never in the checks every planned record passes.
- * - **A stored date written back in its old text.** A removal of one part of a repeat, and an Update in RDF, write stored dates back beside what they
- *   change. A clear one goes back in the standard form, because the pass over the stored dates may have read past the entry already
- *   ({@link turnWrittenDates}).
+ * - **A stored date written back in its old text.** A removal of one part of a repeat, and an RDF import of a file that states a part of a stored
+ *   entry, write stored dates back beside what they change. A clear one goes back in the standard form, because the pass over the stored dates may have
+ *   read past the entry already ({@link turnWrittenDates}).
  *
  * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`.
  */
