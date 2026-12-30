@@ -1,6 +1,7 @@
 /**
- * What a peer has ANSWERED to an upload of exact bytes, remembered so the same bytes are not sent again to be answered the same
- * way: that it holds a tombstone for them (bundle-51, Q-229), and that it refused them (bundle-48, Q-296).
+ * What a peer has ANSWERED about exact bytes, remembered so it is not asked again to answer the same way. About an upload of them: that it
+ * holds a tombstone for them (bundle-51, Q-229), and that it refused them (bundle-48, Q-296). About bytes held here with no record: that it
+ * has no record of the file either ({@link wasToldNoRecord}).
  *
  * ## What it prevents
  *
@@ -64,6 +65,7 @@ export function uploadAnswerMemory(): UploadAnswerMemory {
 const told = uploadAnswerMemory();
 const refused = uploadAnswerMemory();
 const kept = uploadAnswerMemory();
+const noRecord = uploadAnswerMemory();
 
 /** Remember that `peerId` answered an upload of `path` with `sha256` as a deleted file's bytes. */
 export function noteToldTombstoned(peerId: string, spaceId: string, path: string, sha256: string): void {
@@ -107,4 +109,14 @@ export function hasKeptItsOwn(peerId: string, spaceId: string, path: string, sha
   if (kept.was(peerId, spaceId, path, offerOf(sha256, listed))) return true;
   kept.forget(peerId, spaceId, path);
   return false;
+}
+
+/** Remember that `peerId` has no record for the file at `path` whose content `sha256` lies here without one (`sync/record-of-a-held-file.ts`). */
+export function noteToldNoRecord(peerId: string, spaceId: string, path: string, sha256: string): void {
+  noRecord.note(peerId, spaceId, path, sha256);
+}
+
+/** Did `peerId` say that it has no record of exactly this content of `path`? A changed hash is another file: asked again. */
+export function wasToldNoRecord(peerId: string, spaceId: string, path: string, sha256: string): boolean {
+  return noRecord.was(peerId, spaceId, path, sha256);
 }

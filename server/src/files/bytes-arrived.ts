@@ -61,9 +61,9 @@ export type FileArrivalOutcome = (typeof FILE_ARRIVAL_OUTCOMES)[number];
 
 /**
  * Why `sync/file-sync.ts` repairs a file whose bytes were already here: its row held another hash than the disk's (`stale_row`), no
- * row at all (`missing_row`), or processing never ran on a class that processes (`unprocessed`). Only the two that HAVE a row are
- * recorded through {@link recordArrivedBytes}; bytes with no row are taken back instead, so the next cycle delivers them as an
- * ordinary arrival with its true deliverer (a row inserted here would name this instance their author).
+ * row at all (`missing_row`), or processing never ran on a class that processes (`unprocessed`). All three are recorded through
+ * {@link recordArrivedBytes}, and bytes with no row only after the peer's own record of the file was taken over
+ * (`sync/record-of-a-held-file.ts`): a row made up here would name this instance their author.
  */
 export type FileRepairReason = 'stale_row' | 'missing_row' | 'unprocessed';
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Files:** a conflict copy that is kept under a new name over the REST API, or saved to another space, gets its record in the same step: search finds it, its content is analysed, and it is a file like an uploaded one.
+- **Sync:** a sync leaves a file in place that has no record here. Where a member offers the same content, the member's record is taken over; where the member has none, the file stays as it is.
+- **Sync:** where two members hold different files under one name and never agreed on a version, a file goes out only after the other version was fetched and kept as a conflict copy. If the fetch fails, both files stay, and the next sync tries again.
+
 ## [6.5.16] — 2026-12-27
 
 **A maintenance patch: the overview of a space stays small and quick, a deleted file stays deleted at every member, and request bodies are checked by a library without its known hole.**

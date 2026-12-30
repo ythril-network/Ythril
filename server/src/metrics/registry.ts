@@ -1739,21 +1739,22 @@ export const FILE_ARRIVAL_DOORS = ['push', 'pull', 'metadata', 'tombstone'] as c
 /**
  * What became of a file's arrival, the values of the `outcome` label (`files/bytes-arrived.ts` counts every one, through one
  * function): `recorded` (bytes, row and processing queue all written), `record_failed` (the row or the dispatch failed after the
- * bytes landed; a pull removed the bytes and redoes the file next cycle), the three `repaired_*` (a file whose bytes were already
+ * bytes landed; a pull redoes the file next cycle), the three `repaired_*` (a file whose bytes were already
  * here, found by a later cycle: its row held another hash or its processing never ran, and the record was brought up to date;
- * or it held no row at all, and the bytes were taken back to be delivered again with their true deliverer), `refused_body` (a
+ * or it held no row at all, and the peer's record of the file was taken over), `not_fetched` (counted once per cycle and file: the peer lists
+ * another version, no agreed one is known, and the version did not arrive, so ours was not sent over it), `refused_body` (a
  * pulled body that was not what the manifest declared: another hash, longer or shorter than its size; nothing was stored),
  * `quota` (refused before the body was fetched) and `ignored_instance_local` (a peer offered a path no instance sends — a
  * conversion's sidecar, a conflict copy, a schema snapshot, a legacy spill — by ANY door, bytes, metadata or tombstone, and
  * nothing was stored).
  */
 export const FILE_ARRIVAL_OUTCOMES = [
-  'recorded', 'record_failed', 'repaired_stale_row', 'repaired_missing_row', 'repaired_unprocessed', 'refused_body', 'quota', 'ignored_instance_local',
+  'recorded', 'record_failed', 'repaired_stale_row', 'repaired_missing_row', 'repaired_unprocessed', 'refused_body', 'quota', 'not_fetched', 'ignored_instance_local',
 ] as const;
 
 export const syncFileArrivalsTotal = new Counter({
   name: 'ythril_sync_file_arrivals_total',
-  help: 'File arrivals by door (push, pull, metadata, tombstone) and outcome (recorded, record_failed, repaired_stale_row, repaired_missing_row, repaired_unprocessed, refused_body, quota, ignored_instance_local)',
+  help: 'File arrivals by door (push, pull, metadata, tombstone) and outcome (recorded, record_failed, repaired_stale_row, repaired_missing_row, repaired_unprocessed, refused_body, quota, not_fetched, ignored_instance_local)',
   labelNames: ['door', 'outcome'] as const,
   registers: [register],
 });

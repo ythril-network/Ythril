@@ -55,7 +55,7 @@ export interface HeldRow { sha256?: string; embeddingStatus?: string; deletedAt?
  * Why the bytes already on disk at `key` (hash `diskSha256`) need their record brought up to date - or `null` when they do not.
  * Pure. The three reasons are the three ways an arrival leaves a file half-recorded: a row that says another hash than the disk
  * (the write that records the arrival failed and was swallowed, or an older release stored the row and not the new bytes'), no row
- * at all (the bytes are there and nothing names them: they are taken back, never recorded, because a row made here for them
+ * at all (the bytes are there and nothing names them: they stay, and the peer is asked for its record, because a row made up here
  * would name this instance their author and deliverer), and a class that processes with no processing state (a release before
  * the pull dispatched). A soft-deleted row is not repaired: the file is deleted here, and what is on disk is not its bytes.
  */
