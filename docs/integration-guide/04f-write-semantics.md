@@ -534,6 +534,9 @@ edge was normalised: `{ "type": "edge", "index": 0, "normalisedFrom": … }` for
 (an entity, fact or chrono entry, created or updated, REST or MCP) answers `normalised: [{ "edge": 1, "normalisedFrom": … }]`
 the same way, present only when an inline edge was normalised.
 
+A chrono entry of a bulk write whose date was stored in another form than you sent has a row in the same list, with each such date as you sent it:
+`{ "type": "chrono", "index": 2, "normalisedFrom": { "startsAt": "24.12.2026" } }` ([The dates of an entry](04c-chrono-api.md#the-dates-of-an-entry)).
+
 `PATCH /edges/:id` (and MCP `update_edge`) with `label` set to an inverse name moves the edge onto the declared one: patching a stored
 `Mia owns Fluffy` to `label: "ownedBy"` stores `Fluffy owns Mia`, and the answer carries `normalisedFrom` with the label you asked. A patch that does not name a label keeps the edge as
 stored. An edge that arrives from a peer under an inverse name is stored as the peer sent it.

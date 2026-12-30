@@ -56,6 +56,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | A file delete or move answers `503` and changes nothing while the database cannot say where the space's deletions stand; the metric on the file tombstone seed fallback is gone | Repeat the call; take the metric out of dashboards and alerts |
 | With an external face service, a picture with more than five channels (rare, mostly TIFF from print or measuring) is stored but not searched for faces any more | Save it with three or four channels and upload it again |
 | A member that refuses the file list or the file deletions reads `failed`, not `success`, and its failure counter rises; the refusal itself is not new | Correct its token or its server; the history entry names the space |
+| The dates of chrono entries are stored in one form: a day `2026-12-24`, a time in UTC `2026-12-24T09:00:00.000Z`. The first start turns the stored ones for good; a time loses its offset, so its written day can change | Take a backup before the upgrade |
+| An unclear date is refused `400`, in a write and in a filter on a date: `2026-12-24T10:00` lacks its zone, `03/04/2026` has two readings | Send the time with its zone, `2026-12-24T10:00+01:00`, or the day alone, `2026-12-24` |
+| An unclear date that is stored already stays as it was written, and its entry never reads `overdue` for it | Find them with `filter` and `unclearDates: true`, and correct them |
+| After each start a space answers members `503 positions_building` until its stored dates were read; members read that as "wait" | None |
+| While a member still runs 6.x, an entry whose date was put into the standard form can show an open version; nothing is lost | Settle it like any other, and upgrade every member |
 
 ### Added
 
@@ -124,6 +129,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
 - **Records:** a record carries `schemaFingerprint`, the schema it conformed to on write or arrival; a non-conforming update, redaction, relink or edge-end type change removes it; recall hits omit it.
 - **Records:** `schemaVersion` on `POST /api/filter` and MCP `filter` finds records by version: `current`, a fingerprint, `unversioned`, or `older` with `schemaChanged`; `schemaVersion.members` counts matches it cannot classify.
+- **Records:** every write of a chrono entry takes a date in any clear form, such as `24.12.2026` or `24 grudnia 2026`, and stores it as `2026-12-24`; the answer holds the stored date.
 - **Records:** `filter` and `recall` read a date compared with a chrono entry's `startsAt`, `endsAt` or `recurrence.until` in any clear form, as the day or moment it names; an unclear one is refused `400`, naming the field and what to send.
 - **Records:** `unclearDates: true` on `POST /api/filter` and MCP `filter` finds the chrono entries that hold a date with no clear meaning, and each row names those dates in `unclearDates`.
 - **Sync:** a record's `schemaFingerprint` travels with it on push, pull and import as its writer sent it; a value that is not a 64-character lowercase hex fingerprint is read as absent (stored without a stamp, never refused).

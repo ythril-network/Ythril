@@ -21,6 +21,19 @@ Named volumes persist across upgrades. The server applies any pending MongoDB in
 
 **Breaking changes**, when they occur, will be listed in `CHANGELOG.md` with migration steps.
 
+**After upgrading to 7.0, the dates of chrono entries are stored in one form, and the first start turns the stored ones for good.** `startsAt`,
+`endsAt` and `recurrence.until` become a day (`2026-12-24`) or a time in UTC (`2026-12-24T09:00:00.000Z`)
+([The dates of an entry](04c-chrono-api.md#the-dates-of-an-entry)):
+
+- An entry keeps its version, its author and its times of writing. Only the text of a date changes, and a time that was stored with an offset can
+  show another written day afterwards. The former texts are in a backup alone, so take one before the upgrade.
+- A date without one clear meaning stays as it was written. `filter` with `unclearDates: true` finds these entries; correct them when it suits you.
+- Until a space's stored dates were read, after this start and after each later one, its sync doors answer `503 positions_building`, which a member
+  reads as "wait". Its own reads and writes go on.
+- **While a member still runs 6.x**, an entry whose date was put into the standard form can show an [open version](04-brain-api.md#forks-list-them-and-keep-one-side)
+  with the text that member sent. Settle it like any other; nothing is lost. No new one comes once every member runs 7.0.
+- A build before 7.0 reads the standard form like any other date, so a way back needs no step for the dates.
+
 **After upgrading, an edge label can declare an inverse name, `symmetric` or `transitive`, and nothing changes until a
 schema declares one.** Once `owns` declares `inverseOf: "ownedBy"`
 ([Edge Labels Read From Both Ends](06h-edge-label-readings.md)):

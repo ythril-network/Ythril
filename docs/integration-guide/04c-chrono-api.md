@@ -49,7 +49,7 @@ fact. See [Retry Safety](04-brain-api.md#retry-safety).
   yourself.
 
   **WHICH DOOR YOU READ THROUGH USED TO DECIDE WHICH STATUS YOU GOT, and since 5.0 it is a parameter.**
-  The chrono list route derives; `filter` and sync return the value the collection HOLDS — both are
+  A read of one entry and `recall` derive; `filter` and sync return the value the collection HOLDS — both are
   correct, and a predicate read must see the stored one or it cannot be used to repair anything. What
   was wrong is that the two were indistinguishable from outside. Reported in substance by the canary
   operator, 2026-09-15, after a fortnight-old episode read `active` through one door and `overdue`
@@ -59,15 +59,14 @@ fact. See [Retry Safety](04-brain-api.md#retry-safety).
 
   | where | what `status` means |
   |---|---|
-  | `GET .../chrono` (the list route) | DERIVED, always |
+  | `GET .../chrono/:id` and `recall` | DERIVED, always |
   | `filter` / `POST /api/filter` | STORED, unless you send `deriveStatus: true` |
   | sync | STORED, always — a peer must replicate what was written, not a reading of it |
 
   **And it governs the PREDICATE, not only the rows.** `filter` with `deriveStatus: true` and
-  `status: "active"` excludes what is now derived-overdue, exactly as the list route does — without it
-  the same question returned a fortnight-old episode through one door and not the other. A `status`
-  nested inside `$or`/`$and` is refused rather than rewritten: the derived clause is itself a
-  disjunction, so folding it into yours would change what yours means.
+  `status: "active"` excludes what is now derived-overdue. A `status` nested inside `$or`/`$and` is refused
+  rather than rewritten: the derived clause is itself a disjunction, so folding it into yours would change
+  what yours means.
 
   `deriveStatus` defaults **false** on both doors, so nothing an existing caller does changes. Sending it
   on any collection but `chrono` is refused rather than ignored: a silently dropped flag is a caller who
@@ -98,9 +97,8 @@ fact. See [Retry Safety](04-brain-api.md#retry-safety).
   corrects itself. On a `"nothing"` type the filter returns only the stored ones, which is the same rule
   read consistently rather than a second behaviour.
 
-  The derivation applies to the chrono read paths only: `POST /api/filter` reads documents as stored, so a
-  deriving entry is `upcoming` there and `overdue` in `GET /chrono`. Sync sees the stored value too.
-- `endsAt` — optional ISO 8601. When present it **replaces `startsAt` as the due moment**, so an entry that
+- `startsAt` — the day or the time the entry is about, required. See [the dates of an entry](#the-dates-of-an-entry) for the forms you can send.
+- `endsAt` — optional, in the same forms. When present it **replaces `startsAt` as the due moment**, so an entry that
   began last month and ends next year is not overdue. **Nothing validates the order**: an `endsAt` earlier
   than `startsAt` is stored as sent, and on a type that derives the entry then reads as `overdue`
   immediately. Check it yourself if that matters.
@@ -113,6 +111,33 @@ see [A record and its relationships in ONE call](04-brain-api.md#a-record-and-it
 the space refuses answers `400` and stores nothing, the chrono entry included ([A refused connection writes nothing](04-brain-api.md#a-refused-connection-writes-nothing)).
 
 **Response** `201` — the created `ChronoEntry`.
+
+### The dates of an entry
+
+`startsAt`, `endsAt` and `recurrence.until` are stored in one of two forms: a **whole day** (`2026-12-24`) or a **time in UTC**
+(`2026-12-24T09:00:00.000Z`). A whole day never becomes a time. You may send any form with one clear meaning, and the answer holds the stored one:
+
+| you send | stored |
+|---|---|
+| `2026-12-24` | `2026-12-24` |
+| `2026-12-24T10:00+01:00`, `2026-12-24 10:00:00+0100`, `20261224T090000Z` | `2026-12-24T09:00:00.000Z` |
+| `24.12.2026`, `2026/12/24`, `24/12/2026` | `2026-12-24` |
+| `24 Dec 2026`, `Dec 24, 2026`, `24. Dezember 2026`, `24 grudnia 2026` | `2026-12-24` |
+
+An offset is not kept: `2026-12-25T00:30+01:00` is stored as `2026-12-24T23:30:00.000Z`, the same moment with another written day. When the
+day itself is what matters, send the day alone.
+
+A date without one clear meaning is a `400` that names the field and what to send, on every door that writes an entry:
+
+| you send | why it is refused |
+|---|---|
+| `2026-12-24T10:00` | no zone: another moment in each country. Send `2026-12-24T10:00+01:00`, or the day alone |
+| `03/04/2026` | two readings: 3 April or 4 March |
+| `24.12.26` | a year of two digits |
+| `2026-02-30` | no day of the calendar |
+| `2026-12`, `tomorrow` | names no day |
+
+What may not refuse keeps the text instead: a sync, a restore and an import ([Entries with an unclear date](#entries-with-an-unclear-date)).
 
 ---
 
