@@ -448,8 +448,8 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
   /** The page's store takes a new description, as it does when the space was saved in its settings. */
   const nowDescribed = (fixture: ComponentFixture<DataModelTabComponent>, meta: SpaceMetaResponse): void => { TestBed.inject(BrainStore).spaceMeta.set(meta); fixture.detectChanges(); };
   const undeclared = (type: string): ErModel => { const m = modelOf('a', type, 2); return { ...m, entityTypes: m.entityTypes.map((t) => ({ ...t, declared: false })) }; };
-  /** The model of `OnlyA` with a second type, `New`. */
-  const withNew = (): ErModel => { const m = modelOf('a', 'OnlyA', 2); return { ...m, entityTypes: [...m.entityTypes, ...modelOf('a', 'New', 1).entityTypes] }; };
+  /** The model of `OnlyA` with a second type, `New`, which stands on the shelf when it has no records. */
+  const withNew = (records = 1): ErModel => { const m = modelOf('a', 'OnlyA', 2); return { ...m, entityTypes: [...m.entityTypes, ...modelOf('a', 'New', records).entityTypes] }; };
 
   it('a save that changes the types reads the model again: the old one stands until the new one is there, and the selection stays, brought forward beside a box the old one did not hold', () => {
     const { fixture, el, reads } = mountReading(), sayNoSchema = (): number => [...el.querySelectorAll('.dm-right .dp-note')].filter((p) => p.textContent!.includes('stats.noSchema')).length;
@@ -509,6 +509,22 @@ describe('the Data model tab reads its space (the D-96 review)', () => {
     expect(typesDrawn(el)).toEqual(['Renamed']);
     expect(el.querySelector('.dm-right'), 'the details of a type that is gone still stand').toBeNull();
     expect(el.contains(document.activeElement), 'the focus went with the panel').toBe(true);
+  });
+
+  it('a save that changes nothing the model shows leaves the scene as it stands, with its camera and its open shelf', () => {
+    const { fixture, el, reads } = mountReading();
+    nowDescribed(fixture, described('a', 'OnlyA'));
+    reads[0]!.answer.next(withNew(0));
+    fixture.detectChanges();
+    el.querySelector<HTMLElement>('.shelf-toggle')!.click();
+    fixture.detectChanges();
+    const scene = el.querySelector('app-scene-3d');
+    expect([scene === null, el.querySelector('.shelf-toggle')!.getAttribute('aria-expanded')], 'premise: the scene stands, its shelf open').toEqual([false, 'true']);
+    nowDescribed(fixture, described('a', 'Another'));
+    reads[1]!.answer.next(withNew(0));
+    fixture.detectChanges();
+    expect(el.querySelector('app-scene-3d') === scene, 'the same model has a scene of its own').toBe(true);
+    expect(el.querySelector('.shelf-toggle')!.getAttribute('aria-expanded')).toBe('true');
   });
 
   it('a description that leaves the types as they are reads no model again, nor does the first one of a space', () => {
@@ -901,9 +917,12 @@ describe('the Data model tab\'s statistics panel (Q-1057)', () => {
     expect(asked, 'asked again with nothing new picked').toEqual([['y-flows', 'Phase']]);
   });
 
-  it('a save that changes the types asks for the selected type\'s statistics again: they say which fields are declared', () => {
+  it.each([
+    ['were answered', (spaceId: string) => of({ spaceId, members: [] })],
+    ['are still on their way', () => NEVER],
+  ])('a save that changes the types asks for the selected type\'s statistics again when those from before it %s: they say which fields are declared', (_, answer) => {
     const model = modelWith(), { spaceId } = model;
-    const { fixture, el, asked } = mountAsking(model, () => of({ spaceId, members: [] })), store = TestBed.inject(BrainStore);
+    const { fixture, el, asked } = mountAsking(model, answer), store = TestBed.inject(BrainStore);
     const saved = (typeSchemas: object): void => { store.spaceMeta.set({ spaceId, typeSchemas } as SpaceMetaResponse); fixture.detectChanges(); };
     saved({});
     pickCard(fixture, el, 'Phase');

@@ -373,8 +373,8 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
     let asked = 0;
     effect(() => {
       const space = this.spaceId(), type = this.selectedType(), changed = this.typesChanged();
-      // left and selected again, a type is asked for anew: its statistics say which of its fields are declared
-      untracked(() => { if (changed !== asked) this.statsQueue.select(space, null); this.statsQueue.select(space, type); });
+      // a type's statistics say which of its fields are declared: what is known or still on its way from before the change goes, and it is asked for anew
+      untracked(() => { if (changed !== asked) this.statsQueue.destroy(); this.statsQueue.select(space, type); });
       asked = changed;
     });
     let readFor = '';
@@ -391,7 +391,12 @@ export class DataModelTabComponent implements AfterViewInit, OnDestroy {
       // the read is cancelled by the next one and when the tab goes: its answer can no longer land under another space, or after a newer one
       let left = false;
       const read = this.api.getErModel(id).subscribe({
-        next: (m) => untracked(() => this.placing.arrive(m, () => this.show(m), () => left)),
+        next: (m) => untracked(() => {
+          // the model says the same as before: the scene stays, with its camera and its open shelf
+          const shown = this.model();
+          if (shown && JSON.stringify(m) === JSON.stringify(shown)) return;
+          this.placing.arrive(m, () => this.show(m), () => left);
+        }),
         error: (err: unknown) => { if (!untracked(this.model)) this.failed.set({ reason: httpErrorReason(err) }); },
       });
       onCleanup(() => { left = true; read.unsubscribe(); });

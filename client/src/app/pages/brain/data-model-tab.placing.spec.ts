@@ -272,10 +272,10 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
   });
 
   it.each([
-    ['the details', (el: HTMLElement) => el.querySelector<HTMLElement>('.dm-right a.dp-count')!, []],
-    ['the list', (el: HTMLElement) => itemOf(el, 'Type-9'), ['Type-9']],
-  ])('a model read again after its types changed is placed anew, with the selection kept and a focus in %s never on the page\'s body, nor its ring left on a box', async (_, from, before) => {
-    const f = mount(boxes(LARGE)), el = elOf(f), store = TestBed.inject(BrainStore);
+    ['the details', (el: HTMLElement) => el.querySelector<HTMLElement>('.dm-right a.dp-count')!, [], '.dp-count'],
+    ['the list', (el: HTMLElement) => itemOf(el, 'Type-9'), ['Type-9'], '.scene'],
+  ])('a model read again after its types changed is placed anew, with the selection kept and a focus in %s never on the page\'s body, nor its ring left on a box', async (_, from, before, after) => {
+    const model = boxes(LARGE), f = mount(model), el = elOf(f), store = TestBed.inject(BrainStore);
     const ringed = (): (string | undefined)[] => [...el.querySelectorAll<HTMLElement>('.scene-hook [data-box]')].filter((b) => b.dataset['focused'] === '1').map((b) => b.dataset['node']);
     const described = (types: object): void => { store.spaceMeta.set({ spaceId: 'large', typeSchemas: { entity: types } } as SpaceMetaResponse); f.detectChanges(); };
     described({});
@@ -288,11 +288,13 @@ describe('the Data model tab places a large space off the page\'s thread', () =>
     from(el).focus();
     f.detectChanges();
     expect([document.activeElement, ringed()], 'premise: where the focus stands, and the box that is ringed for it').toEqual([from(el), before]);
+    model.entityTypes = boxes(LARGE + 1).entityTypes;
     described({ 'Type-7': {} });
     await asked(f, 2);
     expect(el.contains(document.activeElement), 'the focus went with what held it').toBe(true);
     calls[1]!.answer(inAGrid(calls[1]!.scene));
     await until(f, () => expect(boxOf(el, 'Type-7')?.dataset['sel'], 'the selection was lost').toBe('1'));
+    await until(f, () => expect(document.activeElement?.matches(after), 'the focus is not where the reader goes on').toBe(true));
     expect(ringed(), 'a box is ringed, and no item of the list holds the focus').toEqual([]);
   });
 
