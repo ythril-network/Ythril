@@ -138,7 +138,7 @@ describe('delete_file describes the cascade it really performs', () => {
   });
 
   /**
-   * The first line of each block around `at` in which a failure can be survived: a `catch`, a `try` that has one, a `try` whose `finally` returns.
+   * The first line of each block around `at` in which a failure can be survived: a `catch`, a `try` that has one, a `try` whose `finally` jumps out.
    * A `try` with any other `finally` hands the failure on.
    */
   const survivorsAround = (text, at, label) => {
@@ -147,7 +147,7 @@ describe('delete_file describes the cascade it really performs', () => {
     const [head] = block.split('\n');
     const start = text.lastIndexOf(block, at);
     const after = text.slice(start + block.length);
-    const handsOn = !/\bcatch\b/.test(head) && /^\s*finally\b/.test(after) && !/\breturn\b/.test(blockAfter(after, 0, label));
+    const handsOn = !/\bcatch\b/.test(head) && /^\s*finally\b/.test(after) && !/\b(?:return|break|continue)\b/.test(blockAfter(after, 0, label));
     return [...(handsOn ? [] : [head]), ...survivorsAround(text, start, label)];
   };
   // The two things that name a file by its path go in the same two passes: its links (Q-464) and its edges (Q-1141).
@@ -165,7 +165,7 @@ describe('delete_file describes the cascade it really performs', () => {
       const statement = statementAround(text, m.index, `the ${what} remover's statement`);
       return { at: m.index, bounded: statement.includes(bound) };
     });
-    const awaited = new RegExp(`^await\\s+${remover}\\(`);
+    const awaited = new RegExp(`^await\\s+${remover}\\((?:(?!\\.(?:catch|then)\\()[^])*$`);
     const file = body('deleteFileCascade');
     const bytes = file.indexOf('deleteStoredIfPresent(');
     const row = file.indexOf('removeFileHere(');
@@ -189,14 +189,15 @@ describe('delete_file describes the cascade it really performs', () => {
         assert.match(statement.trimStart(), awaited, `${where} does not await ${remover} directly: a failure in it must fail the delete, never be logged and survived — ${statement.slice(0, 120)}`);
         assert.deepEqual(survivorsAround(text, at, `${where}: blocks around the ${what} remover`), [],
           `${where} calls ${remover} inside a try or a catch: the delete would answer done with the ${what} left`);
-        // The second pass is handed to `lastPass` and to nothing else, which could survive its failure unseen by the line above.
-        if (secondPass) for (const head of enclosingBlocksMatching(text, at, /=>\s*\{$/, `${where}: what the second pass is handed to`)) {
-          assert.match(head, /^\s*await lastPass\(/, `${where} hands its second pass over the ${what} to something that is not lastPass`);
+        // Handed as a function to nothing but these two, since another one could survive its failure unseen by the line above.
+        for (const head of enclosingBlocksMatching(text, at, /=>\s*\{$/, `${where}: what a pass is handed to`)) {
+          assert.match(head, secondPass ? /^\s*await lastPass\(spaceId, \w+, async \(\) => \{$/ : /= await withPendingTombstones\([^=]*, async \(pending\) => \{$/, `${where} hands a pass over the ${what} to something else`);
         }
       }
+      assert.doesNotMatch(statementAround(text, text.indexOf('await lastPass('), `${where}: lastPass`), /\}\s*\)\s*\./, `${where} survives a failure that lastPass throws on`);
     }
     // It names the path in the log, and has to throw the failure on.
-    assert.match(body('lastPass'), /\bcatch\s*\(err\)\s*\{[^{}]*\bthrow err;\s*\}/, 'lastPass logs a failure and survives it');
+    assert.match(body('lastPass'), /\{\n\s*try \{ await pass\(\); \} catch \(err\) \{\n\s*sayMayBeLeft\([^;]*\);\n\s*throw err;\n\s*\}$/, 'lastPass does more or less than to log a failure and throw it on');
     // The delete of a path a move carried a file to takes what is left at the source too, as the cascades do: awaited directly, in no try or catch.
     const carried = body('removeWhatAMovedFileLeftAtItsSource');
     const carriedCalls = callsOfRemover(carried);
@@ -205,6 +206,7 @@ describe('delete_file describes the cascade it really performs', () => {
     for (const { at } of carriedCalls) {
       assert.match(statementAround(carried, at, `the moved source's ${what} remover statement`).trimStart(), awaited, `a moved source's ${remover} is not awaited directly`);
       assert.deepEqual(survivorsAround(carried, at, `blocks around the moved source's ${what} remover`), [], `a moved source's ${remover} sits in a try or a catch`);
+      assert.deepEqual(enclosingBlocksMatching(carried, at, /=>\s*\{$/, 'the moved source'), [], `a moved source's ${remover} is handed to another function`);
     }
   });
 
