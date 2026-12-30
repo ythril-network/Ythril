@@ -45,7 +45,7 @@ const GiB = 1024 * MiB;
 const SPACES = ['putmany', 'onemore', 'groupmany', 'patchmany', 'toolmany', 'quota', 'huge', 'room', 'nearone', 'neargroup', 'over'];
 
 describe('a space holds as many types as its storage allows', { skip, timeout: 600_000 }, () => {
-  let inst, schemaLibraryRouter, schemaTextOf, BOUND, measureUsage, quotaSentence;
+  let inst, schemaLibraryRouter, schemaTextOf, BOUND, measureUsage, QuotaError;
   /** A type map of the given text size, from the server's own text. */
   const sized = (bytes, kind) => typesOfSize(schemaTextOf, bytes, kind);
   before(async () => {
@@ -62,8 +62,7 @@ describe('a space holds as many types as its storage allows', { skip, timeout: 6
     ({ schemaLibraryRouter } = await import('../../server/dist/api/schema-library.js'));
     ({ schemaTextOf } = await import('../../server/dist/spaces/schema-stamp.js'));
     ({ SCHEMA_SNAPSHOT_MAX_BYTES: BOUND } = await import('../../server/dist/spaces/schema-snapshot.js'));
-    ({ measureUsage } = await import('../../server/dist/quota/quota.js'));
-    ({ quotaSentence } = await import('../../server/dist/spaces/schema-room.js'));
+    ({ measureUsage, QuotaError } = await import('../../server/dist/quota/quota.js'));
   });
   after(async () => {
     inst?.close();
@@ -108,11 +107,11 @@ describe('a space holds as many types as its storage allows', { skip, timeout: 6
 
   it('with the storage hard limit reached, a write that grows the schema is refused 507 with the quota\'s sentence on every door, and nothing is stored', atTheLimit(async () => {
     seed('quota', { entity: typesOf(3) });
-    const quotaWords = /Storage (total|brain) hard limit exceeded: ([\d.]+) MiB used of 0 MiB allowed/;
+    const quotaWords = /This instance has no room for this: it would take ([\d.]+) MiB of its 0 MiB for records/;
     const one = await inst.doors['put-single-type']('quota', { typeSchemas: { entity: { added: {} } } });
     assert.equal(one.status, 507, one.text.slice(0, 300));
     assert.match(one.body?.error ?? '', quotaWords);
-    assert.ok(Number(quotaWords.exec(one.body.error)[2]) > 0, `the sentence shows no used figure: ${one.body.error}`);
+    assert.ok(Number(quotaWords.exec(one.body.error)[1]) > 0, `the sentence shows no used figure: ${one.body.error}`);
     assert.equal(one.body?.storageExceeded, true);
     const whole = await inst.doors['put-schema']('quota', { typeSchemas: { entity: typesOf(4) } });
     assert.equal(whole.status, 507, whole.text.slice(0, 300));
@@ -217,13 +216,13 @@ describe('a space holds as many types as its storage allows', { skip, timeout: 6
 
   it('the quota sentence states figures whose used value is visibly over the limit, at any size', () => {
     const figure = (text, which) => {
-      const m = /: ([\d.]+) (MiB|GiB) used of ([\d.]+) (MiB|GiB) allowed/.exec(text);
+      const m = /would take ([\d.]+) (MiB|GiB) of its ([\d.]+) (MiB|GiB) /.exec(text);
       assert.ok(m, text);
       const unit = (u) => (u === 'GiB' ? 1024 : 1);
       return which === 'used' ? Number(m[1]) * unit(m[2]) : Number(m[3]) * unit(m[4]);
     };
     for (const [used, limit] of [[0.02, 0], [0.003, 0.0029], [1.004, 1], [250.003, 250], [0.0004, 0.0001]]) {
-      const text = quotaSentence('brain', used, limit);
+      const text = new QuotaError('brain', used, limit).message;
       assert.ok(figure(text, 'used') > figure(text, 'limit'), `used ${used} GiB of ${limit} GiB reads as: ${text}`);
     }
   });

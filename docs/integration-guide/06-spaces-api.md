@@ -108,7 +108,7 @@ Authorization: Bearer <admin-token>
 | `id` | no | Lowercase `^[a-z0-9-]+$`, max 40 chars. Auto-generated if omitted. |
 | `label` | yes | Human-readable display name, max 200 chars. |
 | `folders` | no | Pre-create these directories on disk at space creation time. |
-| `maxGiB` | no | Maximum storage quota for the space (positive number in GiB). |
+| `maxGiB` | no | The most the space may store, records and files together (positive number in GiB). A write there is no room for is refused `507` ([Storage Quotas](17-quotas-pagination-oidc.md#storage-quotas)). |
 | `faceDescriptorDims` | no | Width of this space's face descriptors (integer, 64–4096, default 128). Changeable later **only while the space has never held a face descriptor** — see below. |
 
 **`faceDescriptorDims` is refused by the space's STATE, not by the surface you ask on.** The space's face

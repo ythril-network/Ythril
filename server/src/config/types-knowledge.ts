@@ -158,6 +158,9 @@ export const LINK_INPUT_FIELDS: Readonly<Record<RefKind, string>> = Object.freez
   })) as Record<RefKind, string>,
 );
 
+/** What a record says it concerns, by the kind of thing concerned. Absent means "leave that class alone". */
+export type DesiredLinks = Partial<Record<RefKind, readonly string[]>>;
+
 /** The instance that wrote a record, as every record carries it. */
 export interface AuthorRef {
   instanceId: string;

@@ -23,6 +23,7 @@ import { extractListingAsked, extractListingRefusal, readExtractListing } from '
 import { getFileMeta } from '../../files/file-meta.js';
 import { writeWarningFields } from '../../brain/write-validation.js';
 import { linkTargetRemovedWarnings } from '../../brain/gone-entity-references.js';
+import { storageWarning } from '../../quota/quota.js';
 import { toDocId } from '../../util/paths.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
 
@@ -226,17 +227,16 @@ export const write_fileTool: ToolHandler = {
     if (a['properties'] != null && typeof a['properties'] === 'object' && !Array.isArray(a['properties'])) {
       meta.properties = a['properties'] as Record<string, string | number | boolean>;
     }
-    // Quota, bytes, metadata, the processing queue and the webhook — one sequence for every door
+    // Room, bytes, metadata, the processing queue and the webhook — one sequence for every door
     // (`files/store-file.ts`). MCP has no Content-Type; the dispatcher derives it from the extension.
     const ifFmt = typeof a['inputFormat'] === 'string' ? a['inputFormat'] as InputFormat : 'auto';
     await assertDestinationReachable(callSpace, filePath);
-    const { sha256, sizeBytes, quota: wfQuota } = await storeFile(callSpace, filePath, bytes,
+    const { sha256, sizeBytes } = await storeFile(callSpace, filePath, bytes,
       { meta, inputFormat: ifFmt, ...(ctx.actor ? { actor: ctx.actor as Record<string, unknown> } : {}) });
-    const wfText = `Written (sha256: ${sha256}).`
-      + (wfQuota.softBreached ? `\n⚠️ Storage warning: ${wfQuota.warning}` : '');
+    const warning = await storageWarning('files');
     return {
-      content: [{ type: 'text' as const, text: wfText }],
-      structuredContent: { path: filePath, sha256, sizeBytes, ...(wfQuota.softBreached ? { warning: wfQuota.warning } : {}) },
+      content: [{ type: 'text' as const, text: `Written (sha256: ${sha256}).${warning ? `\n⚠️ Storage warning: ${warning}` : ''}` }],
+      structuredContent: { path: filePath, sha256, sizeBytes, ...(warning ? { warning } : {}) },
     };
   },
 };

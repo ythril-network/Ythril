@@ -1,5 +1,5 @@
 /**
- * Store one file in a space: quota, staged bytes, metadata, the bytes into the tree, the processing queue, the webhook — in that order, once.
+ * Store one file in a space: room for it, staged bytes, metadata, the bytes into the tree, the processing queue, the webhook — in that order, once.
  *
  * Three doors write a file: the REST upload, MCP `write_file`, and `ingest` (a conversation's transcripts). The
  * sequence was written out in the first two and was about to be written a third time. What a hand-written copy
@@ -13,7 +13,7 @@
  * renames it into place after the row write, under the path lock, and only while the live row still names those bytes. Written into the
  * tree first, a row write that lost its race left the new bytes under the old row and the old bytes gone.
  *
- * A quota refusal is thrown as `QuotaError` for the door to map (REST answers 507, MCP an error result).
+ * No room for the file is thrown as `QuotaError` before a byte is staged, and every door answers it alike (`quota/quota-answer.ts`).
  */
 import { sha256Hex } from '../util/sha256-hex.js';
 import { stageFileBytes, commitStagedFile, type StagedFile } from './files.js';
@@ -25,7 +25,8 @@ import type { AuthorRef } from '../config/types.js';
 import { recordAndDispatchFile, type DispatchResult } from './dispatch.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
 import type { InputFormat } from './converters/pipeline.js';
-import { checkQuota } from '../quota/quota.js';
+import { withRoom } from '../quota/space-room.js';
+import { fileGrowth } from './file-growth.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { withinWriteBound } from '../db/write-bound.js';
 
@@ -172,11 +173,8 @@ export async function recordStoredFile(
   }
 }
 
-/** The whole sequence: quota, staged bytes, then `recordStoredFile`. */
-export async function storeFile(
-  spaceId: string, filePath: string, bytes: Buffer, opts: StoreOpts = {},
-): Promise<Stored & { quota: Awaited<ReturnType<typeof checkQuota>> }> {
-  const quota = await checkQuota('files', bytes.length);
-  const staged = await stageFileBytes(spaceId, filePath, bytes);
-  return { ...(await recordStoredFile(spaceId, filePath, staged, opts)), quota };
+/** The whole sequence: room for the file, staged bytes, then `recordStoredFile`. */
+export async function storeFile(spaceId: string, filePath: string, bytes: Buffer, opts: StoreOpts = {}): Promise<Stored> {
+  return withRoom(spaceId, () => fileGrowth(spaceId, filePath, bytes.length, opts), async () => (
+    recordStoredFile(spaceId, filePath, await stageFileBytes(spaceId, filePath, bytes), opts)));
 }

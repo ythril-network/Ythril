@@ -30,6 +30,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { planChrono, chronoWant, type ChronoInput, type ChronoFields } from './write-plan/plan-chrono.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+import { updateGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 // Re-exported so existing importers (and the C5 tests) keep reaching it here; it lives in its own leaf
 // module only to keep chrono.ts ↔ recall.ts from importing each other. See chrono-status.ts.
@@ -198,8 +200,9 @@ export async function updateChrono(
   // function is exactly the test for another writer landing in the window. Observation only — no write that
   // previously succeeded is now rejected.
   // The store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`): an act registered while this update was being
-  // prepared refuses it, and one registered after waits for it.
-  const beforeWrite = await admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (at) => {
+  // prepared refuses it, and one registered after waits for it. It begins once the space has room for what the patch and its links add.
+  const links = (updates.linkEntities?.length ?? 0) + (updates.linkFacts?.length ?? 0);
+  const beforeWrite = await withRoom(spaceId, () => updateGrowth(spaceId, 'chrono', existing, $set, $unset, links), () => admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
@@ -215,7 +218,7 @@ export async function updateChrono(
       asUpdate<ChronoEntry>(updateOp),
       { returnDocument: 'before' },
     );
-  }, 'chrono.update')) as ChronoEntry | null;
+  }, 'chrono.update'))) as ChronoEntry | null;
   brainWriteSeqTotal.labels({
     collection: 'chrono',
     outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),

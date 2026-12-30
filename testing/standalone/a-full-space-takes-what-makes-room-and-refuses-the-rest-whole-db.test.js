@@ -7,8 +7,9 @@
  *   makes room a save is taken at once. A limit that refused them would leave a space nobody can empty.
  * - **A refusal leaves nothing behind.** A save whose edges do not fit stores no record without its edges, an RDF import that does not fit leaves no act
  *   standing (a standing act would refuse the deletions that make room), and an upload that does not fit stages no part.
- * - **The room counts what is still to come.** Of two saves at one moment one gets the last room; records are refused for the vectors they will bring; an
- *   upload that has begun keeps the room for the rest of itself, until nobody has continued it for an hour.
+ * - **The room counts what is still to come.** Of two saves at one moment one gets the last room; records are refused for the vectors they will bring and
+ *   for the text a search reads, which is stored beside the fields it is made of; an upload that has begun keeps the room for the rest of itself, until
+ *   nobody has continued it for an hour.
  * - **What is not refused.** A restore and an administrator's import land whole, above the limit, and the next save is judged by what they brought. The
  *   conversion of stored records to a changed schema ends: refused half way it would leave records of two forms.
  *
@@ -40,10 +41,11 @@ const weighed = (unit) => ({ suppressEmbeddings: true, validationMode: 'warn', t
 } } } } });
 
 const SPACES = {
-  full: {}, freed: {}, pair: {}, whole: {}, landed: {}, restored: {}, parts: {}, idle: {},
+  full: {}, freed: {}, pair: {}, whole: {}, landed: {}, restored: {}, parts: {}, idle: {}, twice: {}, sized: {},
   loaded: rdfMeta('loaded', { validationMode: 'off' }),
   vectors: { suppressEmbeddings: false },
   convert: weighed('kg'),
+  again: { typeSchemas: { edge: { owns: { inverseOf: 'ownedBy' }, marriedTo: { symmetric: true } } } },
 };
 
 describe('a full space takes what makes room and refuses the rest whole (real routes, real MCP, real MongoDB)', { skip, timeout: 300_000 }, () => {
@@ -51,6 +53,8 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
   before(async () => {
     d = await openRdfImportDoors({ suite: SUITE, spaces: Object.entries(SPACES).map(([space, meta]) => ({ id: space, meta: { suppressEmbeddings: true, ...meta } })) });
     key = (await d.mint('writer', {}, { admin: true })).key;
+    // As every space has it after its first start: a deletion reads the links of what it deletes.
+    d.loader.mutateConfig((cfg) => { for (const space of cfg.spaces) space.completeLinkage = true; });
   });
   after(async () => { await d?.close(); });
 
@@ -68,7 +72,8 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
     return { status: r.status, body: json, text: `${r.status} ${answer.slice(0, 300)}` };
   }
   const inSpace = (space, rest) => `/api/brain/spaces/${space}/${rest}`;
-  const save = (space, kib) => send('POST', inSpace(space, 'facts'), { fact: `a fact of ${kib} KiB`, description: text(kib), checkDuplicates: false });
+  /** Save a fact that takes `kib`: its text is stored twice, as it was sent and as a search reads it. */
+  const save = (space, kib) => send('POST', inSpace(space, 'facts'), { fact: `a fact of ${kib} KiB`, description: text(kib / 2), checkDuplicates: false });
   const taken = (answer, what) => assert.ok(answer.status >= 200 && answer.status < 300, `${what} was not taken: ${answer.text}`);
   const refused = (answer, what) => assert.deepEqual([answer.status, answer.body?.code], [507, 'storage_exceeded'], `${what}: ${answer.text}`);
 
@@ -108,6 +113,21 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
       refused(await save('freed', 1), 'a save into the full space');
       taken(await send('DELETE', inSpace('freed', `facts/${gone}`)), 'the deletion');
       taken(await save('freed', 1), 'the save after it');
+    });
+
+    it('an edge that is stored is taken again, from whichever end it is told', async () => {
+      const mia = id('e7'), fluffy = id('e8');
+      await seed('again', 'entities', build.entity('again', mia, 1), build.entity('again', fluffy, 2));
+      const description = text(2);
+      const batch = (edge) => send('POST', inSpace('again', 'bulk'), { edges: [{ ...edge, description }] });
+      const stored = [{ from: mia, to: fluffy, label: 'owns' }, { from: mia, to: fluffy, label: 'marriedTo' }];
+      for (const edge of stored) taken(await batch(edge), `a new edge ${edge.label}`);
+      limit('again', 1);
+      refused(await batch({ from: mia, to: fluffy, label: 'feeds' }), 'one more edge');
+      const told = [...stored, { from: fluffy, to: mia, label: 'ownedBy' }, { from: fluffy, to: mia, label: 'marriedTo' }];
+      for (const edge of told) taken(await batch(edge), `${edge.label} from ${edge.from === mia ? 'its first' : 'its other'} end`);
+      taken(await send('PATCH', inSpace('again', `entities/${fluffy}`), { edges: [{ to: mia, label: 'ownedBy', description }] }), 'ownedBy with an update of its record');
+      assert.equal(await coll('again', 'edges').countDocuments({}), stored.length);
     });
   });
 
@@ -178,6 +198,40 @@ describe('a full space takes what makes room and refuses the rest whole (real ro
       d.loader.mutateConfig((cfg) => { cfg.spaces.find(s => s.id === 'vectors').meta.suppressEmbeddings = true; });
       taken(await send('POST', inSpace('vectors', 'bulk'), { facts }), 'the same batch where no vector is made');
       assert.equal(await coll('vectors', 'facts').countDocuments({}), facts.length);
+    });
+
+    it('a text is counted as often as it is stored, whichever way it comes', async () => {
+      const stands = id('f4'), end = id('e4');
+      await seed('twice', 'facts', build.fact('twice', stands, 1));
+      await seed('twice', 'entities', build.entity('twice', end, 2));
+      const ways = {
+        'a batch': (description) => send('POST', inSpace('twice', 'bulk'), { facts: [{ fact: 'of a batch', description }] }),
+        'a save with an edge': (description) => send('POST', inSpace('twice', 'facts'), { fact: 'with an edge', description, checkDuplicates: false, edges: [{ to: end, label: 'names' }] }),
+        'an update': (description) => send('PATCH', inSpace('twice', `facts/${stands}`), { description }),
+      };
+      // Room for the text once, and not for the text a search reads as well.
+      limit('twice', 150 * KiB);
+      for (const [what, write] of Object.entries(ways)) refused(await write(text(100)), `${what} of 100 KiB`);
+      for (const [what, write] of Object.entries(ways)) taken(await write(text(10)), `${what} of 10 KiB`);
+    });
+
+    it('a save asks for as much as its record takes in the database, whatever kind it is', async () => {
+      const { bodiesGrowth } = await import('../../server/dist/quota/record-growth.js');
+      const from = id('e5'), to = id('e6');
+      await seed('sized', 'entities', build.entity('sized', from, 1), build.entity('sized', to, 2));
+      const says = { description: text(30), tags: ['sized', 'a tag of a few words'], properties: { place: text(4), year: 1999 } };
+      const records = [
+        ['fact', 'facts', { fact: 'a sized fact', ...says, checkDuplicates: false }],
+        ['entity', 'entities', { name: 'a sized entity', type: 'concept', ...says }],
+        ['chrono', 'chrono', { title: 'a sized event', type: 'event', startsAt: '2026-10-21T00:00:00.000Z', ...says }],
+        ['edge', 'edges', { from, to, label: 'names', ...says }],
+      ];
+      for (const [kind, part, body] of records) {
+        taken(await send('POST', inSpace('sized', part), body), `the ${kind}`);
+        const [{ bytes }] = await coll('sized', part).aggregate([{ $match: { tags: 'sized' } }, { $project: { bytes: { $bsonSize: '$$ROOT' } } }]).toArray();
+        const asked = bodiesGrowth('sized', [{ kind, body }]).brain;
+        assert.ok(asked >= bytes && asked < bytes + 2 * KiB, `the ${kind} takes ${bytes} bytes, and ${asked} were asked for`);
+      }
     });
 
     const TOTAL = 200 * KiB, HALF = TOTAL / 2;

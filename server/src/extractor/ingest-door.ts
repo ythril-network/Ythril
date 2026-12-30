@@ -18,12 +18,15 @@ import { generate, generationBackend } from './generate.js';
 import { isNlpAvailable, spansOf } from './conversation/nlp-client.js';
 import { spaceEntitySearch } from './conversation/shortlist.js';
 import { extractConversation } from './conversation/extract.js';
-import { writeExtraction } from './conversation/write-extraction.js';
-import { parseIngestRequest, ingestRefusals, spaceContextFrom, startIngest, type IngestDeps, type IngestProbes } from './ingest.js';
+import { extractionGrowth, writeExtraction } from './conversation/write-extraction.js';
+import { parseIngestRequest, ingestRefusals, spaceContextFrom, startIngest, transcriptOf, type IngestDeps, type IngestProbes, type IngestRequest } from './ingest.js';
 import { ingestRuns, INGEST_BUSY, type IngestRun } from './ingest-runs.js';
 import { holdsRung, rungRefusal } from '../auth/reachable-spaces.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { consumeHeavyToolCall, HEAVY_CALLS_PER_WINDOW } from '../rate-limit/heavy-tool.js';
+import { growthTogether } from '../quota/record-growth.js';
+import type { Growth } from '../quota/room-ledger.js';
+import { holdRoom } from '../quota/space-room.js';
 import { unknownSpaceAnswer } from '../spaces/unknown-space.js';
 
 /** The refusal a caller over the rail gets, the same words on both doors. */
@@ -52,6 +55,20 @@ export type BeginIngest =
   | { status: 400 | 403 | 404 | 410 | 429; error: string }
   | { status: 409; error: string; refusals: string[] };
 
+/**
+ * What a run brings, as far as it is known before a model is asked: an extraction all of it, a conversation its transcripts, and for its records as much
+ * again as was said in it.
+ */
+function growthOfRun(spaceId: string, request: IngestRequest, opts: { claimType: string; transcripts: boolean }): Growth {
+  if (request.extraction) return extractionGrowth(spaceId, request.extraction, opts);
+  const sessions = [...transcriptOf(request.conversation!)].map(([date, text]) => ({ date, turns: [], text }));
+  return growthTogether([
+    { brain: sessions.reduce((bytes, s) => bytes + Buffer.byteLength(s.text, 'utf8'), 0) },
+    extractionGrowth(spaceId, { conversationId: request.conversationId, sessions }, opts),
+  ]);
+}
+
+/** @throws QuotaError when the space or the instance has no room for what the run would write: refused before a model is paid. */
 export async function beginIngest(
   spaceId: string, body: unknown, rights: TokenRights | undefined,
   /** Who the rail counts against: the calling token's id, or its IP when it has none. */
@@ -71,9 +88,11 @@ export async function beginIngest(
   }
   // Before the rate limit, so a start refused for capacity costs the caller no slot.
   if (!ingestRuns.hasRoom()) return { status: 429, error: INGEST_BUSY };
-  if (!consumeHeavyToolCall(callerKey)) return { status: 429, error: INGEST_RATE_LIMITED };
   // Fails closed: no rights matrix means no second area, so no files.
   const transcripts = !!rights && holdsRung(rights, spaceId, 'files', 'write');
+  // Given back at once: the write asks again, for what the run found (`writeExtraction`).
+  (await holdRoom(spaceId, () => growthOfRun(spaceId, parsed.request, { claimType: ctx.claimType, transcripts }))).cancel();
+  if (!consumeHeavyToolCall(callerKey)) return { status: 429, error: INGEST_RATE_LIMITED };
   return { status: 202, run: startIngest(spaceId, parsed.request, ctx, productionDeps(spaceId), { transcripts }) };
 }
 

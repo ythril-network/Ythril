@@ -13,7 +13,7 @@ import { createChrono, updateChrono, getChronoById, deleteChrono, parseRecurrenc
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { writeSpaceOf, answeredUnknownSpace } from '../write-target-answer.js';
-import { getAllowedChronoTypes, type SchemaViolation } from '../../spaces/schema-validation.js';
+import { getAllowedChronoTypes } from '../../spaces/schema-validation.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { CHRONO_STATUSES } from '../../config/types.js';
 import type { ChronoStatus } from '../../config/types.js';
@@ -21,8 +21,8 @@ import { UUID_V4_RE, webhookToken, getSpaceMeta, ttlDaysFromBody, ttlDaysError, 
 import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } from '../../brain/write-validation.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
-import { assertConnections, connectionSubject, applyConnections } from '../../brain/write-connections.js';
-import { inlineNormalisedFields, type InlineNormalised } from '../../brain/normalised-answer.js';
+import { assertConnections, connectionSubject, applyConnections, saveWithConnections } from '../../brain/write-connections.js';
+import { inlineNormalisedFields } from '../../brain/normalised-answer.js';
 import { readEditAudit } from '../../brain/edit-audit.js';
 
 export const chronoRouter = Router();
@@ -104,8 +104,6 @@ chronoRouter.post('/spaces/:spaceId/chrono', globalRateLimit, requireSpaceAuth, 
   // The check moved into `createChrono`, so no caller can reach the collection around it — three copies of
   // this rule existed for create and two for update. The response shape is preserved by catching the refusal.
   let check: UpdateValidation | undefined;
-  /** What the inline edges that landed beside the record say (`applyConnections`): their warnings, and which were normalised (Q-767). */
-  let connected: { warnings: SchemaViolation[]; normalised: InlineNormalised[] } = { warnings: [], normalised: [] };
 
   const ttlErr = ttlDaysError(req.body);
   if (ttlErr) { res.status(400).json({ error: ttlErr }); return; }
@@ -129,31 +127,35 @@ chronoRouter.post('/spaces/:spaceId/chrono', globalRateLimit, requireSpaceAuth, 
   if ('error' in dupe) { res.status(400).json({ error: dupe.error }); return; }
   const writeOpts = { ...dupe.opts, ...(waitForEmbedding === true ? { waitForEmbedding: true } : {}) };
   const embedOpts = Object.keys(writeOpts).length > 0 ? writeOpts : undefined;
-  let entry;
+  let saved;
   try {
     // And the half a shape check cannot answer: a class this kind cannot hold, and — under strict linkage — an id
     // that names nothing, and every inline edge the space's schema refuses. BEFORE the record is written, or a refusal
     // leaves a row; inside this `try`, so it is answered as the record's own refusal is.
     await assertConnections(spaceId, 'chrono', await connectionSubject(spaceId, 'chrono', req.body, { id: safeId }), req.body);
-    entry = await createChrono(spaceId, {
-      title: title.trim(), type, startsAt, endsAt, status, confidence,
-      tags, description, properties: safeProps, recurrence: safeRecurrence,
-      id: safeId,
-    }, webhookToken(req), ttlDaysFromBody(req.body), { ...(embedOpts ?? {}), onValidation: c => { check = c; } });
-    /*
-     * `F-27`: the relationships this write asked for, in the same call.
-     *
-     * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
-     * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
-     * restate them and no two doors can disagree about them.
-     */
-    connected = await applyConnections(spaceId, entry._id, 'chrono', req.body, entry.author, webhookToken(req));
+    saved = await saveWithConnections(spaceId, 'chrono', safeId, req.body, async () => {
+      const entry = await createChrono(spaceId, {
+        title: title.trim(), type, startsAt, endsAt, status, confidence,
+        tags, description, properties: safeProps, recurrence: safeRecurrence,
+        id: safeId,
+      }, webhookToken(req), ttlDaysFromBody(req.body), { ...(embedOpts ?? {}), onValidation: c => { check = c; } });
+      /*
+       * `F-27`: the relationships this write asked for, in the same call.
+       *
+       * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
+       * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
+       * restate them and no two doors can disagree about them.
+       */
+      return { entry, connected: await applyConnections(spaceId, entry._id, 'chrono', req.body, entry.author, webhookToken(req)) };
+    });
   } catch (err) {
     const refused = connectionRefusalAnswer(err, 'create');
     if (refused) { res.status(refused.status).json(refused.body); return; }
     throw err;
   }
 
+  // `connected`: what the inline edges that landed beside the record say, their warnings and which were normalised (Q-767).
+  const { entry, connected } = saved;
   const result: Record<string, unknown> = { ...entry };
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
   const warnings = [...(check?.warnings ?? []), ...connected.warnings];
@@ -264,7 +266,7 @@ chronoRouter.patch('/spaces/:spaceId/chrono/:id', globalRateLimit, requireSpaceA
    *
    * The 422 is preserved: this route has always answered 422 where the create answers 400.
    */
-  let updated;
+  let saved;
   let updateCheck: UpdateValidation | undefined;
   try {
     // Refused BEFORE the update lands, or a bad link id or a refused inline edge leaves every other field already
@@ -274,35 +276,39 @@ chronoRouter.patch('/spaces/:spaceId/chrono/:id', globalRateLimit, requireSpaceA
       await assertConnections(editAudit.home!, 'chrono',
         await connectionSubject(editAudit.home!, 'chrono', req.body, { stored: prior }), req.body);
     }
-    updated = await findFirstAcrossMembers([spaceId], mid => updateChrono(mid, id, {
-      title, type, startsAt, endsAt, status, confidence,
-      tags, description, properties: safeProps, recurrence: safeRecurrence,
-      suppressEmbeddings, superseded,
-    }, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq, c => { updateCheck = c; }));
+    saved = await saveWithConnections(editAudit.home ?? spaceId, 'chrono', id, req.body, async () => {
+      const updated = await findFirstAcrossMembers([spaceId], mid => updateChrono(mid, id, {
+        title, type, startsAt, endsAt, status, confidence,
+        tags, description, properties: safeProps, recurrence: safeRecurrence,
+        suppressEmbeddings, superseded,
+      }, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq, c => { updateCheck = c; }));
+      if (!updated) return null;
+      req.auditSnapshots = editAudit.snapshots(updated);
+      /*
+       * `Q-30`: the connections, on the UPDATE too.
+       *
+       * Every create door applied these and no update door did, so a record's relationships could be
+       * set once and never changed. `entityIds` was the way round on an unconverted space, and a
+       * converted one refused it outright — so on a converted space there was no way at all, by either
+       * door. 5.0 removed that spelling, so these ARE the way.
+       *
+       * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
+       * and both semantics live in `applyConnections` so no door has to restate them.
+       *
+       * Keyed on `updated.spaceId` rather than a loop variable: the record says which member space it
+       * lives in, and a proxy write must land where the record is rather than where the search began.
+       */
+      return { updated, connected: await applyConnections(updated.spaceId, updated._id, 'chrono', req.body, updated.author, webhookToken(req)) };
+    });
   } catch (err) {
     const refused = connectionRefusalAnswer(err, 'update');
     if (refused) { res.status(refused.status).json(refused.body); return; }
     throw err;
   }
-  if (updated) {
-    req.auditSnapshots = editAudit.snapshots(updated);
+  if (saved) {
+    const { updated, connected } = saved;
     // The `warnings` array an update response did not have — see the facts route, where the
     // reasoning is written out. A warn-mode space reported on a create and said nothing on an edit.
-    /*
-     * `Q-30`: the connections, on the UPDATE too.
-     *
-     * Every create door applied these and no update door did, so a record's relationships could be
-     * set once and never changed. `entityIds` was the way round on an unconverted space, and a
-     * converted one refused it outright — so on a converted space there was no way at all, by either
-     * door. 5.0 removed that spelling, so these ARE the way.
-     *
-     * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
-     * and both semantics live in `applyConnections` so no door has to restate them.
-     *
-     * Keyed on `updated.spaceId` rather than a loop variable: the record says which member space it
-     * lives in, and a proxy write must land where the record is rather than where the search began.
-     */
-    const connected = await applyConnections(updated.spaceId, updated._id, 'chrono', req.body, updated.author, webhookToken(req));
     const updateWarnings = [...(updateCheck?.warnings ?? []), ...connected.warnings];
     res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(updateWarnings.length > 0 ? writeWarningFields(updateWarnings) : {}) });
     return;

@@ -111,11 +111,17 @@ export function comparedSizes(usedGiB: number, limitGiB: number): { unit: 'MiB' 
 /** The space whose own limit refused, and how much of its figure is for vectors that are still to be computed. */
 export interface SpaceAtLimit { id: string; pendingGiB: number }
 
-function spaceSentence(space: SpaceAtLimit, usedGiB: number, limitGiB: number): string {
+/** What each of the instance's limits counts, as its refusal says it. */
+const INSTANCE_LIMIT_OF: Readonly<Record<Exclude<LimitName, 'space'>, string>> = {
+  total: 'for files and records together', files: 'for files', brain: 'for records',
+};
+
+function noRoomSentence(area: LimitName, usedGiB: number, limitGiB: number, space?: SpaceAtLimit): string {
   const { unit, used, limit, inUnit } = comparedSizes(usedGiB, limitGiB);
-  const pending = inUnit(space.pendingGiB);
+  const pending = inUnit(space?.pendingGiB ?? 0);
   const waiting = Number(pending) > 0 ? `, ${pending} ${unit} of it for vectors still to be computed` : '';
-  return `Space '${space.id}' has no room for this: it would take ${used} ${unit} of its ${limit} ${unit}${waiting}. `
+  const who = space ? `Space '${space.id}'` : 'This instance';
+  return `${who} has no room for this: it would take ${used} ${unit} of its ${limit} ${unit}${area === 'space' ? '' : ` ${INSTANCE_LIMIT_OF[area]}`}${waiting}. `
     + 'Delete something, or ask an instance administrator to raise the limit.';
 }
 
@@ -128,9 +134,7 @@ export class QuotaError extends Error {
   readonly pendingGiB?: number;
 
   constructor(area: LimitName, usedGiB: number, limitGiB: number, space?: SpaceAtLimit) {
-    super(space
-      ? spaceSentence(space, usedGiB, limitGiB)
-      : `Storage ${area} hard limit exceeded: ${usedGiB.toFixed(2)} GiB used of ${limitGiB} GiB allowed`);
+    super(noRoomSentence(area, usedGiB, limitGiB, space));
     this.name = 'QuotaError';
     this.area = area;
     this.usedGiB = usedGiB;
@@ -533,6 +537,27 @@ async function measureUsageUncached(): Promise<UsageMeasurement> {
  */
 export const REPEATED_CHECK_USAGE_WINDOW_MS = 10_000;
 
+/** One sentence for each of the instance's soft limits that `usage` has reached: the one on everything, and the one on `area`. */
+function softLimitsReached(usage: UsageGiB, area: UsageArea): string[] {
+  const storage = getStorageConfig();
+  return ([['total', 'Storage', ' total'], ['files', 'File storage', ''], ['brain', 'Brain storage', '']] as const).flatMap(([limit, what, suffix]) => {
+    const gib = storage?.[limit]?.softLimitGiB;
+    if (gib == null || (limit !== 'total' && limit !== area) || usage[limit] < gib) return [];
+    return [`${what} soft limit reached: ${usage[limit].toFixed(2)} GiB / ${gib} GiB${suffix}`];
+  });
+}
+
+/**
+ * What an answer to a write says of the instance's soft limits, or `undefined` below them. It refuses nothing: whether there is room is asked by
+ * `withRoom` (`quota/space-room.ts`). Where no soft limit is set nothing is measured, and a burst of writes shares one measurement.
+ */
+export async function storageWarning(area: UsageArea): Promise<string | undefined> {
+  const storage = getStorageConfig();
+  if (storage?.total?.softLimitGiB == null && storage?.[area]?.softLimitGiB == null) return undefined;
+  const reached = softLimitsReached(await measureUsage(REPEATED_CHECK_USAGE_WINDOW_MS), area);
+  return reached.length > 0 ? reached.join('; ') : undefined;
+}
+
 /**
  * Check quota limits for a write operation.
  *
@@ -566,8 +591,6 @@ export async function checkQuota(
 
   const usage = await measureUsage(opts.maxAgeMs ?? 0);
   const incomingGiB = incomingBytes / GiB;
-  const warnings: string[] = [];
-  let softBreached = false;
 
   // ── Hard limits (throw on exceed) ─────────────────────────────────────
 
@@ -585,26 +608,8 @@ export async function checkQuota(
 
   // ── Soft limits (warn, do not reject) ─────────────────────────────────
 
-  if (storage.total?.softLimitGiB != null && usage.total >= storage.total.softLimitGiB) {
-    softBreached = true;
-    warnings.push(
-      `Storage soft limit reached: ${usage.total.toFixed(2)} GiB / ${storage.total.softLimitGiB} GiB total`,
-    );
-  }
-
-  if (area === 'files' && storage.files?.softLimitGiB != null && usage.files >= storage.files.softLimitGiB) {
-    softBreached = true;
-    warnings.push(
-      `File storage soft limit reached: ${usage.files.toFixed(2)} GiB / ${storage.files.softLimitGiB} GiB`,
-    );
-  }
-
-  if (area === 'brain' && storage.brain?.softLimitGiB != null && usage.brain >= storage.brain.softLimitGiB) {
-    softBreached = true;
-    warnings.push(
-      `Brain storage soft limit reached: ${usage.brain.toFixed(2)} GiB / ${storage.brain.softLimitGiB} GiB`,
-    );
-  }
+  const warnings = softLimitsReached(usage, area);
+  const softBreached = warnings.length > 0;
 
   /*
    * A measurement that could not read everything still ALLOWS the write — and says so.

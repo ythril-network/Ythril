@@ -16,7 +16,8 @@ import { shapeError } from './write-shape.js';
 import { factTextError, plannedInputError } from './record-checks.js';
 import { parseRecurrence } from './chrono.js';
 import { getConfig } from '../config/loader.js';
-import { checkQuota, QuotaError } from '../quota/quota.js';
+import { bodiesGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 import { resolveMetaRefs, getAllowedChronoTypes, type InstanceWrittenKeys } from '../spaces/schema-validation.js';
 import type { SpaceMeta } from '../config/types.js';
 import { isStrictLinkage } from '../spaces/space-lookup.js';
@@ -247,24 +248,6 @@ export function bulkBatchRefusal(input: Record<string, unknown>): string | null 
   return bulkSizeRefusal(input) ?? bulkItemsRefusal(input);
 }
 
-/** The status REST answers {@link bulkStorageRefusal} with: Insufficient Storage, as the fact doors answer it. */
-export const BULK_STORAGE_STATUS = 507;
-
-/**
- * Why this batch is refused before anything is written because the brain's hard storage limit is reached, or `null`: the body REST answers
- * {@link BULK_STORAGE_STATUS} with (the fact doors' own: the sentence and `storageExceeded`) and the sentence the tool answers as an error. The one question both doors
- * ask, so neither can drop it.
- */
-export async function bulkStorageRefusal(): Promise<{ error: string; storageExceeded: true } | null> {
-  try {
-    await checkQuota('brain');
-    return null;
-  } catch (err) {
-    if (err instanceof QuotaError) return { error: err.message, storageExceeded: true };
-    throw err;
-  }
-}
-
 /**
  * Why this ITEM's own `link*` and `edges` fields cannot be honoured, or `null` (`Q-44`).
  *
@@ -389,12 +372,15 @@ export async function bulkWrite(
 
   const normalised: BulkNormalised[] = [];
   const run = batchRun(spaceId, view, refs, reject, warn, { inserted, updated, connections, errors, normalised }, trusted.instanceWrittenKeys);
-  for (const p of prepared) await run.planRecord(p);
-  for (const [i, item] of slice(input.edges).entries()) {
-    if (unknown.refuses('edges', i)) continue;
-    await run.planTopLevelEdge(i, item, strict);
-  }
-  await run.flush();
+  // The batch is written in several commits, so it asks for room once, for all of them (Q-982): where there is none it is refused whole.
+  const edges = slice(input.edges).map((item, i) => ({ item, i })).filter(({ i }) => !unknown.refuses('edges', i));
+  const growth = () => bodiesGrowth(spaceId, [
+    ...prepared.map(p => ({ kind: p.kind, id: p.addresses, body: p.item })), ...edges.map(e => ({ kind: 'edge' as const, body: e.item }))]);
+  await withRoom(spaceId, growth, async () => {
+    for (const p of prepared) await run.planRecord(p);
+    for (const { i, item } of edges) await run.planTopLevelEdge(i, item, strict);
+    await run.flush();
+  });
   run.nameWhatLanded();
   unknown.finish();
 

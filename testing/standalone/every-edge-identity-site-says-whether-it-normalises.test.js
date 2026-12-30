@@ -77,6 +77,7 @@ const SITES = {
   // ── normalises-here: an identity derived from an edge this body normalised ───────────────────────────────────────
   'server/src/brain/write-plan/plan-edge.ts:planEdge': { word: 'normalises-here', why: 'the insert id (edgeIdFor) of the declared, converged edge' },
   'server/src/brain/edges.ts:updateEdgeById': { word: 'normalises-here', why: 'a relabel onto an inverse name re-keys onto the declared ends and kinds (rekeyEdge)' },
+  'server/src/quota/record-growth.ts:requestedEdge': { word: 'normalises-here', why: 'the stored edge whose room a requested one takes over, under any spelling of its relationship (tripletsToRead); it writes nothing' },
 
   // ── stored-form: an identity as it is stored ───────────────────────────────────────────────────────────────────────
   'server/src/brain/edge-rekey.ts:rekeyEdges': { word: 'stored-form', why: 'the id of a stored row moved onto the ends and label its caller states (the caller normalised them)' },
@@ -188,6 +189,7 @@ describe('every edge identity site says whether it normalises', () => {
 const FINDERS = [
   'server/src/brain/write-plan/guarded-relabel.ts:declareRelabel', 'server/src/brain/merge.ts:detectDuplicateEdges', 'server/src/brain/relink-references.ts:storedEdgeIdentities',
   'server/src/rdf/import-plan.ts:convergesBefore', 'server/src/rdf/sparql-update-plan.ts:storedNamed', 'server/src/brain/write-plan/guarded-relabel.ts:writeRelabel',
+  'server/src/quota/record-growth.ts:requestedEdge',
 ];
 describe('every finder of a stored edge asks for every spelling of its relationship', () => {
   it('each calls spellingsOf, tripletsToRead or convergedEdge of edge-declared-form.ts', () => {

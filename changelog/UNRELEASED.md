@@ -30,6 +30,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | An importer below 6.6.0 skips a 6.6 export's `schemaSnapshots`: records land without their schema versions | Import a 6.6 export into 6.6.0 or later |
 | A member below 6.6.0 keeps a schema vote's conversion steps, takes the schema and converts nothing | After it upgrades, run `POST /api/spaces/:id/schema-convert` on the changed types |
 | No 200-type limit per kind: a schema that grows at the storage hard limit is refused `507`, one over 10 MiB `413`; a single-type write over the rule limits `400` | Keep a schema within the limits |
+| A space's `maxGiB` is enforced: a save that would pass it is refused `507`. It counts files, records with their vectors and unfinished uploads; until now it was only shown | Raise or remove a limit that is near what the space holds |
+| The instance's hard storage limits hold for every save, no longer only for facts, batches, uploads and schemas | Look at the storage figures in `GET /api/spaces` before the upgrade, and raise a limit that is near |
 | A stored schema over a new limit for its rules goes on working, but a save that carries all its types, as the settings page sends it, is refused. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or hold fewer rules |
 | The audit row of a call a guard refused names the token it refused; it was empty | None; read `tokenId` on `403` and `429` rows |
 | An edit other writes outran three times answers `409 write_race_lost`, not `404`; so does an upload (it was `500`), the file unchanged | Retry it |
@@ -209,6 +211,10 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.
 - **Tokens:** in Settings → Tokens a click on a token's row, or Enter or Space on it, opens the token editor, where its label, rights, rate limit and second factor are edited; the row's rename and rights pencils are gone.
 - **Encryption at rest:** with `YTHRIL_MASTER_PASSPHRASE` set, saving the config and the other state files no longer stalls the server for a key derivation each time; the key is derived once per process, and files written this way open with every earlier release.
+- **Storage limits:** a save there is no room for is refused before anything of it is stored, on REST and MCP alike: `507` `storage_exceeded` with `limit` (`space`, `total`, `files` or `brain`), `usedGiB` and `limitGiB`. A delete, a merge and a save that makes a record smaller always pass.
+- **Storage limits:** saves that run at the same moment no longer pass a hard limit together, and a save right after a delete is judged by what is stored then.
+- **Storage limits:** an upload in parts is refused at its first part when the whole file has no room. Parts of an upload that nobody went on with for an hour are removed when a save in the space needs their room.
+- **Storage limits:** an ingest that has no room for its text is refused before a model is called, and an RDF import before its first record is written.
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read; their summaries, a contradiction's `fields` and a metadata conflict's `current` and `losing` show only with read on knowledge or files.
 - **Data quality:** a body the review routes refuse names its field first (`ids: ids must be a non-empty array`); an id over 1024 characters is `400`, was `404`, and a `rename` over the peer path length is refused.
 - **Data quality:** the duplicate and contradiction lists refuse a `skip` above 10000 with `400`; a list that goes on past it ends at a page saying `capped: true`, with no `nextSkip`. Over MCP a `limit` above 500 is refused, not lowered.
@@ -393,6 +399,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
 - **Housekeeping:** a space whose position clock is not read in time is passed over for that round, not set aside for minutes; its log line says so.
+- **Housekeeping:** the hourly removal of unfinished uploads no longer waits for ever on a folder that does not answer, as on a hung network mount: it says which space, and goes on with the next.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
 - **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once. Before, a replaced or retried file and an embedding job could wait up to 30 seconds for the queue's next full look.
 - **Media:** an image's caption written as a file's description is findable by meaning without a reindex.

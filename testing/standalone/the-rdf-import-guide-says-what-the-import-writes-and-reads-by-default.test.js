@@ -100,8 +100,7 @@ describe('the pages say what the import and its shared checks do to existing cal
   });
 
   it('L1: the changelog and the pages say the shared checks reach existing callers', () => {
-    const bulk = read('server/src/brain/bulk.ts');
-    const status = /BULK_STORAGE_STATUS = (\d+);/.exec(bulk)?.[1];
+    const status = /NO_ROOM_STATUS = (\d+);/.exec(read('server/src/quota/quota-answer.ts'))?.[1];
     assert.equal(status, '507');
     const mib = /JSON_BODY_MAX_BYTES = (\d+) \* 1024 \* 1024;/.exec(read('server/src/config/body-limits.ts'))?.[1];
     const size = `${mib} MiB`;

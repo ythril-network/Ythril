@@ -36,6 +36,8 @@ import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, MAX_CONFLICT_COPIES_PER_CALL, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
 import { parseStrictLimit } from '../util/strict-limit.js';
+import { quotaAnswer } from '../quota/quota-answer.js';
+import { withRoom } from '../quota/space-room.js';
 import { RequestRefusal } from '../util/errors.js';
 import { peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
@@ -69,7 +71,8 @@ const NOT_FOUND = 'Conflict not found';
  *     failed) closes the record and moves nothing. It comes before the next question, because the placement of an earlier attempt is
  *     standing at the destination and must not be refused against itself;
  *  5. nothing stands at the destination (`assertNothingStandsAt`), except this copy's own half-made link, which the placing finishes;
- *  6. the placing, which asks again under the locks (`placeIfFree`).
+ *  6. room for the copy in another space (`withRoom`: `507 storage_exceeded`);
+ *  7. the placing, which asks again under the locks (`placeIfFree`).
  */
 async function placeIncomingCopy(
   srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose }: { callerChose: boolean },
@@ -83,10 +86,13 @@ async function placeIncomingCopy(
       throw new RequestRefusal(`'${toDocId(dstPath)}' is a path this instance keeps for itself (a conversion's output, a conflict copy or a retired per-type schema file), and a resolution does not place a file there.`);
     }
     await assertDestinationReachable(dstSpaceId, dstPath);
-    if (await lstatIfPresent(srcAbs) === null) return 'nothing-to-place';
+    const copy = await lstatIfPresent(srcAbs);
+    if (copy === null) return 'nothing-to-place';
     await assertNothingStandsAt(dstSpaceId, dstPath, { placing: srcAbs });
     // `begun`: the conflict record being open IS the evidence that a hard link of the copy at the destination is this placing's own.
-    await placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
+    const place = (): Promise<void> => placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
+    // Within its space the copy is moved; to another space it brings its bytes.
+    await (dstSpaceId === spaceId ? place() : withRoom(dstSpaceId, { files: copy.size }, place));
     return 'resolved' as const;
   });
 }
@@ -458,6 +464,8 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
   if (err instanceof RequestRefusal) return { id, error: err.message, status: HTTP.BAD_REQUEST, ...(err instanceof CodedRefusal ? { code: err.code } : {}) };
+  const noRoom = quotaAnswer(err);
+  if (noRoom) return { id, error: noRoom.body.error, code: noRoom.body.code, status: noRoom.status };
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure

@@ -62,7 +62,7 @@ const EXEMPT_FUNCTIONS = new Map([
   // The import's writes are admitted and counted later by the planners' commit, under the import's own act.
   ['server/src/spaces/space-write-gate.ts:spaceWriteClosedNow', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/files.ts:ensureSpaceFilesDir', { why: ONLY_REMOVES_OR_REFUSES }],
-  ['server/src/files/chunks.ts:(anonymous)', { why: ONLY_REMOVES_OR_REFUSES }],
+  ['server/src/files/chunks.ts:removeUploadsOlderThan', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/converters/pipeline.ts:removeSidecarRows', { why: ONLY_REMOVES_OR_REFUSES }],
   ['server/src/files/derived-rows.ts:deleteRowsDerivedFrom', { why: ONLY_REMOVES_OR_REFUSES }],
   // The two clears a media or text RUN makes at its start (bundle-236): each deletes rows in chunks under the run's claim and writes nothing else.
@@ -408,8 +408,8 @@ describe('a write unit is counted from the moment the write gate lets it through
     // no count; a row that matches no asker fails, so the table cannot go stale into a hole.
     const askers = askingFunctions();
     assert.ok(askers.length >= 40, `only ${askers.length} function(s) found that ask the write gate: the derivation is broken, and an empty set passes every check below`);
-    for (const key of ['server/src/files/files.ts:writeFile', 'server/src/files/files.ts:moveFile', 'server/src/brain/write-plan/commit.ts:commitPlans',
-      'server/src/sync/arrivals.ts:writeArrivals', 'server/src/review/conflict-acts.ts:placeIncomingCopy', 'server/src/files/chunks.ts:storeChunk', 'server/src/files/chunks.ts:assembleChunks',
+    for (const key of ['server/src/files/files.ts:writeFile', 'server/src/files/files.ts:moveFile', 'server/src/brain/write-plan/commit.ts:landPlans',
+      'server/src/sync/arrivals.ts:writeArrivals', 'server/src/review/conflict-acts.ts:placeIncomingCopy', 'server/src/files/chunks.ts:stageRange', 'server/src/files/chunks.ts:assembleChunks',
       'server/src/review/conflict-acts.ts:executeResolve', 'server/src/brain/fact.ts:saveFact', 'server/src/brain/fact.ts:updateFact',
       'server/src/brain/entities.ts:updateEntityById', 'server/src/brain/edges.ts:updateEdgeById', 'server/src/brain/chrono.ts:updateChrono',
       'server/src/brain/edge-rekey.ts:rekeyEdges', 'server/src/brain/tombstones.ts:writeTombstones',

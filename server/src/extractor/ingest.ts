@@ -174,7 +174,7 @@ export interface IngestGrants {
 }
 
 /** A session's transcript, as the file stores it: one `speaker: text` line per turn. */
-function transcriptOf(conversation: LoadedConversation): Map<string, string> {
+export function transcriptOf(conversation: LoadedConversation): Map<string, string> {
   return new Map(conversation.sessions.map(s => [s.key, s.turns.map(t => `${t.speaker}: ${t.text}`).join('\n')]));
 }
 

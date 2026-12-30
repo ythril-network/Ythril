@@ -732,8 +732,8 @@ Lines of other jobs follow the same shape; the ones whose wording is worth knowi
   `Tombstone prune failed for space '<id>' (record tombstones | file tombstones): …`.
 - `Stale chunk cleanup failed for space '<id>' (<upload>): …`: one upload directory that cannot be examined or removed
   does not stop the clean-up of the others. When the folder of upload leftovers itself cannot be listed, the line is
-  `Stale chunk cleanup failed: <reason>`. A folder on a hung network mount is not ended by the bound, which is about the
-  database.
+  `Stale chunk cleanup failed: <reason>`. A folder that does not answer, as on a hung network mount, is given up after
+  **10 seconds** (a removal after **2 minutes**) and reported in the same way; the job goes on with the next space.
 - `Dupe scan failed for space '<id>': …` and `Contradiction scan failed for space '<id>': …`. A failure while a scan reads the
   records it starts from in a space is said too, not skipped in silence. A scan an operator starts (**Scan now**, or the API) says
   the same line ending `— retried next scan`: a space that fails does not stop the others from being scanned, and the API

@@ -85,6 +85,8 @@ export const HELPER_KEYS = Object.freeze({
   connectionSubject: { connection: 'both' },
   assertConnections: { connection: 'both' },
   applyConnections: { connection: 'both' },
+  // Weighs the record with its links and edges before the save asks for room.
+  saveWithConnections: { connection: 'both' },
   connectionsOf: { connection: 'both' },
   // Reads the link classes the edit names, to snapshot them for the audit row (`brain/edit-audit.ts`).
   readEditAudit: { connection: 'links' },

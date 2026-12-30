@@ -72,6 +72,8 @@ import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import type { EdgeInput as EdgeWriteInput } from './write-plan/plan-edge.js';
 import { MAX_TAGS, MAX_LINKS_PER_KIND, MAX_INLINE_EDGES, countError, tagsError } from '../util/request-bounds.js';
 import { beginPhase } from '../http/phase-timer.js';
+import { bodiesGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 /**
  * The write field for each kind — declared beside the kind vocabulary and re-exported here.
@@ -650,6 +652,19 @@ export async function applyConnections(
   } finally {
     endLinks();
   }
+}
+
+/**
+ * Run `save`, which stores one record and then the connections its request `body` states, once there is room for all of it (Q-982).
+ *
+ * What it prevents: a record that is stored, and links or edges of the same request that then find the space full. Every door that calls
+ * {@link applyConnections} runs its save in here. A body that states no connection is one write, and the record's writer asks for that itself.
+ * `id` is the record's where the request names it, so what it replaces is not counted twice.
+ */
+export function saveWithConnections<T>(spaceId: string, kind: RefKind, id: string | undefined, body: unknown, save: () => Promise<T>): Promise<T> {
+  const stated = (body ?? {}) as Record<string, unknown>;
+  if (!CONNECTION_BODY_KEYS.some(key => Array.isArray(stated[key]) && stated[key].length > 0)) return save();
+  return withRoom(spaceId, () => bodiesGrowth(spaceId, [{ kind, id, body }]), save);
 }
 
 /** An inline edge stored in its declared form (Q-767), declared beside the answer every record door gives it (`normalised-answer.ts`). */

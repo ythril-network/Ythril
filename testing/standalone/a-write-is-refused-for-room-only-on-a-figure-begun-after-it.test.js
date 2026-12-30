@@ -242,6 +242,28 @@ describe('a measurement that gives no figure', () => {
   });
 });
 
+describe('something large that was stored without asking (a restore)', () => {
+  it('is seen by the next write: it waits for a new figure, though the kept one had room for it', async () => {
+    const it_ = await measured({ brain: 10 });
+    it_.stored.brain = 95;
+    it_.ledger.outdate();
+    assert.ok((await it_.ask({ brain: 20 })).short, 'passed by a figure from before the restore');
+    assert.equal(it_.measured, 2);
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.ask({ brain: 1 }, LIMIT)), 'the figure measured since was not kept');
+  });
+
+  it('is not taken for seen by a measurement that began before it', async () => {
+    const it_ = await measured({ brain: 10, takes: 100 });
+    // Too much by the kept figure, so a measurement begins, and it reads the store before the restore lands.
+    const first = it_.ledger.ask({ brain: 95 }, LIMIT);
+    await it_.time.advance(50);
+    it_.stored.brain = 95;
+    it_.ledger.outdate();
+    const [, later] = await it_.time.drive(Promise.all([first, it_.ledger.ask({ brain: 20 }, LIMIT)]), { stepMs: 10 });
+    assert.ok(later.short, 'passed by the figure that was being read while the restore landed');
+  });
+});
+
 it('a figure that is off decides by what it says, and the next right one corrects it', async () => {
   // As after a hard stop of the database: its sizes are off by what the last minute wrote.
   const low = await measured({ brain: 40 });

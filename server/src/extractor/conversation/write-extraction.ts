@@ -37,6 +37,10 @@ import { INSTANCE_WRITTEN_PROPERTY_KEYS } from '../../spaces/schema-validation.j
 import type { ValidationMode } from '../../config/types.js';
 import { storeFile } from '../../files/store-file.js';
 import { updateFileMeta } from '../../files/file-meta.js';
+import { fileGrowth } from '../../files/file-growth.js';
+import { bodiesGrowth, growthTogether, type RequestedRecord } from '../../quota/record-growth.js';
+import type { Growth } from '../../quota/room-ledger.js';
+import { withRoom } from '../../quota/space-room.js';
 import { assertWritable, type SchemaEntry } from '../validate-extraction.js';
 import type { Extraction } from './assemble.js';
 import { inChunks } from '../../util/chunks.js';
@@ -86,17 +90,55 @@ type Item = Record<string, unknown>;
 /** A claim's `$ref`: its own key when an edge names it, otherwise its position — unique either way. */
 const claimRef = (c: { key?: string }, i: number) => c.key ?? `claim#${i}`;
 
+/** The transcripts carry the conversation in their path, so two conversations cannot overwrite each other's. */
+const transcriptPath = (conversationId: string, session: { key?: string; date: string }) => `transcripts/${conversationId}/${session.key ?? session.date}.md`;
+const TRANSCRIPT_META = { tags: ['transcript'] };
+
+export interface ExtractionOptions {
+  schemaEntries: SchemaEntry[];
+  claimType: string;
+  /** `false` writes the records and no files — for a caller that may not write files. */
+  transcripts: boolean;
+  validationMode?: ValidationMode;
+}
+
+/**
+ * What an extraction brings, at most: each record as a new one with the links it names, and each transcript. It reads what a caller sent before any
+ * check has read it, so an entry that is no record counts as nothing here and is refused by the check.
+ */
+export function extractionGrowth(
+  spaceId: string, extraction: Partial<Extraction> & Pick<Extraction, 'conversationId'>, { claimType, transcripts }: Pick<ExtractionOptions, 'claimType' | 'transcripts'>,
+): Growth {
+  const each = (list: unknown): Item[] => (Array.isArray(list) ? list.filter((x): x is Item => x !== null && typeof x === 'object') : []);
+  const claims = each(extraction.claims);
+  const records: RequestedRecord[] = [
+    ...each(extraction.entities).map(body => ({ kind: 'entity' as const, body })),
+    // A claim is linked from its events and from its transcript as well: one link row each, whichever side it is written on.
+    ...claims.map(c => ({ kind: 'fact' as const, body: { ...c, type: claimType, linkEntities: c['entities'], linkFacts: c['chrono'] } })),
+    ...each(extraction.chrono).map(c => ({ kind: 'chrono' as const, body: { ...c, linkEntities: c['entities'] } })),
+    ...each(extraction.edges).map(body => ({ kind: 'edge' as const, body })),
+  ];
+  const files = transcripts ? each(extraction.sessions).filter(s => typeof s['text'] === 'string').map((s) => {
+    const session = s as Extraction['sessions'][number];
+    const said = claims.filter(c => (c['session'] ?? c['statedOn']) === (session.key ?? session.date));
+    const named = new Set(said.flatMap(c => (Array.isArray(c['entities']) ? c['entities'] : [])));
+    const meta = { ...TRANSCRIPT_META, linkFacts: said.map((_, i) => i), linkEntities: [...named] };
+    return fileGrowth(spaceId, transcriptPath(extraction.conversationId, session), Buffer.byteLength(session.text!, 'utf8'), { meta });
+  }) : [];
+  return growthTogether([bodiesGrowth(spaceId, records), ...files]);
+}
+
+/** Write an extraction, once there is room for all of it. @throws QuotaError when there is none; nothing was written. */
 export async function writeExtraction(
-  spaceId: string,
-  extraction: Extraction,
-  /** `transcripts: false` writes the records and no files — for a caller that may not write files. */
-  opts: { schemaEntries: SchemaEntry[]; claimType: string; transcripts: boolean; validationMode?: ValidationMode },
-  writers: ExtractionWriters = DOOR,
+  spaceId: string, extraction: Extraction, opts: ExtractionOptions, writers: ExtractionWriters = DOOR,
 ): Promise<WriteOutcome> {
   // Refused before a single record is written — a half-written conversation is worse than none. The space's own mode says which of the
   // checks refuse: a key its type does not declare refuses in `strict` only (`warn` writes it and the batch door says so, `off` says nothing).
   assertWritable(extraction, opts.schemaEntries, opts.validationMode);
+  return withRoom(spaceId, () => extractionGrowth(spaceId, extraction, opts), () => landExtraction(spaceId, extraction, opts, writers));
+}
 
+async function landExtraction(spaceId: string, extraction: Extraction, opts: ExtractionOptions, writers: ExtractionWriters): Promise<WriteOutcome> {
   const ids: Record<string, string> = Object.fromEntries((extraction.existingEntities ?? []).map(e => [e.key, e.id]));
   const sourceTurns: Record<string, string[]> = {};
   const errors: WriteError[] = [];
@@ -182,9 +224,9 @@ export async function writeExtraction(
     const said = claims.flatMap((c, i) => ((c.session ?? c.statedOn) === sessionKey ? [[c, i] as const] : []));
     const linkFacts = said.flatMap(([c, i]) => (ids[claimRef(c, i)] ? [ids[claimRef(c, i)]!] : []));
     const linkEntities = [...new Set(said.flatMap(([c]) => idsOf(c.entities)))];
-    const path = `transcripts/${extraction.conversationId}/${sessionKey}.md`;
+    const path = transcriptPath(extraction.conversationId, s);
     try {
-      await writers.storeFile(spaceId, path, Buffer.from(s.text, 'utf8'), { meta: { tags: ['transcript'] }, actor: TRANSCRIPT_ACTOR });
+      await writers.storeFile(spaceId, path, Buffer.from(s.text, 'utf8'), { meta: TRANSCRIPT_META, actor: TRANSCRIPT_ACTOR });
       if (linkFacts.length || linkEntities.length) {
         await writers.linkFile(spaceId, path, { ...(linkFacts.length ? { linkFacts } : {}), ...(linkEntities.length ? { linkEntities } : {}) });
       }

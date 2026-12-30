@@ -72,6 +72,7 @@ import { logInternalAudit } from '../audit/audit.js';
 import { RESTORE_ABANDONED_OPERATION, RESTORE_COMPLETED_OPERATION } from '../audit/act-set-operations.js';
 import { log, peerText } from '../util/log.js';
 import { rereadPositionClocks } from '../util/position-clock.js';
+import { storedWithoutAsking } from '../quota/space-room.js';
 import { holdInBackground } from '../util/background-work.js';
 import { warnOnce } from '../util/warn-once.js';
 import { isTimeBoundEnded } from '../util/time-bound.js';
@@ -371,9 +372,10 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
       catch (err) { throw inputFailure(err, c.name) ?? err; }
     }
   } finally {
-    // A restored position can lie above this process's clocks: they are read again before anything of the space is placed. Also after a load that failed,
-    // whose rows stay when the restore is abandoned.
+    // A restored position can lie above this process's clocks: they are read again before anything of the space is placed. And a restore is never refused
+    // for want of room: the next write is measured against what it loaded. Both also after a load that failed, whose rows stay when it is abandoned.
     rereadPositionClocks(spaceId);
+    storedWithoutAsking(spaceId);
   }
 
   // The counter: at least the floor, the backup's own counter and every version now stored (never above the cap: `raiseVersionTo`, which also

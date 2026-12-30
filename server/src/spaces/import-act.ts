@@ -35,6 +35,7 @@ import { LruMap } from '../util/lru-map.js';
 import { isMissingPath } from '../files/stored-bytes.js';
 import { pathPresentSync } from '../util/path-present.js';
 import { log, peerText } from '../util/log.js';
+import { storedWithoutAsking } from '../quota/space-room.js';
 import { ChunkedEnvelopeError } from '../config/secretbox.js';
 import { ExportBodyMalformed, indexExportBody, type ExportBodyIndex } from '../sync/export-stream.js';
 import { arrivalRefusal } from '../sync/arrivals.js';
@@ -174,6 +175,9 @@ async function importBody({ entry }: { entry: Readonly<SpaceActEntry> }): Promis
       },
       afterCompletion: forget,
     };
+  } finally {
+    // An administrator's import is never refused for want of room; the next write is measured against what it left.
+    storedWithoutAsking(entry.localId);
   }
   results.set(entry.id, result);
   return { counts: { ...importTotals(result) }, afterCompletion: forget };

@@ -12,7 +12,8 @@
  * ## What a hand-written copy drops
  *
  * - **A function written as a closure or a const arrow** is still a function: the asker is the NEAREST enclosing function-like, and a name is
- *   found through the const it is bound to; an anonymous one is named `(anonymous)` and keyed that way, never skipped.
+ *   found through the const it is bound to; an anonymous one is named `(anonymous)` and keyed that way, never skipped. A closure handed to the
+ *   question for room is the asking function's own text, so it counts as that function.
  * - **The wrapper is an asker too.** A function that goes through {@link ASKING_WRAPPERS} asks and enters by that call; the wrapper itself
  *   asks and enters in its own body, which the fence gate holds to "no await between".
  * - **A floor.** An empty derivation passes every loop written over it, so callers assert how many askers they found.
@@ -36,6 +37,16 @@ export const ENTERS_FENCE = 'enterSpaceWrite';
 /** The function a node is written in directly (a closure is its own function), or null at module scope. */
 export const nearestFunctionOf = (node) => { for (let p = node.parent; p; p = p.parent) if (ts.isFunctionLike(p)) return p; return null; };
 
+/** The question for room, which runs the write it is handed once there is some (`quota/space-room.ts`). */
+const RUNS_ITS_CLOSURE = 'withRoom';
+
+/** The function that asks at `node`: the nearest one, and for a closure written into a call of {@link RUNS_ITS_CLOSURE} the function that makes the call. */
+function askingFunctionOf(node) {
+  let fn = nearestFunctionOf(node);
+  while (fn && ts.isCallExpression(fn.parent) && ts.isIdentifier(fn.parent.expression) && fn.parent.expression.text === RUNS_ITS_CLOSURE) fn = nearestFunctionOf(fn);
+  return fn;
+}
+
 /** The name of a function node: its own, or the const it is bound to; `(anonymous)` otherwise. */
 export function nameOfFunction(fn) {
   if (fn?.name && ts.isIdentifier(fn.name)) return fn.name.text;
@@ -57,7 +68,7 @@ export function askingFunctions() {
       const callee = n.expression.text;
       const slot = callee === ASKS_DIRECTLY ? 'asks' : ASKING_WRAPPERS.includes(callee) ? 'wraps' : callee === ENTERS_FENCE ? 'enters' : null;
       if (!slot) return;
-      const fn = nearestFunctionOf(n);
+      const fn = askingFunctionOf(n);
       if (!byFn.has(fn)) byFn.set(fn, { file, sf, fn, name: nameOfFunction(fn), asks: [], wraps: [], enters: [] });
       byFn.get(fn)[slot].push(n);
     });

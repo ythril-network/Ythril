@@ -28,14 +28,14 @@ const WHAT_A_PASSED_DATE_MEANS =
   + 'run, an alert episode — a past date is the normal condition and does not mean late. `filter` without '
   + '`deriveStatus`, and sync, always see the stored value, whatever the setting.';
 import { getConfig } from '../../config/loader.js';
-import { checkQuota } from '../../quota/quota.js';
+import { storageWarning } from '../../quota/quota.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { getAllowedChronoTypes, getSpaceMeta, resolveMetaRefs } from '../../spaces/schema-validation.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
-import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { connectionSchemas, applyConnections, assertConnections, connectionSubject, saveWithConnections } from '../../brain/write-connections.js';
 import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
@@ -150,8 +150,6 @@ export const save_chronoTool: ToolHandler = {
     // The check runs inside `createChrono` now — three copies of it existed for create alone.
     let chronoCheck: UpdateValidation | undefined;
 
-    const remQuota = await checkQuota('brain');
-
     const rec = parseRecurrence(a['recurrence']);
     if (!rec.ok) throw new Error(rec.error);
 
@@ -166,36 +164,39 @@ export const save_chronoTool: ToolHandler = {
     if (!susCreate.ok) throw new Error(susCreate.error);
     // A schema refusal is NOT caught here (`Q-315`): it reaches `callTool`, which answers every tool's refusal the one way. This catch
     // answered `Error: schema_violation` and DROPPED the message, so the same refusal read three ways over one door.
-    const entry = await createChrono(callSpace, {
-      id: chronoSuppliedId,
-      title,
-      type: chronoType,
-      startsAt,
-      description: typeof a['description'] === 'string' ? a['description'] : undefined,
-      endsAt: typeof a['endsAt'] === 'string' ? a['endsAt'] : undefined,
-      status: typeof a['status'] === 'string' ? a['status'] as import('../../config/types.js').ChronoStatus : undefined,
-      confidence: typeof a['confidence'] === 'number' ? a['confidence'] : undefined,
-      tags: Array.isArray(a['tags']) ? (a['tags'] as string[]) : undefined,
-      properties: chronoProps,
-      ...(rec.value ? { recurrence: rec.value } : {}),
-    }, ctx.actor, ttlDaysFromArgs(a), {
-      // The record tier, which no create door stated until 2026-09-02. `parseRecordSuppression` owns the
-      // grammar, so a change to it reaches every create door at once rather than one at a time.
-      ...(chronoSuppress.value !== undefined ? { suppressEmbeddings: chronoSuppress.value } : {}),
-      ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
-      // Duplicate check defaults ON for the interactive create tool, as it does for remember/upsert_entity.
-      checkDuplicates: a['checkDuplicates'] !== false,
-      checkContradictions: a['checkContradictions'] === true,
-      dupeThreshold: typeof a['dupeThreshold'] === 'number' ? a['dupeThreshold'] : undefined,
-      ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
-      onValidation: c => { chronoCheck = c; },
+    const { entry, connected } = await saveWithConnections(callSpace, 'chrono', chronoSuppliedId, a, async () => {
+      const entry = await createChrono(callSpace, {
+        id: chronoSuppliedId,
+        title,
+        type: chronoType,
+        startsAt,
+        description: typeof a['description'] === 'string' ? a['description'] : undefined,
+        endsAt: typeof a['endsAt'] === 'string' ? a['endsAt'] : undefined,
+        status: typeof a['status'] === 'string' ? a['status'] as import('../../config/types.js').ChronoStatus : undefined,
+        confidence: typeof a['confidence'] === 'number' ? a['confidence'] : undefined,
+        tags: Array.isArray(a['tags']) ? (a['tags'] as string[]) : undefined,
+        properties: chronoProps,
+        ...(rec.value ? { recurrence: rec.value } : {}),
+      }, ctx.actor, ttlDaysFromArgs(a), {
+        // The record tier, which no create door stated until 2026-09-02. `parseRecordSuppression` owns the
+        // grammar, so a change to it reaches every create door at once rather than one at a time.
+        ...(chronoSuppress.value !== undefined ? { suppressEmbeddings: chronoSuppress.value } : {}),
+        ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
+        // Duplicate check defaults ON for the interactive create tool, as it does for remember/upsert_entity.
+        checkDuplicates: a['checkDuplicates'] !== false,
+        checkContradictions: a['checkContradictions'] === true,
+        dupeThreshold: typeof a['dupeThreshold'] === 'number' ? a['dupeThreshold'] : undefined,
+        ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
+        onValidation: c => { chronoCheck = c; },
+      });
+      // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`, after the record
+      // exists — a relationship needs both ends, and the `from` is what was just minted.
+      return { entry, connected: await applyConnections(callSpace, entry._id, 'chrono', a, entry.author, ctx.actor) };
     });
-    // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`, after the record
-    // exists — a relationship needs both ends, and the `from` is what was just minted.
-    const connected = await applyConnections(callSpace, entry._id, 'chrono', a, entry.author, ctx.actor);
 
+    const storage = await storageWarning('brain');
     let text = `Chrono entry '${entry.title}' (${entry.type}) created (ID ${entry._id}, seq ${entry.seq}).`
-      + (remQuota.softBreached ? `\n⚠️ Storage warning: ${remQuota.warning}` : '');
+      + (storage ? `\n⚠️ Storage warning: ${storage}` : '');
     if (entry.similar && entry.similar.length > 0) {
       text += `\n⚠️ Possible duplicate — ${entry.similar.length} existing entr${entry.similar.length === 1 ? 'y is' : 'ies are'} highly similar: ${entry.similar.map(s => `"${s.summary}" (ID ${s._id}, ${s.score.toFixed(2)})`).join('; ')}. This entry was still stored; pass checkDuplicates:false to skip this check, or update the existing one instead.`;
     }
@@ -442,13 +443,15 @@ export const update_chronoTool: ToolHandler = {
     // Through the members, as REST's PATCH and every other update tool do: a write target is resolved to its member, and the
     // entry lives in the member the audit read just found — updating the target as though it held it answered "not found".
     let updCheck: UpdateValidation | undefined;
-    const entry = await findFirstAcrossMembers([callSpace], mid => updateChrono(mid, id, updates as Parameters<typeof updateChrono>[2], dfPaths, ctx.actor, ttlDaysFromArgs(a), undefined, c => { updCheck = c; }));
-    if (!entry) throw new NotFoundError(notFoundSentence('Chrono entry', id));
-    { const s = audit.snapshots(entry); ctx.recordChanges?.(s.before, s.after); }
-    // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both semantics
-    // live in `applyConnections`, after the record write, exactly as the create tool does it.
-    // `entry.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
-    const connected = await applyConnections(entry.spaceId, entry._id, 'chrono', a, entry.author, ctx.actor);
+    const { entry, connected } = await saveWithConnections(audit.home ?? callSpace, 'chrono', id, a, async () => {
+      const entry = await findFirstAcrossMembers([callSpace], mid => updateChrono(mid, id, updates as Parameters<typeof updateChrono>[2], dfPaths, ctx.actor, ttlDaysFromArgs(a), undefined, c => { updCheck = c; }));
+      if (!entry) throw new NotFoundError(notFoundSentence('Chrono entry', id));
+      { const s = audit.snapshots(entry); ctx.recordChanges?.(s.before, s.after); }
+      // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both semantics
+      // live in `applyConnections`, after the record write, exactly as the create tool does it.
+      // `entry.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
+      return { entry, connected: await applyConnections(entry.spaceId, entry._id, 'chrono', a, entry.author, ctx.actor) };
+    });
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(entry.spaceId), updCheck, connected.warnings);
     return { content: [{ type: 'text' as const, text: [`Chrono entry '${entry.title}' updated (seq ${entry.seq}).`,
       ...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines].join('\n') }],

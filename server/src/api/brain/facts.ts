@@ -6,15 +6,15 @@
 import { Router } from 'express';
 import { shapeError } from '../../brain/write-shape.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
-import { assertConnections, connectionSubject, applyConnections, linkAuditSnapshots } from '../../brain/write-connections.js';
-import { inlineNormalisedFields, type InlineNormalised } from '../../brain/normalised-answer.js';
+import { assertConnections, connectionSubject, applyConnections, linkAuditSnapshots, saveWithConnections } from '../../brain/write-connections.js';
+import { inlineNormalisedFields } from '../../brain/normalised-answer.js';
 import { requireSpaceAuth, denyReadOnly } from '../../auth/middleware.js';
 import { applyJudgment } from './_judged-write.js';
 import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedField } from '../../contract/write-accepts.js';
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { listFacts, deleteFact, saveFact, updateFact } from '../../brain/fact.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
-import { checkQuota, QuotaError } from '../../quota/quota.js';
+import { storageWarning } from '../../quota/quota.js';
 import { writeSpaceOf, answeredUnknownSpace } from '../write-target-answer.js';
 import {
   UUID_V4_RE,
@@ -26,7 +26,6 @@ import {
   preconditionFailedBody,
 } from './_shared.js';
 import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } from '../../brain/write-validation.js';
-import type { SchemaViolation } from '../../spaces/schema-validation.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
 import { factTextError } from '../../brain/record-checks.js';
@@ -57,17 +56,6 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
     res.status(400).json({ error: factErr });
     return;
   }
-  // Quota check — reject with 507 if brain hard limit exceeded
-  let quotaResult;
-  try {
-    quotaResult = await checkQuota('brain');
-  } catch (err) {
-    if (err instanceof QuotaError) {
-      res.status(507).json({ error: err.message, storageExceeded: true });
-      return;
-    }
-    throw err;
-  }
   const safeDesc: string | undefined = typeof description === 'string' ? description : undefined;
   const safeProps: Record<string, string | number | boolean> | undefined =
     properties != null && typeof properties === 'object' && !Array.isArray(properties)
@@ -90,8 +78,6 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
   // its refusal is answered below as every record door answers it.
   const safeFactType: string | undefined = typeof memoryType === 'string' ? memoryType : undefined;
   let createCheck: UpdateValidation | undefined;
-  /** What the inline edges that landed beside the record say (`applyConnections`): their warnings, and which were normalised (Q-767). */
-  let connected: { warnings: SchemaViolation[]; normalised: InlineNormalised[] } = { warnings: [], normalised: [] };
 
   // Persist through the shared saveFact() so REST and MCP produce identical records: the same
   // embed-text derivation (properties folded as `key value` via propsEmbedText, entity names
@@ -132,35 +118,38 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
   if ('error' in dupe) { res.status(400).json({ error: dupe.error }); return; }
   const writeOpts = { ...dupe.opts, ...(waitForEmbedding === true ? { waitForEmbedding: true } : {}) };
 
-  let doc;
+  let saved;
   try {
     // And the half a shape check cannot answer: a class this kind cannot hold, and — under strict linkage — an id
     // that names nothing, and every inline edge the space's schema refuses. BEFORE the record is written, or a refusal
     // leaves a row; inside this `try`, so it is answered as every record door answers it.
     await assertConnections(targetSpace, 'fact', await connectionSubject(targetSpace, 'fact', req.body, { id: safeId }), req.body);
-    doc = await saveFact(
-      // No link set here: the links come from the body's `link*` fields, through `applyConnections` below,
-      // which is the one path for both doors since the `entityIds` spelling went.
-      targetSpace, fact, [], safeTags, safeDesc, safeProps,
-      safeFactType, { ...writeOpts, onValidation: (c: UpdateValidation) => { createCheck = c; } },
-      webhookToken(req), ttlDaysFromBody(req.body), safeId,
-    );
-
-    /*
-     * `F-27`: the relationships this write asked for, in the same call.
-     *
-     * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
-     * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
-     * restate them and no two doors can disagree about them.
-     */
-    connected = await applyConnections(targetSpace, doc._id, 'fact', req.body, doc.author, webhookToken(req));
+    saved = await saveWithConnections(targetSpace, 'fact', safeId, req.body, async () => {
+      const doc = await saveFact(
+        // No link set here: the links come from the body's `link*` fields, through `applyConnections` below,
+        // which is the one path for both doors since the `entityIds` spelling went.
+        targetSpace, fact, [], safeTags, safeDesc, safeProps,
+        safeFactType, { ...writeOpts, onValidation: (c: UpdateValidation) => { createCheck = c; } },
+        webhookToken(req), ttlDaysFromBody(req.body), safeId,
+      );
+      /*
+       * `F-27`: the relationships this write asked for, in the same call.
+       *
+       * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
+       * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
+       * restate them and no two doors can disagree about them.
+       */
+      return { doc, connected: await applyConnections(targetSpace, doc._id, 'fact', req.body, doc.author, webhookToken(req)) };
+    });
   } catch (err) {
     const refused = connectionRefusalAnswer(err, 'create');
     if (refused) { res.status(refused.status).json(refused.body); return; }
     throw err;
   }
+  // `connected`: what the inline edges that landed beside the record say, their warnings and which were normalised (Q-767).
+  const { doc, connected } = saved;
   const body: Record<string, unknown> = { ...doc };
-  if (quotaResult?.softBreached) body['storageWarning'] = true;
+  if (await storageWarning('brain')) body['storageWarning'] = true;
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
   const warnings = [...(createCheck?.warnings ?? []), ...connected.warnings];
   Object.assign(body, inlineNormalisedFields(connected.normalised), writeWarningFields(warnings));
@@ -286,21 +275,37 @@ memoriesRouter.patch('/spaces/:spaceId/facts/:id', globalRateLimit, requireSpace
      *
      * The 422 is preserved: this route has always answered 422 where the create answers 400.
      */
-    let updated;
+    let saved;
     let check: UpdateValidation | undefined;
     try {
       // Refused BEFORE the update lands, or a bad link id or a refused inline edge leaves every other field already
       // changed — by the schema of the member that holds the record, after the `404` above and before any `412`.
       await assertConnections(mid, 'fact', await connectionSubject(mid, 'fact', req.body, { stored: existing[0] as { _id: string; type?: string } }), req.body);
-      updated = await updateFact(mid, id, updates, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq,
-        c => { check = c; });
+      saved = await saveWithConnections(mid, 'fact', id, req.body, async () => {
+        const updated = await updateFact(mid, id, updates, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq,
+          c => { check = c; });
+        if (!updated) return null;
+        req.auditSnapshots = { before: { ...(existing[0] ?? {}), ...linkAudit.before }, after: { ...updated, ...linkAudit.after } };
+        /*
+         * `Q-30`: the connections, on the UPDATE too.
+         *
+         * Every create door applied these and no update door did, so a record's relationships could be
+         * set once and never changed. `entityIds` was the way round on an unconverted space — and a
+         * `completeLinkage` space refuses that outright, so on a converted space there was no way at
+         * all, by either door.
+         *
+         * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
+         * and both semantics live in `applyConnections` so no door has to restate them.
+         */
+        return { updated, connected: await applyConnections(updated.spaceId, updated._id, 'fact', req.body, updated.author, webhookToken(req)) };
+      });
     } catch (err) {
       const refused = connectionRefusalAnswer(err, 'update');
       if (refused) { res.status(refused.status).json(refused.body); return; }
       throw err;
     }
-    if (updated) {
-      req.auditSnapshots = { before: { ...(existing[0] ?? {}), ...linkAudit.before }, after: { ...updated, ...linkAudit.after } };
+    if (saved) {
+      const { updated, connected } = saved;
       /*
        * The `warnings` array an update response did not have.
        *
@@ -311,18 +316,6 @@ memoriesRouter.patch('/spaces/:spaceId/facts/:id', globalRateLimit, requireSpace
        * The unknown-field rows ride in the same array, in the same shape, for the reason the creates give:
        * two warning channels on one response would be worse than the silence they replace.
        */
-      /*
-       * `Q-30`: the connections, on the UPDATE too.
-       *
-       * Every create door applied these and no update door did, so a record's relationships could be
-       * set once and never changed. `entityIds` was the way round on an unconverted space — and a
-       * `completeLinkage` space refuses that outright, so on a converted space there was no way at
-       * all, by either door.
-       *
-       * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
-       * and both semantics live in `applyConnections` so no door has to restate them.
-       */
-      const connected = await applyConnections(updated.spaceId, updated._id, 'fact', req.body, updated.author, webhookToken(req));
       const warnings = [...(check?.warnings ?? []), ...connected.warnings];
       res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(warnings.length > 0 ? writeWarningFields(warnings) : {}) });
       return;

@@ -59,6 +59,7 @@ import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
 import { ForkRowReadOnly, RecordWriteRaceLost } from '../util/errors.js';
 import { log, peerText } from '../util/log.js';
+import { withoutAskingForRoom } from '../quota/space-room.js';
 import { TYPE_FIELD } from './ttl.js';
 import type { UnconvertedReason } from './schema-convert-items.js';
 import { yieldToEventLoop } from '../util/yield-to-event-loop.js';
@@ -285,20 +286,24 @@ async function rewrite(spaceId: string, kind: KnowledgeType, record: ReadRecord,
     if (rows.length > 0) throw new ConversionNotConforming(rows);
   };
   const id = record._id;
-  switch (kind) {
-    case 'entity':
-      return { written: (await updateEntityById(spaceId, id, { ...(change.type ? { type: change.type } : {}), ...(properties ? { properties } : {}) },
-        deleteFields, undefined, undefined, ifMatchSeq, guard)) !== null };
-    case 'fact':
-      return { written: (await updateFact(spaceId, id, { ...(change.type ? { type: change.type } : {}), ...(properties ? { properties } : {}) },
-        deleteFields, undefined, undefined, ifMatchSeq, guard)) !== null };
-    case 'chrono':
-      return { written: (await updateChrono(spaceId, id, { ...(change.type ? { type: change.type as never } : {}), ...(properties ? { properties } : {}) },
-        deleteFields, undefined, undefined, ifMatchSeq, guard)) !== null };
-    case 'edge':
-      return { written: (await updateEdgeById(spaceId, id, { ...(change.type ? { label: change.type } : {}), ...(properties ? { properties } : {}) },
-        deleteFields, undefined, undefined, ifMatchSeq, guard)) !== null };
-  }
+  const update = async (): Promise<object | null> => {
+    switch (kind) {
+      case 'entity':
+        return updateEntityById(spaceId, id, { ...(change.type ? { type: change.type } : {}), ...(properties ? { properties } : {}) },
+          deleteFields, undefined, undefined, ifMatchSeq, guard);
+      case 'fact':
+        return updateFact(spaceId, id, { ...(change.type ? { type: change.type } : {}), ...(properties ? { properties } : {}) },
+          deleteFields, undefined, undefined, ifMatchSeq, guard);
+      case 'chrono':
+        return updateChrono(spaceId, id, { ...(change.type ? { type: change.type as never } : {}), ...(properties ? { properties } : {}) },
+          deleteFields, undefined, undefined, ifMatchSeq, guard);
+      case 'edge':
+        return updateEdgeById(spaceId, id, { ...(change.type ? { label: change.type } : {}), ...(properties ? { properties } : {}) },
+          deleteFields, undefined, undefined, ifMatchSeq, guard);
+    }
+  };
+  // The schema has changed already: a storage limit that stopped the conversion half way would leave the space with records in two forms.
+  return { written: await withoutAskingForRoom(spaceId, update) !== null };
 }
 
 /**

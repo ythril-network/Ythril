@@ -34,6 +34,8 @@ import { unstampEdgesOfRetypedEntity } from './retyped-entity-edges.js';
 import { planEntity, entityWant, type EntityInput } from './write-plan/plan-entity.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+import { updateGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 /** An item that references a given entity, and — for an edge — which of its ends does. */
 export interface BacklinkEntry {
@@ -286,8 +288,8 @@ export async function updateEntityById(
   // function is exactly the test for another writer landing in the window. Observation only — no write that
   // previously succeeded is now rejected.
   let seq = 0;
-  // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const beforeWrite = await admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (at) => {
+  // ONE admitted and counted unit, from its own check (`admitSpaceWrite`), once the space has room for what the patch adds.
+  const beforeWrite = await withRoom(spaceId, () => updateGrowth(spaceId, 'entity', existing, $set, $unset), () => admitSpaceWrite(spaceId, 'entities', () => writeAtReadVersion<EntityDoc>(spaceId, 'entities', id, ifMatchSeq, async (at) => {
     seq = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
@@ -303,7 +305,7 @@ export async function updateEntityById(
       asUpdate<EntityDoc>(updateOp),
       { returnDocument: 'before' },
     );
-  }, 'entity.update')) as EntityDoc | null;
+  }, 'entity.update'))) as EntityDoc | null;
   brainWriteSeqTotal.labels({
     collection: 'entities',
     outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),

@@ -52,7 +52,7 @@ function sentenceOf(r: Pick<RdfImportRefusal, 'error' | 'detail'>): string {
 
 /** The act's refusal as the tool's: its status and code, and what more it carries (a refused import's report) as structured content. */
 function refusalOf(r: RdfImportRefusal): Error {
-  // A status the tool does not carry (the storage limit's 507) is an error result in the act's own sentence and code, as the fact tool's is.
+  // A status the tool does not carry is an error result in the act's own sentence and code.
   if (!(TOOL_REFUSAL_STATUSES as readonly number[]).includes(r.status)) return new Error(refusalTextOf(r));
   return toolRefusalOfAct(r.status as Parameters<typeof toolRefusalOfAct>[0], sentenceOf(r), { error: r.error, code: r.code, ...(r.detail ?? {}) });
 }

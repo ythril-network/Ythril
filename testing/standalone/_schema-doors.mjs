@@ -57,6 +57,8 @@ export async function bootSchemaInstance(dir, { spaces, library = [], networks =
   const { schemaLibraryRouter } = await import('../../server/dist/api/schema-library.js');
   const spacesTools = await import('../../server/dist/mcp/tools/spaces.js');
   const { schema_validateTool } = await import('../../server/dist/mcp/tools/schema-validate.js');
+  // What measures a space for its storage limit: the application loads it before a door opens.
+  await import('../../server/dist/spaces/room-sources.js');
   const librarySeed = JSON.parse(JSON.stringify(library));
   const metaSeed = new Map(seed.map(s => [s.id, JSON.parse(JSON.stringify(s.meta ?? {}))]));
 

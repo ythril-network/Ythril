@@ -502,7 +502,7 @@ schemaLibraryRouter.post('/groups/:group/apply', globalRateLimit, requireAdminMf
   const applied = groupEntries.map(entry => ({ knowledgeType: entry.knowledgeType, typeName: entry.typeName, entryName: entry.name }));
   const typeSchemas = withReferences(existingMeta.typeSchemas, applied);
   // Room for the schema with the group's references in it (Q-981): one stored document and the storage quota, as every schema write asks.
-  const room = await schemaRoomRefusal(existingMeta, { ...existingMeta, typeSchemas });
+  const room = await schemaRoomRefusal(spaceId, existingMeta, { ...existingMeta, typeSchemas });
   if (room) { res.status(room.status).json(room.body); return; }
   // Q-765 (P9): the refusal every save door asks, on the space's map with the group's references in it. The references resolve by
   // construction; an entry's `inverseOf` naming a label the space already has would not, and is refused before anything is priced.

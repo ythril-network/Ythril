@@ -60,6 +60,8 @@ export type ResolvedFormat = 'pdf' | 'docx' | 'epub' | 'html' | 'md' | 'txt' | '
 
 /** The set of resolved formats that represent binary media files (handled by the async media pipeline). */
 export const MEDIA_FORMATS = new Set<ResolvedFormat>(['image', 'audio', 'video']);
+/** The formats that are cut into parts and whose bytes are their text: how much they will hold then is known before they are read. */
+export const TEXT_FORMATS: readonly ResolvedFormat[] = ['md', 'txt', 'html'];
 
 export function isMediaFormat(fmt: ResolvedFormat): fmt is 'image' | 'audio' | 'video' {
   return MEDIA_FORMATS.has(fmt);

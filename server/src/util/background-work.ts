@@ -46,6 +46,7 @@ export const BACKGROUND_KINDS = Object.freeze([
   'member-notice', 'sync-cycle', 'sync-trigger', 'linkage-check', 'tombstone-drop', 'search-index-drop',
   'webhook-success-check', 'write-observer', 'at-rest-migration', 'retry-queue-indexes', 'query-indexes', 'coalesced-rerun',
   'webhook-emit', 'webhook-retry-write', 'webhook-delivery-record', 'triple-index-follow', 'peer-credential-revoke', 'chunk-cleanup', 'webhook-test-delivery',
+  'storage-measurement',
 ] as const);
 export type BackgroundKind = typeof BACKGROUND_KINDS[number];
 
@@ -64,7 +65,7 @@ export type BackgroundKind = typeof BACKGROUND_KINDS[number];
  * The work the final webhook flush finishes is no kind of this list: see {@link FINAL_FLUSH_KINDS}. Every other kind is resumed from disk or started
  * again by its own next start, tick, write or sync (the schema snapshot by the housekeeping cycle that writes the rows a failed write lost; the
  * success check of a webhook by the next success; the write observer's journal row by the follower that clears an old one; the stale chunk
- * cleanup by its hourly job).
+ * cleanup by its hourly job; what a space or the instance holds is measured again for the next write that needs room).
  */
 export const NOT_RESUMED_KINDS: readonly BackgroundKind[] = Object.freeze([
   'ingest', 'audit-row', 'webhook-delivery-record', 'webhook-test-delivery', 'member-notice', 'network-note', 'dupe-rules',
