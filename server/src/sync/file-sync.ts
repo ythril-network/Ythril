@@ -39,6 +39,7 @@ import { deliveryOfMember } from './deletion-authority.js';
 import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from './decline-report.js';
 import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
+import { TransferPlaces } from './file-tombstone-place.js';
 import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
@@ -125,6 +126,12 @@ function carrying<T extends object>(answer: T | null, field: keyof T & string): 
   return answer;
 }
 
+/** Where the push and the pull of file deletions go on after a cycle that the page bound stopped. */
+const pushPlaces = new TransferPlaces<IsoPosition>(ISO_READ_START);
+const pullPlaces = new TransferPlaces<string>(ISO_START_CURSOR);
+/** The answer to a cursor that the member does not know. */
+const UNKNOWN_CURSOR_STATUS = 400;
+
 /** What one file leg moved, and what of it the member refused. */
 export interface FileSyncResult {
   pulledFiles: number;
@@ -182,9 +189,8 @@ export async function syncFiles(
       const sentTo = `Push file tombstones to ${peerText(member.label)}`;
       const endpoint = `${member.url}/api/sync/file-tombstones?networkId=${encodeURIComponent(networkId)}`;
       const outcome: TransferOutcome = { deliveredThrough: 0, truncated: false };
-      let after: IsoPosition = ISO_READ_START;
-      // The requests made, which is what the bound counts. A page of which nothing is sent makes none: every cycle starts at the first deletion again, so
-      // counted, more left-out pages than the bound would keep a deletion after them from ever being sent. The loop ends without them: each page goes on.
+      let after = pushPlaces.from(member.instanceId, spaceId);
+      // The requests made, which is what the bound counts. A page of which nothing is sent makes none. The loop ends without them: each page goes on.
       let requests = 0;
       for (;;) {
         if (turn && !turn.mayContinue()) break;
@@ -192,14 +198,14 @@ export async function syncFiles(
         // row past it (`peek`), to know whether it ends inside a run of rows at one position, and whether there is a next one.
         const { rows: sent, through, next, peek } = await publishedFileTombstonePage(spaceId, after);
         const last = through[through.length - 1];
-        if (last === undefined) break;
+        if (last === undefined) { pushPlaces.ended(member.instanceId, spaceId); break; }
         after = { at: last.positionAt, id: last._id };
         // Every deletion of the page has its file created again since: there is nothing to send. The position still goes past it, because the peer
         // confirmed every page before it (any other answer ends the pages); without that, a run of deletions at one position that ends here
         // stayed unconfirmed, and its pages went out again in every cycle.
         if (sent.length === 0) {
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(settledFileTombstones(through, peek)));
-          if (next === null) break;
+          if (next === null) { pushPlaces.ended(member.instanceId, spaceId); break; }
           continue;
         }
         requests++;
@@ -240,8 +246,11 @@ export async function syncFiles(
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
-        if (next === null) break;
-        if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), requests, MAX_TRANSFER_PAGES)) break;
+        if (next === null) { pushPlaces.ended(member.instanceId, spaceId); break; }
+        if (stopAtPageBound(outcome, (why) => log.warn(`${sentTo} stopped: ${logSafe(why)}; the rest is sent next cycle.`), requests, MAX_TRANSFER_PAGES)) {
+          pushPlaces.stoppedAt(member.instanceId, spaceId, after);
+          break;
+        }
       }
     } catch (err) {
       if (answerIsUnreadable(err)) stoppedEarly.push('file deletions push');
@@ -618,11 +627,13 @@ export async function syncFiles(
  * (`applyPeerFileTombstones`) with the page's `Delivery`: the peer pulled from is the authenticated source, and whether it is
  * this space's upstream is this instance's own knowledge (`sync/deletion-authority.ts`), never the peer's say-so.
  *
- * The first request carries the cursor of the start of time: a server with the paged mode answers 500 rows and a `nextCursor`,
+ * The first request carries the cursor of the start of time, or the place where the page bound stopped the last cycle:
+ * a server with the paged mode answers 500 rows and a `nextCursor`,
  * which is echoed until it is `null`. An older server ignores `cursor`, answers one answer with no `nextCursor` and is read
  * once — and when that answer is as long as such a server ever answers, it may have been cut, which is said, because rows
  * past it are not reachable by an older server's own contract. The pull is still never filtered by `since` (see
  * `sync/file-tombstone-ack.ts`). A stop at the page bound of one cycle is said, and the rest is read next cycle.
+ * A kept place that the member does not know any more (`400`) is given up, and the same cycle begins at the start.
  *
  * Answers `refused` when the member refused a page without a hold or a decline; an answer that cannot be read is thrown.
  */
@@ -633,7 +644,7 @@ async function pullFileTombstones(
   const delivery = deliveryOfMember(spaceId, member);
   const where = `sync pull file-tombstones from ${member.label}`;
   const outcome: TransferOutcome = { deliveredThrough: 0, truncated: false };
-  let cursor: string = ISO_START_CURSOR;
+  let cursor = pullPlaces.from(member.instanceId, spaceId);
   for (let pages = 1; ; pages++) {
     if (turn && !turn.mayContinue()) return;
     const init = opts();
@@ -643,8 +654,14 @@ async function pullFileTombstones(
     );
     if (!tsResp.ok) {
       const verdict = await transferRefusal(tsResp);
-      turn?.refusedBy(verdict);
       await tsResp.body?.cancel().catch(() => {});
+      // Only the first page can carry our own kept place; a cursor that the member just named is refused as any page is. The start is never given up.
+      if (verdict === 'failed' && tsResp.status === UNKNOWN_CURSOR_STATUS && pages === 1 && cursor !== ISO_START_CURSOR) {
+        pullPlaces.ended(member.instanceId, spaceId);
+        cursor = ISO_START_CURSOR;
+        continue;
+      }
+      turn?.refusedBy(verdict);
       if (verdict !== 'failed') return;
       log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
       return 'refused';
@@ -652,6 +669,8 @@ async function pullFileTombstones(
     const { tombstones: page, nextCursor } = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');
     await applyPeerFileTombstones(spaceId, page, delivery, where);
     const next = serverCursorOf(nextCursor);
+    // The end, an answer without pages, or a member that names the place it was asked for: none of them is a place to go on from.
+    if (next === undefined || next === null || next === cursor) pullPlaces.ended(member.instanceId, spaceId);
     if (next === undefined) {
       if (page.length >= LEGACY_FILE_TOMBSTONE_LIMIT) {
         log.warn(`File tombstones from ${peer}: a full answer of ${page.length} with no nextCursor — an older server's answer may be truncated, `
@@ -661,7 +680,10 @@ async function pullFileTombstones(
     }
     if (next === null) return;
     if (next === cursor) { log.warn(`File tombstones from ${peer}: the peer answered the cursor it was given; stopped.`); return; }
-    if (stopAtPageBound(outcome, (why) => log.warn(`File tombstones from ${peer} stopped: ${logSafe(why)}; the rest is read next cycle.`), pages, MAX_TRANSFER_PAGES)) return;
+    if (stopAtPageBound(outcome, (why) => log.warn(`File tombstones from ${peer} stopped: ${logSafe(why)}; the rest is read next cycle.`), pages, MAX_TRANSFER_PAGES)) {
+      pullPlaces.stoppedAt(member.instanceId, spaceId, next);
+      return;
+    }
     cursor = next;
   }
 }
