@@ -16,7 +16,7 @@ import {
   stageStored, commitStaged, statStored, bytesPresent, isMissingPath, type StagedStoredFile,
 } from '../files/stored-bytes.js';
 import { resolveSafePathChecked, fileKeyOf, heldFileAt } from '../files/sandbox.js';
-import { buildFileManifest, seedFileHash, type ManifestEntry } from '../files/manifest.js';
+import { buildFileManifest, seedFileHash, storedHashOf, type ManifestEntry } from '../files/manifest.js';
 import { heldRowsFor, repairReasonOf } from '../files/disk-against-rows.js';
 import { toDocId } from '../util/paths.js';
 import { recordArrivedBytes, countFileArrival } from '../files/bytes-arrived.js';
@@ -582,7 +582,8 @@ export async function syncFiles(
           // secret — and commits under the path lock the migration job also takes (F-43). Under that lock the path is resolved
           // again and the disk is asked whether it still holds what this pull decided on: the stage took as long as the peer did,
           // so a local edit may have landed meanwhile, and then the peer's bytes are a conflict, not a replacement.
-          const committed = (!local || action === 'replace')
+          const toOriginal = !local || action === 'replace';
+          const committed = toOriginal
             && await commitStaged(abs, staged, { stillValid: async () => (await resolveTarget()) === abs && await diskStillHolds(abs, local) });
           if (committed) {
             pulledBytes += staged.size;
@@ -608,6 +609,11 @@ export async function syncFiles(
             await seedManifestHash(spaceId, key, abs, staged.sha256, staged.size);
             await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
             if (action === 'replace') log.info(`FILE_REPLACED: '${peerText(key)}' changed only on peer '${peerText(member.label)}' since the last agreed version; took theirs.`);
+            pulledPaths.push(key);
+          } else if (toOriginal && await storedHashOf(spaceId, key, staged.size) === staged.sha256) {
+            // What came to stand there meanwhile holds the same bytes (the member's own push of this version, or the same edit made here): both sides
+            // hold one version, which is agreed and not a conflict. Nothing was stored, so it counts as no pulled file.
+            await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
             pulledPaths.push(key);
           } else {
             // File exists locally with a different hash (or came to exist while the body was being fetched) — keep local, save
