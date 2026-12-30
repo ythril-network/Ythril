@@ -9,15 +9,20 @@
  *   relation in another spelling of a stored edge is that edge's own ({@link datesAsStored}).
  * - **A date lost while the stored one is not in the standard form.** The stored text is compared by its moment too, and one that is not clear by
  *   itself, so the comparison holds before an entry's dates were brought into the standard form and where they cannot be.
+ * - **Two parts of one Update that disagree on a date.** The parts read each other's changes before anything is compared with the store, so a date
+ *   removed by one spelling would still stand for the next part. Each date enters the change set in the standard form ({@link dateInStandardForm}).
  * - **A guess written.** Who writes an Update states each date in it, so one that is not clear refuses the Update in every mode, where an import
  *   records it and keeps it ({@link refusalsOfUpdate}).
  *
  * Pure: it reads the stored records it is handed.
  */
+import { DataFactory } from 'n3';
+import type * as N3 from 'n3';
 import { clearDate } from '../util/clear-date.js';
 import { readChronoDate } from './chrono-dates.js';
 import { literalForTemporal, type Quad } from './literals.js';
 import { FIELDS, recordKey, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
+import { fromRdfJsTerm, toRdfJsTerm } from './rdf-js-terms.js';
 import { recordOfAddress, type AddressNames } from './term-reverse.js';
 
 /** The statements an Update removes and inserts. */
@@ -33,14 +38,31 @@ function datePath(predicate: string): readonly string[] | null {
   return spec.part === undefined ? [spec.field] : [spec.field, spec.part];
 }
 
+/** The date of a chrono entry of this space that `predicate` states of the address `subject`: the entry's id and the path, or null for anything else. */
+function dateOfEntry(subject: string, predicate: string, names: AddressNames): { id: string; path: readonly string[] } | null {
+  const path = datePath(predicate);
+  if (path === null) return null;
+  const read = recordOfAddress(subject, names);
+  return read.answer === 'record' && read.of === 'space' && read.kind === 'chrono' ? { id: read.id, path } : null;
+}
+
 /** The text the store holds for the date `q` states of a chrono entry of this space, or undefined where it holds none. */
 function storedDate(q: Quad, names: AddressNames, stored: ReadonlyMap<string, StoredRecord>): string | undefined {
-  const path = datePath(q.predicate.value);
-  if (path === null || q.subject.kind !== 'iri') return undefined;
-  const read = recordOfAddress(q.subject.value, names);
-  if (read.answer !== 'record' || read.of !== 'space' || read.kind !== 'chrono') return undefined;
-  const text = path.reduce(fieldOf, stored.get(recordKey('chrono', read.id))?.doc);
+  const date = q.subject.kind === 'iri' ? dateOfEntry(q.subject.value, q.predicate.value, names) : null;
+  if (date === null) return undefined;
+  const text = date.path.reduce(fieldOf, stored.get(recordKey('chrono', date.id))?.doc);
   return typeof text === 'string' ? text : undefined;
+}
+
+/** What brings a statement of a clear date of a chrono entry into the literal of its standard form; every other statement stays as it is. */
+export function dateInStandardForm(names: AddressNames): (q: N3.Quad) => N3.Quad {
+  return (q) => {
+    if (q.subject.termType !== 'NamedNode' || q.object.termType !== 'Literal') return q;
+    if (dateOfEntry(q.subject.value, q.predicate.value, names) === null) return q;
+    const object = fromRdfJsTerm(q.object);
+    const sent = object.kind === 'literal' ? readChronoDate(object) : null;
+    return sent?.clear ? DataFactory.quad(q.subject, q.predicate, toRdfJsTerm(literalForTemporal(sent.text)) as N3.Literal, q.graph) : q;
+  };
 }
 
 /** `stated`, each date that names the moment its entry is stored with as the statement the store holds; every other statement as it was sent. */
