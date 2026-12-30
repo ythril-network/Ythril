@@ -353,8 +353,11 @@ describe('a chrono entry that arrives', { skip }, () => {
       const [{ pair: [wins, loses] }] = await pairsThatStay();
       const { was, open: beside, arrives } = make(wins, loses);
       const { deleteChrono } = await import('../../server/dist/brain/chrono.js');
+      // Written by another member than the one that sends it: a deletion never refuses what the author of the record sends itself.
+      const author = { instanceId: 'member-a', instanceLabel: 'A' };
       await withOpen(0, was, ...beside);
-      await whileAnotherHasTheTurn([copy(arrives)], async () => { assert.equal(await deleteChrono(S, 'P'), true); });
+      await chrono().updateMany({}, { $set: { author } });
+      await whileAnotherHasTheTurn([{ ...copy(arrives), author }], async () => { assert.equal(await deleteChrono(S, 'P'), true); });
       assert.deepEqual(await rows(), []);
     });
   }
@@ -464,15 +467,18 @@ describe('a chrono entry that arrives', { skip }, () => {
     const { LinkageCheck } = await import('../../server/dist/sync/linkage-check.js');
     const { landingStop } = await import('../../server/dist/sync/arrival-stop.js');
     const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
+    const { VersionsTurnTimeout } = await import('../../server/dist/util/errors.js');
     const pulled = { door: 'pull', deliveredBy: 'member-b', from: 'Peer', linkage: new LinkageCheck(S, 'member-b') };
     const thrown = await answeredInAnothersTurn(() => acceptArrivingPage(S, { chrono: [copy(wins)] }, pulled).then(() => 'taken', err => err));
-    const stoppedBy = (err) => {
+    assert.ok(thrown instanceof VersionsTurnTimeout, String(thrown));
+    /** What the transfer is stopped by, whether the cycle ends with it, and whether the reason names the database. */
+    const stopOf = (err) => {
       const outcome = { deliveredThrough: 0, truncated: false };
-      landingStop(outcome, err, S);
-      return [outcome.stoppedBy, outcome.storeDown === true];
+      const reason = landingStop(outcome, err, S);
+      return [outcome.stoppedBy, outcome.storeDown === true, /database failed/.test(reason)];
     };
-    assert.deepEqual(stoppedBy(thrown), ['local', false], String(thrown));
-    assert.deepEqual(stoppedBy(new StoreTimeout()), ['local', true]);
+    assert.deepEqual(stopOf(thrown), ['local', false, false]);
+    assert.deepEqual(stopOf(new StoreTimeout()), ['local', true, true]);
   });
 
   it('a page is judged by the types its space has when the page has its turn', async () => {
