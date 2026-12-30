@@ -26,8 +26,8 @@
  * have claimed 'empty'"*. That rule was right and it stopped at the gauge; the measurement it reads from was
  * still claiming empty. One rule, two implementations, the weaker one winning silently.
  *
- * So `UsageGiB` carries `incomplete`, every measurement that skips part of its subject records WHY, and
- * `checkQuota` says it in the result. **It still fails OPEN** — a transient `EIO` on one subdirectory must not
+ * So `UsageGiB` carries `incomplete`, and every measurement that skips part of its subject records and logs WHY. **A limit
+ * still fails OPEN** (`quota/space-room.ts` asks with the figure as it is) — a transient `EIO` on one subdirectory must not
  * refuse writes on an otherwise healthy instance — but it can no longer do so quietly.
  */
 
@@ -146,23 +146,6 @@ export class QuotaError extends Error {
   }
 }
 
-export interface QuotaCheckResult {
-  usage: UsageGiB;
-  /** True if a soft limit is breached (warning only — write proceeds). */
-  softBreached: boolean;
-  /** Human-readable soft-limit warning message, if softBreached. */
-  warning?: string;
-  /**
-   * True when the usage behind this verdict could not be measured completely — so "not breached" means "not
-   * breached by what we could read".
-   *
-   * Separate from `softBreached` on purpose. A soft breach is a fact about the store; this is a fact about the
-   * MEASUREMENT, and conflating them would let a caller report a healthy quota as a warning or, worse, an
-   * unmeasurable one as healthy.
-   */
-  measurementIncomplete: boolean;
-}
-
 // ── Usage measurement ──────────────────────────────────────────────────────
 
 /**
@@ -259,11 +242,11 @@ export async function dirSizeBytes(dirPath: string): Promise<number> {
 
 // ── Usage cache ──────────────────────────────────────────────────────────────
 // measureUsage() recursively stat-sums the whole files tree AND runs a dbStats
-// command — seconds of I/O on a large store. checkQuota() runs on EVERY upload
-// chunk, so an uncached measure made a chunked upload O(total_files × chunks). This
-// short-TTL cache collapses that: exact callers (first chunk, single writes, brain
-// checks, metrics) re-measure and refresh it, so later chunks in the same burst read
-// a fresh value instead of re-walking. See measureUsage(maxAgeMs).
+// command — seconds of I/O on a large store. The warning beside a soft limit is asked
+// for by EVERY write, so an uncached measure would walk all files once per write. This
+// short-TTL cache collapses that: exact callers (the question for room, metrics)
+// re-measure and refresh it, so a burst reads a fresh value instead of re-walking.
+// See measureUsage(maxAgeMs).
 //
 // The same walk's per-space subtotals are kept beside it (bundle-29, Q-106), so the spaces list reads each space's usage from the
 // measurement the quota and the metric read, instead of walking every space's tree again per request.
@@ -285,8 +268,8 @@ export interface FilesBySpace {
 /**
  * How old a usage measurement the spaces list (`GET /api/spaces`, MCP `list_spaces`) may read: 30 s, the tolerance the storage metric
  * already reads it with. The listing is reloaded on every overview page load, and at 40 000 files a walk cost 560 to 1 380 ms
- * (`testing/bench/overview-cost.mjs`, bundle-29), every time before; within this age a reload costs nothing. Quota checks never read
- * it: they stay exact (`checkQuota`'s `maxAgeMs` is 0 unless a repeated check passes {@link REPEATED_CHECK_USAGE_WINDOW_MS}).
+ * (`testing/bench/overview-cost.mjs`, bundle-29), every time before; within this age a reload costs nothing. The question for room
+ * never reads it: that one measures anew (`quota/space-room.ts`).
  */
 export const LISTING_USAGE_MAX_AGE_MS = 30_000;
 // Date.now() is fine here (not inside a workflow script); monotonic enough for a TTL.
@@ -525,17 +508,10 @@ async function measureUsageUncached(): Promise<UsageMeasurement> {
   return { usage: { files: filesGiB, brain: brainGiB, total: filesGiB + brainGiB, incomplete }, filesBySpace };
 }
 
-// ── Quota check ────────────────────────────────────────────────────────────
+// ── Soft limits ────────────────────────────────────────────────────────────
 
-/**
- * How young a usage measurement a HOT, repeated quota check may reuse (`checkQuota`'s `maxAgeMs`): the later chunks of one
- * chunked upload, and each file of one pull cycle.
- *
- * One constant, because two doors spelling `10_000` for the same decision drift: a window one door lengthens lets a burst of
- * writes on that door overshoot a limit the other still holds, and nothing says the two were meant to agree. The first check
- * of an upload (and a person's single write) stays exact; this is for a check that follows one that was.
- */
-export const REPEATED_CHECK_USAGE_WINDOW_MS = 10_000;
+/** How old the measurement behind a warning may be: every write of a burst asks for one, and each measurement walks all files. */
+const WARNING_USAGE_MAX_AGE_MS = 10_000;
 
 /** One sentence for each of the instance's soft limits that `usage` has reached: the one on everything, and the one on `area`. */
 function softLimitsReached(usage: UsageGiB, area: UsageArea): string[] {
@@ -554,83 +530,6 @@ function softLimitsReached(usage: UsageGiB, area: UsageArea): string[] {
 export async function storageWarning(area: UsageArea): Promise<string | undefined> {
   const storage = getStorageConfig();
   if (storage?.total?.softLimitGiB == null && storage?.[area]?.softLimitGiB == null) return undefined;
-  const reached = softLimitsReached(await measureUsage(REPEATED_CHECK_USAGE_WINDOW_MS), area);
+  const reached = softLimitsReached(await measureUsage(WARNING_USAGE_MAX_AGE_MS), area);
   return reached.length > 0 ? reached.join('; ') : undefined;
-}
-
-/**
- * Check quota limits for a write operation.
- *
- * @param area  'files' for file writes; 'brain' for fact/entity/edge writes
- * @param incomingBytes  projected size of the write being checked — added to
- *        current usage before hard-limit comparison so an upload that would
- *        push usage past the limit is rejected up front, not after landing
- * @throws QuotaError if any hard limit is exceeded — caller should return HTTP 507
- * @returns QuotaCheckResult — caller should surface `warning` to the user if softBreached
- * @param opts.maxAgeMs  reuse a usage measurement younger than this (default 0 = exact).
- *   Only pass a window on a hot repeated check (later upload chunks) where the first
- *   chunk already validated the full declared total exactly.
- */
-export async function checkQuota(
-  area: 'files' | 'brain',
-  incomingBytes = 0,
-  opts: { maxAgeMs?: number } = {},
-): Promise<QuotaCheckResult> {
-  // getStorageConfig(), not cfg.storage: an env pin must actually bind here or it is decoration.
-  const storage = getStorageConfig();
-
-  // No storage config → quota disabled, always allow. The zeros here are not a measurement at all, and
-  // `incomplete` stays empty because nothing was attempted: there is no limit for a floor to fall short of.
-  if (!storage) {
-    return {
-      usage: { files: 0, brain: 0, total: 0, incomplete: { files: [], brain: [] } },
-      softBreached: false,
-      measurementIncomplete: false,
-    };
-  }
-
-  const usage = await measureUsage(opts.maxAgeMs ?? 0);
-  const incomingGiB = incomingBytes / GiB;
-
-  // ── Hard limits (throw on exceed) ─────────────────────────────────────
-
-  if (storage.total?.hardLimitGiB != null && usage.total + incomingGiB >= storage.total.hardLimitGiB) {
-    throw new QuotaError('total', usage.total + incomingGiB, storage.total.hardLimitGiB);
-  }
-
-  if (area === 'files' && storage.files?.hardLimitGiB != null && usage.files + incomingGiB >= storage.files.hardLimitGiB) {
-    throw new QuotaError('files', usage.files + incomingGiB, storage.files.hardLimitGiB);
-  }
-
-  if (area === 'brain' && storage.brain?.hardLimitGiB != null && usage.brain + incomingGiB >= storage.brain.hardLimitGiB) {
-    throw new QuotaError('brain', usage.brain + incomingGiB, storage.brain.hardLimitGiB);
-  }
-
-  // ── Soft limits (warn, do not reject) ─────────────────────────────────
-
-  const warnings = softLimitsReached(usage, area);
-  const softBreached = warnings.length > 0;
-
-  /*
-   * A measurement that could not read everything still ALLOWS the write — and says so.
-   *
-   * Failing closed here would turn one unreadable subdirectory, or a transient driver error on `dbStats`, into
-   * a refusal of every write on an instance that is otherwise healthy. That trades a reporting gap for an
-   * outage. But it is now a loud allow rather than a silent one: the measurement logged what it could not read,
-   * and this flag travels with the verdict so a caller reporting "within quota" can qualify it.
-   */
-  if (!usageIsComplete(usage)) {
-    const reasons = [
-      ...usage.incomplete.files.map(r => `files: ${r}`),
-      ...usage.incomplete.brain.map(r => `brain: ${r}`),
-    ];
-    warnings.push(`storage usage could not be measured completely, so this figure is a floor: ${reasons.join('; ')}`);
-  }
-
-  return {
-    usage,
-    softBreached,
-    warning: warnings.length > 0 ? warnings.join('; ') : undefined,
-    measurementIncomplete: !usageIsComplete(usage),
-  };
 }

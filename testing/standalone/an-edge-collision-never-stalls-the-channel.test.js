@@ -157,14 +157,11 @@ describe('the sender still treats a non-ok push as a stall', () => {
   const loop = stripComments(readFileSync('server/src/sync/push-position-runs.ts', 'utf8'));
 
   it('the send answers a refusal and moves nothing', () => {
-    /*
-     * Anchored on the push's OWN stop reason, not on `if (!resp.ok)`: a file has several of those guards and `indexOf` finds
-     * the first, which can be one in a different function — the tell for an anchor that landed somewhere else.
-     */
-    const at = family.indexOf('the peer answered ${resp.status}');
-    assert.notEqual(at, -1, 'the push no longer answers a refused batch with its reason — re-point this gate');
-    const block = enclosingBlockMatching(family, at, /if \(!resp\.ok\) \{/, 'the non-ok push branch');
-    assert.ok(block, 'the refusal is no longer inside a non-ok guard — re-point this gate');
+    // Both offers of a batch (Q-982: `refusedBatch` is the one answer to either), each before anything reads the answer as a stored batch.
+    const offers = [...family.matchAll(/const (\w+) = await offer\(\w+\);\s*if \(!\1\.ok\) return refusedBatch\(\1,/g)].map(m => m[1]);
+    assert.deepEqual(offers, [...family.matchAll(/const (\w+) = await offer\(/g)].map(m => m[1]), 'an offer is not stopped at a non-ok answer');
+    assert.ok(offers.length >= 1, 'the send no longer offers its batch through `offer` — re-point this gate');
+    const block = bodyOf(family, 'refusedBatch');
     assert.match(block, /return `the peer answered/, 'a failed push must hand its reason back to the loop, which stops');
     assert.doesNotMatch(block, /deliveredThrough|localMaxSeq|pushed \+=/,
       'a batch the peer refused must not count as delivered — that would turn a visible stall into silent loss');

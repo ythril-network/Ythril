@@ -209,8 +209,9 @@ the space's network sign turns amber and says *Not reaching every member*.
 | the member *left the space* | A subscriber chose not to have it | Nothing; the cycle still shows **success** |
 
 This brain asks again once a day, and at once when the other brain announces the space. When the member has it, the space
-is sent from the start. A space shown as **held** is a different thing: it is being wiped or deleted on one side, and it
-goes on by itself.
+is sent from the start. A space shown as **held** is a different thing. Either it is being wiped or deleted on one side, and it
+goes on by itself; or a storage limit is reached, on this brain or on the other one, as its reason says. Then what does not fit
+waits, and arrives by itself after you delete something there or an administrator raises the limit.
 
 ### Re-reading everything from peers
 

@@ -133,14 +133,25 @@ describe('a held family stops like a capped one, is told from a fault and from a
     // The functions above take any string at run time, so the cases pass on a build that never declared a kind: the declaration is what makes `held`,
     // `local` and `closing` something a caller may write (bundle-39 D1: one `TransferStop`, where three hand-written unions had to agree).
     const wm = stripComments(readFileSync('server/src/sync/watermark.ts', 'utf8'));
-    assert.match(wm, /export type TransferStop\s*=\s*'cap'\s*\|\s*'held'\s*\|\s*'local'\s*\|\s*'closing'\s*\|\s*'error'/, 'the stop kinds are not one declared type');
+    assert.match(wm, /export type TransferStop\s*=\s*'cap'\s*\|\s*'held'\s*\|\s*'room'\s*\|\s*'local'\s*\|\s*'closing'\s*\|\s*'error'/, 'the stop kinds are not one declared type');
     assert.match(wm, /stoppedBy\?:\s*TransferStop\b/, 'TransferOutcome.stoppedBy is not the one type');
     assert.match(wm, /function stopTransfer\([^)]*by:\s*TransferStop\b/, 'stopTransfer does not take the one type');
     assert.match(wm, /function stoppedTransfers\([^)]*by:\s*TransferStop\b/s, 'stoppedTransfers does not read the one type');
   });
 
-  it('a page this instance could not land and a stop for shutdown keep their kind against the loop\'s generic stop, and are listed apart', () => {
-    for (const kind of ['local', 'closing']) {
+  it('what waits for room is no fault and no hold: the mark stops there, the list is its own, and the line says that a storage limit is the reason', () => {
+    const warnings = [];
+    const r = resolveWatermark({
+      direction: 'push', peerLabel: 'peer', spaceId: 's', from: 100, warn: m => warnings.push(m),
+      transfers: { facts: stopped(300, 'room'), edges: stopped(400, 'held'), links: done(500) },
+    });
+    assert.deepEqual([r.at, r.room, r.held, r.errored], [300, ['facts'], ['edges'], []]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /no room for facts: the receiver is at a storage limit/);
+  });
+
+  it('a page without room, a page this instance could not land and a stop for shutdown keep their kind against the loop\'s generic stop, and are listed apart', () => {
+    for (const kind of ['room', 'local', 'closing']) {
       const o = { deliveredThrough: 7, truncated: false };
       stopTransfer(o, () => {}, 'the step knew', kind);
       stopTransfer(o, () => {}, 'the loop\'s generic stop');

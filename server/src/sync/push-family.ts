@@ -38,12 +38,13 @@ import {
 import { pushPositionRuns } from './push-position-runs.js';
 import { pushSelection } from './push-selection.js';
 import { LOCAL_ONLY_EXCLUSION } from './local-only-fields.js';
-import { stopTransfer, truncationWarn, type TransferOutcome } from './watermark.js';
+import { stopTransfer, truncationWarn, type TransferOutcome, type TransferStop } from './watermark.js';
+import { noteTransfer } from './waits-for-room.js';
 import { readAfterPosition } from '../util/position-keyset.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { fileMetaForWire, fileMetaForOlderPeer, withAuthoredKeys } from '../api/sync/_shared.js';
 import { log, peerText } from '../util/log.js';
-import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
+import { transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { syncItemsPushedTotal } from '../metrics/registry.js';
 import type { ReplicatedFamily, TargetKey } from './replicated-families.js';
 import type { NetworkConfig, NetworkMember, FileMetaDoc } from '../config/types.js';
@@ -113,21 +114,7 @@ export async function pushFamily(o: {
         }) : batch, ...(o.incomplete && o.incomplete.length > 0 ? { incomplete: o.incomplete } : {}) }),
       });
       const resp = await offer(newer);
-      if (!resp.ok) {
-        const verdict = await transferRefusal(resp);
-        await resp.body?.cancel().catch(() => {});
-        if (verdict === 'family-held') {
-          // The peer is rebuilding its edge identity index and holds THIS family only. It is not handed to the turn (`refusedBy` would end the whole space's
-          // exchange): the family stops as held, the mark stops with it, and every other family of the space goes on.
-          syncItemsPushedTotal.inc({ type: family.countKey, outcome: 'held' }, batch.length);
-          const reason = `the peer holds the ${key} family (${resp.status}): it is rebuilding its edge identity index`;
-          stopTransfer(outcome, () => {}, reason, 'held');   // said once, by the loop's own stop for the reason handed back
-          return reason;
-        }
-        o.turn?.refusedBy(verdict);
-        if (verdict === 'held') syncItemsPushedTotal.inc({ type: family.countKey, outcome: 'held' }, batch.length);
-        return `the peer answered ${resp.status}`;
-      }
+      if (!resp.ok) return refusedBatch(resp, await transferRefusal(resp), { family, outcome, turn: o.turn, sent: batch.length });
       // A 6.0 receiver stamps its answer; one without the stamp is a 5.x receiver, and this THROWS (the member's turn ends, no mark is written).
       await readPushReply(resp, peerLabel);
       let r: number;
@@ -140,7 +127,7 @@ export async function pushFamily(o: {
           // the wire every version takes (receivers keep the newer copy they hold, so a document that landed is a no-op).
           // Refusals that stand on the older wire are the documents' own, and are reported as any push's.
           const again = await offer(false);
-          if (!again.ok) { o.turn?.refusedBy(await transferRefusal(again)); await again.body?.cancel().catch(() => {}); return `the peer answered ${again.status}`; }
+          if (!again.ok) return refusedBatch(again, await transferRefusal(again), { family, outcome, turn: o.turn, sent: batch.length });
           await readPushReply(again, peerLabel);
           const stood = await reportPushRefusals(again, key, peerLabel, spaceId, batch.length);
           if (stood < r) { rememberRefusedTheNewerWire(member); warnOlderWire(member, FILE_META_REMOVAL_SINCE, 'file metadata'); }
@@ -153,5 +140,30 @@ export async function pushFamily(o: {
     },
     stopped: (why, heldAt) => log.warn(peerText(truncationWarn(`Batch push ${key} to`, member.label ?? '', spaceId, why, heldAt))),
   });
+  noteTransfer({ spaceId, memberId: member.instanceId, side: 'there', what: key }, outcome);
   return { pushed, refused, ...outcome };
+}
+
+/**
+ * The refusals that are about one family. The turn is not told of them (`refusedBy` would end the whole space's exchange): the family stops, the mark stops
+ * with it, and every other family of the space goes on.
+ */
+const HOLDS_ONE_FAMILY = {
+  'family-held': { by: 'held', why: 'it is rebuilding its edge identity index' },
+  'no-room': { by: 'room', why: 'it has no room for the page, because of a storage limit' },
+} as const satisfies Partial<Record<TransferRefusal & string, { by: TransferStop; why: string }>>;
+
+/** The peer refused a batch: stop the family in the way the refusal means, tell the turn what is about more than the family, and say why. */
+async function refusedBatch(resp: Response, verdict: TransferRefusal,
+  { family, outcome, turn, sent }: { family: ReplicatedFamily; outcome: TransferOutcome; turn: ExchangeTurn | undefined; sent: number }): Promise<string> {
+  await resp.body?.cancel().catch(() => {});
+  const own = verdict === 'family-held' || verdict === 'no-room' ? HOLDS_ONE_FAMILY[verdict] : undefined;
+  if (own || verdict === 'held') syncItemsPushedTotal.inc({ type: family.countKey, outcome: 'held' }, sent);
+  if (own) {
+    const reason = `the peer holds the ${family.payloadKey} family (${resp.status}): ${own.why}`;
+    stopTransfer(outcome, () => {}, reason, own.by);   // said once, by the loop's own stop for the reason handed back
+    return reason;
+  }
+  turn?.refusedBy(verdict);
+  return `the peer answered ${resp.status}`;
 }

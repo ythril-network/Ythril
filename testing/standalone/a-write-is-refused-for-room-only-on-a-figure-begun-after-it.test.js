@@ -9,7 +9,7 @@
  *  3. What a write replaces is read only when the write does not fit without it.
  *  4. A write that makes nothing bigger passes at any figure.
  *  5. What a writer promised counts until a measurement begun after its end has seen it, and never twice in a refusal.
- *  6. An arriving page never waits: the kept figure decides, and with none it passes.
+ *  6. What arrives from another member is turned away by the kept figure, however old, since it comes again; only a first figure is waited for.
  *  7. A measurement that fails, or takes over 5 s, refuses nobody, and it is said. While one hangs, nobody waits for it a second time.
  *  8. A figure that is off lets through and refuses by what it says, and corrects itself with the next measurement.
  *
@@ -192,7 +192,7 @@ describe('what a writer promised', () => {
 
 describe('an arriving page', () => {
   const arriving = { arriving: true };
-  it('never waits: the kept figure decides, however young, and the next page finds the renewed one', async () => {
+  it('does not wait for a newer figure: the kept one decides, and the next page finds the renewed one', async () => {
     const it_ = await measured({ brain: 95 });
     it_.stored.brain = 10;
     const page = it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
@@ -202,12 +202,18 @@ describe('an arriving page', () => {
     assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, arriving)).held);
   });
 
-  it('passes when nothing was ever measured, and starts the first measurement', async () => {
+  it('waits for the first figure, or whatever arrives first after a start would be stored past every limit', async () => {
     const it_ = await ledgerOf({ brain: 95 });
-    const page = it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
-    assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited');
-    assert.ok((await page).held);
+    assert.ok((await it_.ask({ brain: 20 }, arriving)).short);
     assert.equal(it_.measured, 1);
+  });
+
+  it('passes on a full store when it takes the place of what is stored, or it would hold its sender for ever', async () => {
+    const it_ = await measured({ brain: 99 });
+    assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, arriving)).short, 'fixture: a page that replaces nothing has no room');
+    const page = it_.ledger.ask({ brain: 20, replaced: async () => ({ brain: 20 }) }, LIMIT, arriving);
+    assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited for a measurement');
+    assert.ok((await page).held);
   });
 });
 

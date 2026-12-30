@@ -31,6 +31,7 @@ import { openStoredRead } from '../files/stored-bytes.js';
 import { LruMap } from '../util/lru-map.js';
 import { sha256Tap } from '../util/sha256-tap.js';
 import { PATH_UNREADABLE_CODE } from '../files/unreadable-paths.js';
+import { NO_ROOM_STATUS } from '../quota/quota-answer.js';
 
 /** One request to the peer's upload door: what `send` is given. */
 export interface UploadRequest {
@@ -62,7 +63,9 @@ export type PushOutcome =
    * the PATH (`about: 'path'`: it cannot look at it, `409 path_unreadable`; refused again until the peer's disk is mended).
    */
   | { kind: 'refused'; about: 'bytes' | 'path'; status: number; error: string | undefined }
-  /** Not delivered, and not because of the bytes: a status about the moment (quota, rate, auth, a server error). Tried again next cycle. */
+  /** The peer has no room for the file (a storage limit, `507`): nothing is wrong with it, and it is offered again next cycle (Q-982). */
+  | { kind: 'no-room' }
+  /** Not delivered, and not because of the bytes: a status about the moment (rate, auth, a server error). Tried again next cycle. */
   | { kind: 'failed'; status: number; error: string | undefined };
 
 /**
@@ -169,6 +172,8 @@ function settled(answer: UploadAnswer, sha256: string): PushOutcome {
     const wrong = whyNotTaken(answer, sha256);
     return wrong === null ? { kind: 'delivered' } : { kind: 'failed', status: answer.status, error: wrong };
   }
+  // By the status alone: whatever stands between the two and answers an upload with this one has no room for it either.
+  if (answer.status === NO_ROOM_STATUS) return { kind: 'no-room' };
   const about = refusalOf(answer);
   return about !== null
     ? { kind: 'refused', about, status: answer.status, error: errorOf(answer) }

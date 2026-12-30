@@ -17,8 +17,8 @@
  * A space a member does not carry makes every cycle partial until its operator accepts or dismisses the space (Q-1123). Raised every cycle, that
  * would page an operator for ever about one fact, so a partial whose only shortfall is the same declined spaces as the network's cycle before it
  * raises no event ({@link repeatsDeclines}). A space newly held beside them is news and raises it, and so is a
- * member still catching up: its outcome reads `not-carried` either way, so the cycle says it apart. A restart forgets the comparison and raises
- * the event once more.
+ * member still catching up: its outcome reads `not-carried` either way, so the cycle says it apart. A space at its storage limit is the same kind of
+ * fact (Q-982): it is among the held ones for as long as something waits. A restart forgets the comparison and raises the event once more.
  */
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
 import { eventText } from '../webhooks/event-text.js';
@@ -80,7 +80,7 @@ const lastDeclines = new Map<string, string>();
  * Remembers this one, also when a member is still catching up: such a cycle never repeats, but the one after its end does.
  */
 function repeatsDeclines(c: FinishedCycle): boolean {
-  const onlyDeclines = c.verdict === 'partial' && c.members.every(m => m.outcome === 'success' || m.outcome === 'not-carried' || m.outcome === 'catching-up');
+  const onlyDeclines = c.verdict === 'partial' && c.members.every(m => ['success', 'not-carried', 'held-for-room', 'catching-up'].includes(m.outcome));
   if (!onlyDeclines) { lastDeclines.delete(c.network.id); return false; }
   const declined = (c.declined ?? []).flatMap(d => d.members.map(m => [d.spaceId, m, d.reasons?.[m] ?? ''].join(' '))).sort();
   const held = (c.held ?? []).flatMap(h => h.members.map(m => [h.spaceId, m].join(' '))).sort();

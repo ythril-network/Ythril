@@ -89,12 +89,10 @@ const PASSES = new Map(Object.entries({
     'sync/file-agreement.ts:recordSyncBase', 'sync/arrivals.ts:convergeFileStamps', 'sync/delivered-by-backfill.ts:stampCollection',
     'sync/fill-file-meta.ts:fillFileMetaFromStray', 'sync/fill-file-meta.ts:fillReceiverMadeRow', 'sync/positions-owed.ts:carryRows',
     'sync/positions-owed.ts:repairRows', 'sync/positions-rollback.ts:rollBackForks', 'sync/positions-rollback.ts:rollBackPositions',
-    'sync/resolved-elsewhere.ts:writeResolvedElsewhere',
+    'sync/resolved-elsewhere.ts:writeResolvedElsewhere', 'sync/stray-filemeta-drain.ts:drainSpace',
   ],
   'gives stored records another form: refused half way, the space would hold two': ['brain/links-conversion.ts:convertDocument', 'db/drop-link-arrays.ts:dropLinkArrays'],
-  'a restore or an import by the administrator, who also sets the limit, and what members send': [
-    'sync/arrivals.ts:writeArrivals', 'files/bytes-arrived.ts:recordArrivedBytes', 'sync/file-sync.ts:syncFiles',
-  ],
+  'a restore or an import by the administrator, who also sets the limit': ['sync/space-import.ts:importPage'],
 }).flatMap(([why, names]) => names.map(name => [`server/src/${name}`, why])));
 
 /** The operations that run what asks and are let through all the same (`withoutAskingForRoom`), each with why a refusal would do harm. */

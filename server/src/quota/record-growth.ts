@@ -1,9 +1,10 @@
 /**
  * How much bigger does a write of records make its space? The size that is asked for with `withRoom` (Q-982).
  *
- * ## Four callers, one way to count
+ * ## Five callers, one way to count
  *
  * - {@link plansGrowth}: a write that is planned, so the record it leaves is known.
+ * - {@link arrivalsGrowth}: a page of records from another member.
  * - {@link linkGrowth}: one link that is written on its own.
  * - {@link updateGrowth}: a patch that has read its record and settled its `$set` and `$unset`.
  * - {@link bodiesGrowth}: a request that is several writes (a record with its links and edges, a batch), before the first of them is planned.
@@ -138,6 +139,18 @@ export function plansGrowth(spaceId: string, plans: readonly WritePlan[]): Growt
     if (p.op === 'delete') return [newRow(collection, -whole(p.result))];
     if (p.op === 'insert') return [newRow(collection, whole(p.result) + STAMP_BYTES), ...plannedLinkRows(p)];
     return [{ collection, ids: [p.id], bytes: whole(p.result), replaces: whole }, ...plannedLinkRows(p)];
+  }));
+}
+
+/** A record as another member sent it, whole: where it is stored, and its type, which decides about its vector (none for a link). */
+export interface ArrivedRecord { readonly collection: SpacePart; readonly kind: RecordType | null; readonly doc: object }
+
+/** What records from another member bring. Each takes the place of the whole row that is stored under its id. */
+export function arrivalsGrowth(spaceId: string, records: readonly ArrivedRecord[]): Growth {
+  return growthOf(spaceId, records.map(({ collection, kind, doc }): Row => {
+    const whole = (record: Fields): number => (kind === null ? operationBytes(record) : wholeRecord(spaceId, kind, record));
+    const arrived = doc as Fields, id = textAt(arrived, '_id');
+    return { collection, ids: id === undefined ? [] : [id], bytes: whole(arrived) + STAMP_BYTES, replaces: whole };
   }));
 }
 

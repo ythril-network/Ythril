@@ -119,11 +119,14 @@ export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 
 const NOTHING_HELD: RoomHold = { landed: () => {}, end: () => {}, cancel: () => {} };
 
+/** `arriving`: it comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
+export interface RoomOptions { readonly arriving?: boolean }
+
 /**
  * Promise room for `growth` in `spaceId`, or throw the {@link QuotaError} of the limit that has none. For an operation that is not one call (an upload
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
-export async function holdRoom(spaceId: string, growth: AskedGrowth): Promise<RoomHold> {
+export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving }: RoomOptions = {}): Promise<RoomHold> {
   const ofSpace = limitsOfSpace(spaceId), ofInstance = limitsOfInstance();
   if (ofSpace.length === 0) spaces.delete(spaceId);
   if (ofInstance.length === 0) instance = undefined;
@@ -145,13 +148,13 @@ export async function holdRoom(spaceId: string, growth: AskedGrowth): Promise<Ro
   try {
     if (ofSpace.length > 0) {
       const ledger = ledgerOf(spaceId);
-      const { held, short } = await ledger.ask(asked, ofSpace, { makeRoom });
+      const { held, short } = await ledger.ask(asked, ofSpace, { arriving, makeRoom });
       if (short) throw new QuotaError('space', short.wouldTake / GiB, short.limit.bytes / GiB, { id: spaceId, pendingGiB: (ledger.figure?.pending ?? 0) / GiB });
       holds.push(held);
     }
     if (ofInstance.length > 0) {
       // An upload's parts are files: they give no room to a limit on records alone.
-      const { held, short } = await ledgerOfInstance().ask(asked, ofInstance, { makeRoom: ofInstance.some(l => l.name !== 'brain') ? makeRoom : undefined });
+      const { held, short } = await ledgerOfInstance().ask(asked, ofInstance, { arriving, makeRoom: ofInstance.some(l => l.name !== 'brain') ? makeRoom : undefined });
       if (short) throw new QuotaError(short.limit.name, short.wouldTake / GiB, short.limit.bytes / GiB);
       holds.push(held);
     }

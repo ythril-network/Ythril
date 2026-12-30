@@ -308,7 +308,7 @@ describe('a file the pull delivers is recorded and processed, or it is not kept'
       assert.deepEqual(downloaded(), [], 'the body of a file over the quota was fetched before the quota was asked');
       assert.equal(onDisk('big.html'), false, 'a file over the quota was written');
       assert.deepEqual(await topIds(), [], 'a file over the quota was recorded');
-      assert.ok(lines.some(l => /quota/i.test(l)), `the refusal was not said: ${JSON.stringify(lines)}`);
+      assert.ok(lines.some(l => /not fetched because of a storage limit/.test(l)), `the refusal was not said: ${JSON.stringify(lines)}`);
 
       delete door.config().storage;
       invalidateUsageCache();

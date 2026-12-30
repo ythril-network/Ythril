@@ -132,8 +132,9 @@ export function fakeRes() {
 
 /** Call a route's own handler with a request-shaped object; returns what it answered. */
 export async function callRoute(router, method, routePath, { params = {}, body = {}, query = {}, authToken } = {}) {
-  const res = fakeRes();
-  await handlerFor(router, method, routePath)({ method: method.toUpperCase(), params, body, query, authToken, headers: {}, get: () => undefined }, res);
+  const req = { method: method.toUpperCase(), params, body, query, authToken, headers: {}, get: () => undefined };
+  const res = Object.assign(fakeRes(), { req });
+  await handlerFor(router, method, routePath)(req, res);
   assert.ok(res.sent, `${method.toUpperCase()} ${routePath} settled without answering`);
   return { code: res.code, body: res.body };
 }

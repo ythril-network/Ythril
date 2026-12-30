@@ -12,7 +12,9 @@
  * - A page or a file that does not fit is not stored, in part or whole. Its mark stays, the cycle is `partial`, no failure is counted, and the log names the
  *   space. Once there is room the next cycle brings it.
  * - Deletions arrive all the same, and the network's other spaces are exchanged as ever, a full re-read of one of them included.
- * - A member that answers `507 storage_exceeded` is waited for, for a file too: the rest of its files is not sent to it in that cycle.
+ * - A member that answers `507 storage_exceeded` is waited for, for a file too: after one only files of at most half its size are sent in that cycle, so a
+ *   large file costs no more than twice its bytes and keeps no small one back.
+ * - A member that sends a page is told that there is no room, and never how much is stored here.
  * - A full member says so beside its Merkle root, and a difference with it is no possible loss.
  *
  * ## How it is driven
@@ -28,7 +30,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, ADMIN_TOKEN } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
-import { clearPositionMarks, readMark } from './_b81b-positions.mjs';
+import { clearPositionMarks, positionedTombstone, readMark, seedRows } from './_b81b-positions.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 import { fakeRes } from './_vote-round-instance.mjs';
 
@@ -115,14 +117,20 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.ok(door.localFileExists(FULL, 'film.bin'));
     });
 
-    it('a page a member sends is answered 507, and a deletion it sends is applied', async () => {
+    it('a page a member sends is answered 507 and taken once there is room, and a deletion it sends is applied', async () => {
       const send = (body, route = '/batch-upsert') => door.push(route, body, { spaceId: FULL, networkId: door.NET });
-      assert.equal((await send({ facts: [theirs(FULL, 'doomed', 3)] })).code, 200);
+      // Written by the member that sends: it may delete nothing of another author.
+      assert.equal((await send({ facts: [build.fact(FULL, 'doomed', 3)] })).code, 200);
       limit(ONE_BYTE);
-      const refused = await send({ facts: [theirs(FULL, 'late', 5)] });
+      const late = { facts: [build.fact(FULL, 'late', 5)] };
+      const refused = await send(late);
       assert.deepEqual([refused.code, refused.body?.code], [507, 'storage_exceeded'], JSON.stringify(refused.body));
+      assert.deepEqual([refused.body.limit, /\d/.test(JSON.stringify(refused.body))], ['space', false], `a member is told how much is stored here: ${JSON.stringify(refused.body)}`);
       assert.equal((await send({ tombstones: [build.tombstone(FULL, 'doomed', 'fact', 4)] }, '/tombstones')).code, 200);
       assert.deepEqual(await stored(FULL), []);
+      limit();
+      assert.equal((await send(late)).code, 200);
+      assert.deepEqual(await stored(FULL), ['late']);
     });
 
     it('it says so beside its root for as long as something waits', async () => {
@@ -156,7 +164,8 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
   describe('while the member has no room', () => {
     it('it is sent its deletions, the page waits, and is sent again', async () => {
       await door.push('/batch-upsert', { facts: [ours(FULL, 'waits', 3)] }, { spaceId: FULL, networkId: door.NET, token: ADMIN_TOKEN });
-      await door.push('/tombstones', { tombstones: [build.tombstone(FULL, 'gone', 'fact', 4, { instanceId: door.instanceId })] }, { spaceId: FULL, networkId: door.NET, token: ADMIN_TOKEN });
+      // As a local delete leaves it: only what was deleted here is sent on.
+      await seedRows(door, FULL, 'tombstones', [positionedTombstone(FULL, 'gone', 'fact', 4, { instanceId: door.instanceId, issuedHere: true })]);
       const mark = readMark(door, 'pushed', FULL);
       door.state.batchUpsert = (key) => (key === 'facts' ? { status: 507, body: NO_ROOM } : undefined);
       assertCounted(await cycle(), WAITED);
@@ -168,14 +177,18 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.ok(door.state.pushedRecords.some(r => r._id === 'waits'));
     });
 
-    it('a file it has no room for is no failure, no other is sent after it, and all come once there is room', async () => {
-      for (const name of ['one.bin', 'two.bin', 'three.bin']) door.writeLocalFile(FULL, name, Buffer.from(`the bytes of ${name}`));
-      door.state.fileUpload = (info, res) => { res.status(507).json(NO_ROOM); return true; };
+    it('a file it has no room for is no failure, only much smaller ones are sent after it, and all come once there is room', async () => {
+      const LARGE = ['one.bin', 'two.bin', 'three.bin'];
+      for (const name of LARGE) door.writeLocalFile(FULL, name, Buffer.from(`the bytes of ${name}`));
+      door.writeLocalFile(FULL, 'tiny.bin', Buffer.from('tiny'));
+      door.state.fileUpload = (info, res) => { if (info.path === 'tiny.bin') return false; res.status(507).json(NO_ROOM); return true; };
       assertCounted(await cycle(), WAITED);
-      assert.equal(door.state.fileUploads.length, 1, 'bytes were sent to a member that had just said it has no room');
+      const sent = door.state.fileUploads.map(u => u.path);
+      assert.equal(sent.filter(p => LARGE.includes(p)).length, 1, `bytes were sent to a member that had just said it has no room for as many: ${sent}`);
+      assert.ok(sent.includes('tiny.bin'), 'one large file keeps the small ones back');
       door.state.fileUpload = null;
       assertCounted(await cycle(), WENT_WELL);
-      assert.deepEqual(new Set(door.state.fileUploads.map(u => u.path)), new Set(['one.bin', 'two.bin', 'three.bin']));
+      assert.deepEqual(new Set(door.state.fileUploads.map(u => u.path)), new Set([...LARGE, 'tiny.bin']));
     });
 
     it('a difference between the roots is a possible loss only while it does not say that it waits for room', async () => {
