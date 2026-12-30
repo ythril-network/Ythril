@@ -356,9 +356,10 @@ file was killed rather than throttled. Size your worker container against these 
 | the file itself | **nothing.** Not encrypted: a hard link in the job's scratch directory. Encrypted: one streamed decrypted copy on disk, never in memory |
 | a vision or face request body | **nothing.** The body streams from the path with an exact `Content-Length`, computed from the file's size — base64 is `4 × ceil(n / 3)`, so no estimate is involved |
 | an audio or video pass | one extracted segment or one keyframe at a time. A segment carries **at most 5 minutes** of audio, whatever the silence map says, so a silence-free recording of any length is still cut into pieces of that size |
-| a face detection | **the decoded image**, which is `width × height × 4` bytes and unavoidable: face detection needs the pixels. This is the one media path that is still linear in its input, and the only one for which the old sizing advice still applies |
+| a face detection by the bundled recogniser | **a picture of at most 3840 pixels on its longer side**, plus what making it smaller takes: about 80 MB for a 50-megapixel photo, about 230 MB for a progressive JPEG or an interlaced PNG of that size. A picture that could take more than 800 MB is [not searched](05c-face-recognition.md#which-size-a-picture-is-searched-at) |
+| a face detection by your own provider | **nothing** beyond the request body: only the header of the picture is read |
 
-**So memory scales with the largest SEGMENT, not the largest file — except for faces.** Disk scales with one
+**So memory scales with the largest SEGMENT, not the largest file.** Disk scales with one
 decrypted copy per concurrent job, and only when a master secret is set
 ([Encryption at Rest](02a-encryption-at-rest.md#uploaded-files)).
 
