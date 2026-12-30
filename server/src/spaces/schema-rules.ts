@@ -389,7 +389,7 @@ export async function checkStoredRules(): Promise<{ invalid: number; engine: boo
   let ruleCount = 0;
   for (const space of getConfig().spaces) {
     const meta = withLibraryDefinitions(space.meta ?? {});
-    ruleCount += Object.keys(isPlainObject(meta.rules) ? meta.rules : {}).length;
+    for (const [, r] of rulesIn(meta.rules)) ruleCount += spaceRuleKinds(r).length; // a program for each kind it governs
     // The rules each type is held to, its ancestors' and equivalents' counted under it (Q-772). A rule that several types hold is kept once and
     // counted for each of them, so the size is never too small.
     for (const types of Object.values(effectiveTypeSchemas(meta.typeSchemas, rdfIsOn(meta)) ?? {})) {

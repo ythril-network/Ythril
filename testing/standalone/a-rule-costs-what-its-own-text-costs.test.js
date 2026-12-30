@@ -11,7 +11,9 @@
  * - One more property costs the same few steps for a type with rules, however many rules it has.
  * - What a verdict and a compiled rule are kept under does not grow with the properties, neither the first time nor when it is used again, and not with the
  *   length of an allowed value either.
- * - A pattern is built once while its rule is judged and once for a record, and not at all where its size is refused.
+ * - A pattern is built once while its rule is judged and once for a record, and not at all where its size is refused. Its parts count for each type that
+ *   holds the rule, also where the verdict was kept.
+ * - A save reads the patterns of the types it changes, and those of all types only where it adds to them or changes the rules of the space.
  *
  * The work is counted (`_counted-work.mjs`) and so are the characters of the keys; no clock is read, and every schema here is small.
  *
@@ -41,6 +43,7 @@ const properties = (n) => many(n, i => [`p${i}`, { type: 'string' }]);
 /** `n` rules that read one property each. `word` makes the texts new, so that nothing is kept of them yet. */
 const rules = (n, word) => many(n, i => [`r${i}`, { rule: `self.properties.p${i} != "${word}"`, message: 'm' }]);
 const type = (n, word) => ({ propertySchemas: properties(n), rules: rules(RULES, word) });
+const typeWith = (rule) => ({ propertySchemas: properties(5), rules: { r: { rule, message: 'm' } } });
 
 /** The characters `run` puts into, or asks of, a map as a key, for the keys `ours` says yes to. */
 function keyText(run, ours) {
@@ -119,7 +122,6 @@ describe('a pattern', () => {
     try { run(); } finally { RE2JS.compile = real; }
     return built;
   }
-  const typeWith = (rule) => ({ propertySchemas: properties(5), rules: { r: { rule, message: 'm' } } });
 
   it('is built once while its rule is judged, however often the rule uses it, and not again for a verdict that is kept', () => {
     const five = Array.from({ length: 5 }, (_, i) => `(has(self.properties.p${i}) && self.properties.p${i}.matches('^a{8}$'))`).join(' || ');
@@ -146,6 +148,38 @@ describe('a pattern', () => {
     assert.deepEqual(internal.underSmallerRuleLimits({ rulePatternParts: 20 }, () => judged(rule)), { built: 0, refusals: 1 });
     assert.deepEqual(judged(rule, { parts: 3 }), { built: 0, refusals: 1 });
     assert.deepEqual(judged(rule, { parts: -1 }), { built: 0, refusals: 0 }, 'a type after the one that said it');
+  });
+
+  it('counts for each type that holds its rule, also where the verdict was kept', () => {
+    const left = { parts: 40 };
+    const judged = () => schema.typeRuleIssues('entity', typeWith(`self.title.matches('^f{20}$')`), undefined, left).map(i => i.message);
+    assert.deepEqual(judged(), []);
+    const [said, ...more] = judged();
+    assert.match(said, /the patterns of the rules of all types/);
+    assert.deepEqual(more, []);
+  });
+});
+
+describe('a save', () => {
+  it('reads the patterns of the types it changes, and those of all types only where it adds to them', () => {
+    const TYPES = 5;
+    const matching = (letters) => typeWith(`self.title.matches('^e{${letters}}$')`);
+    const entity = many(TYPES, i => [`t${i}`, matching(i + 2)]);
+    const stored = { usageNotes: 'before', typeSchemas: { entity } };
+    /** How many rule texts are looked up while `change` is saved. */
+    const read = (change) => {
+      const texts = new Set();
+      const save = () => assert.equal(internal.parseSpaceMeta({ ...stored, ...change }, { against: stored }).ok, true);
+      keyText(save, key => { if (key.startsWith('self.title.matches(')) texts.add(key); return false; });
+      return texts.size;
+    };
+    const withLast = (last) => ({ typeSchemas: { entity: { ...entity, [`t${TYPES - 1}`]: last } } });
+    assert.equal(read({ usageNotes: 'after' }), 0);
+    assert.equal(read(withLast(matching(1))), 2, 'the rule as it was and as it is');
+    assert.equal(read(withLast({ propertySchemas: {} })), 1, 'the rule that goes');
+    const { [`t${TYPES - 1}`]: _gone, ...others } = entity;
+    assert.equal(read({ typeSchemas: { entity: others } }), 1, 'the type that goes');
+    assert.equal(read(withLast(matching(9))), TYPES + 1, 'a larger pattern is judged with those of all types');
   });
 });
 
