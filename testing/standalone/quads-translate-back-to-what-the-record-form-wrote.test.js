@@ -15,7 +15,8 @@
  *   few more here: an untyped entity with a property, an untyped fact, a chrono instant, a link from a chrono) translates back to the
  *   record's WRITABLE PROJECTION. The projection is a list of field names written out below, never imported from the translator (plan
  *   amendment A13): an empty tag list and an empty property bag are the absent ones, the values the forward mapping left out (and counted)
- *   are not expected back, links are the link records that start at the record.
+ *   are not expected back, links are the link records that start at the record. A date of a chrono entry comes back in the standard form, and one
+ *   that is not clear as it is stored, with its reason.
  *   - In this space (every record stored, holding nothing but its id): each operation converges onto the stored id and states exactly the
  *     projection.
  *   - From a source space (its base named, nothing stored): each operation is an insert under the id minted for its address, ends and links
@@ -76,6 +77,11 @@ const EXPLICIT_META = {
 const SOURCE_BASE = 'https://other.example.org/ld/space-a/';
 const sourceMeta = (meta) => ({ ...meta, rdf: { enabled: true, base: SOURCE_BASE, vocab: `${SOURCE_BASE}vocab/`, baseEpoch: 0 } });
 
+/** The dates of the fixture's chrono entries in another spelling than the standard one, which an import brings each into (Q-631). */
+const STANDARD_FORM = new Map([['2026-03-01T09:00:00Z', '2026-03-01T09:00:00.000Z'], ['2026-05-01T08:00:00Z', '2026-05-01T08:00:00.000Z']]);
+/** The fixture's one date that is not clear, a time without a zone: it reads back as it is stored, and is named. */
+const NAMED = [['date-not-clear', 'recorded', `${SCHEMA_ORG}endDate`, '2026-03-01T17:30:00']];
+
 const recordKey = (kind, id) => fn('recordKey')(kind, id);
 const isRecordKind = (kind) => kind !== 'link';
 const sortedUnique = (tags) => [...new Set(tags ?? [])].sort();
@@ -94,7 +100,7 @@ function expectedOf(kind, doc, skipped, idOf) {
     else if (field === 'to') out.to = idOf(doc.toKind ?? 'entity', doc.to);
     else if (field === 'fromKind') out.fromKind = doc.fromKind ?? 'entity';
     else if (field === 'toKind') out.toKind = doc.toKind ?? 'entity';
-    else if (doc[field] !== undefined) out[field] = doc[field];
+    else if (doc[field] !== undefined) out[field] = STANDARD_FORM.get(doc[field]) ?? doc[field];
   }
   return out;
 }
@@ -173,7 +179,7 @@ function assertProjection(run, meta, idOf, opWanted, what) {
     checked++;
   }
   assert.equal(run.ops.size, checked, `${what}: operations for nothing the fixture holds`);
-  assert.deepEqual(run.reasons.map(r => r.code), [], `${what}: the record form's own output answered reasons`);
+  assert.deepEqual(run.reasons.flatMap(r => r.quads.map(x => [r.code, r.outcome, x.predicate.value, x.object.value])), NAMED, `${what}: the reasons the record form's own output answers`);
 }
 
 describe('quads translate back to what the record form wrote', () => {
@@ -310,6 +316,8 @@ describe('the translator holds no second address rule and reads no store', () =>
       // Bundle-277 D3: whether a statement of an edge is a spelling of one stored edge (a symmetric label from its other end, an inverse name); pure, its
       // imports are the planners' spelling rule (`edge-declared-form.ts`, pure), the in-memory memo of a schema's label readings and the record-reference kinds (`types-knowledge.ts`).
       './edge-statement-agrees.js',
+      // Q-631: a date of a chrono entry in its standard form; pure, its imports are `util/clear-date.ts` (pure) and `literals`.
+      './chrono-dates.js',
     ]);
     for (const s of specifiers) assert.ok(allowed.has(s), `quads-to-ops.ts imports ${s}: the translator is pure and asks nothing`);
   });
