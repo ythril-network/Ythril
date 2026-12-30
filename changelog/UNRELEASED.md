@@ -446,7 +446,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** an uploaded file counts as delivered only when the member's answer says so, and as refused only when that answer carries an `error`. A newer file here could be replaced by the member's older one; the log line `FILE_REPLACED` names the path and the member.
 - **Sync:** when a space holds more than 100,000 file deletions, a member is sent all of them over several cycles.
 - **Sync:** after a restore, a rename of a space or a reload of `config.json`, a member is sent every new record and file deletion. Before, some were passed over.
-- **Sync:** a member's version of a file that is kept as a conflict copy is stored once. Before, every sync and every upload of that version added one more copy.
+- **Sync:** a member's version of a file is stored once. Before, every sync and every upload of a version kept as a conflict copy added one more copy, and a file that arrived by a member's upload and by this server's download at once was kept as a conflict with itself.
 - **Sync:** a member is offered a file again when it lost it, holds another version of it by now, or refused it over chunks of an earlier try that were cut to another size. Before, its earlier answer held until the file changed here or the server restarted.
 - **Sync:** the files of a space wait while its file deletions cannot be exchanged with a member. Before, a deleted file could reach a member that had the deletion already, and stay there.
 - **Sync:** a deleted file that this server cannot remove no longer keeps the member's other deletions from being applied. Only that file stays out of the exchange until it can be removed.
