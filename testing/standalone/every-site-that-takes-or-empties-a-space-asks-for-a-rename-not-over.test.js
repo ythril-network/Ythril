@@ -47,7 +47,7 @@ const SITES = {
   'sync/space-exchange-set.ts#enterSpaceTransfer': { asks: /\bspaceHold\(/ },
   'spaces/lifecycle.ts#removeSpaceFromConfig': { why: 'the removal of a row itself: each of its callers is a site of its own' },
   'spaces/lifecycle.ts#commitSpaceDeletion': { why: 'the end of a delete whose body asked before it dropped anything' },
-  'spaces/lifecycle.ts#ensureGeneralSpace': { why: 'the built-in space is refused as either id of a rename' },
+  'spaces/lifecycle.ts#listGeneralSpace': { why: 'the built-in space is refused as either id of a rename' },
   'app.ts#createApp': { why: 'a reload puts back or takes out a row an edit changed, and touches no data; a standing rename judges the rows itself' },
   'config/migrate-proxies-to-views.ts#convertProxies': { why: 'takes out the row of a grouping, which has no data, and reserves its id' },
   'config/space-rows-by-id.ts#takeRepeatedSpaceRows': { why: 'takes out a second row of an id that stays configured' },

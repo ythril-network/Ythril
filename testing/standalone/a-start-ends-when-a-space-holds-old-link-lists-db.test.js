@@ -12,12 +12,13 @@
  *
  * - the process ends with exit code 1, and its last line names the space, the reason and the step;
  * - the list, the space's records, its collections and its row in the settings file are as they were;
- * - nothing ever listened: a preloaded module writes a line at the first `listen` of the process, whatever port it is for;
+ * - nothing ever listened (`_server-start.mjs` sees the first `listen` of the process, whatever port it is for);
  * - the next start says the same and writes nothing, so a container that is started again and again changes nothing.
  *
- * Without such a list the same instance is served, and the same preloaded module says so: the control of the third point.
+ * Without such a list the same instance is served, and the same helper says so: the control of the third point.
  *
- * Which spaces stop a start is `a-start-is-stopped-by-each-space-that-must-not-be-served-db.test.js`.
+ * Which spaces stop a start is `a-start-is-stopped-by-each-space-that-must-not-be-served-db.test.js`; what a start does before it asks is
+ * `a-start-finishes-what-stands-before-it-asks-db.test.js`.
  *
  * Run: `node --test testing/standalone/a-start-ends-when-a-space-holds-old-link-lists-db.test.js` (a Mongo the harness accepts, a prior
  * `npm run build` in server/).
@@ -27,11 +28,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-import { openTestMongo, closeTestMongo, mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
-import { closedLoopbackPort } from '../_shared/closed-port.mjs';
-import { testChildEnv } from '../_shared/test-child-env.mjs';
+import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+import { LISTENS, START_MS, startServer } from './_server-start.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
 
 const skip = await mongoSkipReason();
@@ -42,44 +40,13 @@ const CONFIG = path.join(root, 'config.json');
 process.env['CONFIG_PATH'] = CONFIG;
 process.env['DATA_ROOT'] = path.join(root, 'data');
 
-const ENTRY = fileURLToPath(new URL('../../server/dist/index.js', import.meta.url));
 const ENTITY = 'aaaaaaaa-0000-4000-8000-000000000071';
 const OLD = 'holds-an-old-list';
 const CLEAN = 'holds-none';
-/** The time one start may take: loading the modules alone takes about ten seconds on a busy machine. */
-const START_MS = 120_000;
 const T = { timeout: 2 * START_MS };
 
-const LISTENS = 'THE PROCESS LISTENS';
-const SAYS_WHEN_IT_LISTENS = `data:text/javascript,${encodeURIComponent(
-  `import net from 'node:net'; const real = net.Server.prototype.listen; `
-  + `net.Server.prototype.listen = function (...args) { process.stderr.write('${LISTENS}\\n'); return Reflect.apply(real, this, args); };`,
-)}`;
-
 let mongo, db;
-let starts = 0;
-
-/** One start of the real entry process, until it ended or listens. Both its streams go into one file, so its last line is the last it wrote. */
-async function start() {
-  const port = await closedLoopbackPort();
-  const file = path.join(root, `start-${++starts}.log`);
-  const to = fs.openSync(file, 'a');
-  const child = spawn(process.execPath, ['--import', SAYS_WHEN_IT_LISTENS, ENTRY], {
-    env: testChildEnv({ PORT: String(port), MONGO_URI: testMongoUri(`ythril_harness_${SUITE}`), CONFIG_PATH: CONFIG, DATA_ROOT: process.env['DATA_ROOT'] }),
-    stdio: ['ignore', to, to],
-  });
-  fs.closeSync(to);
-  const ended = () => child.exitCode !== null || child.signalCode !== null;
-  const said = () => fs.readFileSync(file, 'utf8');
-  const stop = async () => {
-    if (!ended()) child.kill('SIGKILL');
-    await waitFor(ended, 30_000, 50, undefined, { what: 'the killed server to end' });
-  };
-  try {
-    await waitFor(() => ended() || said().includes(LISTENS), START_MS, 100, () => said().slice(-1500), { what: 'the start to end or to listen' });
-  } catch (err) { await stop(); throw err; }
-  return { port, child, said, stop, lastLine: () => said().trimEnd().split('\n').at(-1) };
-}
+const start = () => startServer({ root, suite: SUITE });
 
 /** Everything the space has in the database: each collection's name with its records. */
 async function held(space) {

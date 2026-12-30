@@ -102,7 +102,9 @@ export async function startConfiguredInstanceServices(): Promise<void> {
     const { ensureGeneralSpace, initAllSpaces, reconcilePendingSpaceOp } = await import('./spaces/lifecycle.js');
     await ensureGeneralSpace();
     // Complete any space rename/delete interrupted by a crash BEFORE initAllSpaces()
-    // — otherwise init could recreate empty collections under the pre-rename id.
+    // — otherwise init could recreate empty collections under the pre-rename id. The start has
+    // tried it already, before it asked its spaces for old link lists (`index.ts`): this takes up
+    // again what could not be finished there, and pays the inits that a finished rename left out.
     await reconcilePendingSpaceOp();
     await initAllSpaces();
 

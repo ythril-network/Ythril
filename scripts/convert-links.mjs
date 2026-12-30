@@ -12,8 +12,8 @@
  * has before running a migration against live data: how much is there. Run it again afterwards — the link
  * count rises and nothing else moves.
  *
- * **No start converts links from 7.0 on.** Reach for this when a start names a space that still holds links in the form from before 5.0:
- * its link reads are refused until it has been walked cleanly, and the refusal names the space.
+ * **No start converts links from 7.0 on.** Reach for this when a start ends because a space still holds links in the form from before 5.0:
+ * its last line names the space, and names this script when nothing else has to be done first.
  *
  * **Converting one space does not mark it.** `completeLinkage` is set only by a full run, per space, and
  * only where that space's walk had no failures. The marker cannot be turned off again: with the 4.x arrays

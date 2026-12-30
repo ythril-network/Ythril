@@ -391,21 +391,24 @@ export async function initAllSpaces(): Promise<void> {
   await initOwedSpaces();
 }
 
+/**
+ * Write the row of the built-in space: the one place that builds it. `over` marks its links as converted; without it the row is one that still has to be
+ * converted, which a start writes for a space that holds links in the form from before 5.0 (`db/drop-link-arrays.ts`).
+ */
+export function listGeneralSpace(over: Pick<SpaceConfig, 'completeLinkage'> = {}): void {
+  // The built-in id is never a proxy's; a reservation of it would be a corrupt config, and says so here rather than serving a space on top of it.
+  assertNotRetiredSpaceId('general');
+  const cfg = getConfig();
+  cfg.spaces.push({ id: 'general', label: 'General', builtIn: true, folders: [], ...over });
+  saveConfig(cfg);
+}
+
 /** Ensure the built-in 'general' space exists in config and MongoDB */
 export async function ensureGeneralSpace(): Promise<void> {
   const isListed = (): boolean => getConfig().spaces.some(s => s.id === 'general');
-  if (!isListed()) {
-    // The built-in id is never a proxy's; a reservation of it would be a corrupt config, and says so here rather than serving a space on top of it.
-    assertNotRetiredSpaceId('general');
-    await assertNoOldLinkLists('general');
-  }
-  // Asked again after the await, as `createClaimedSpace` does.
-  if (!isListed()) {
-    const cfg = getConfig();
-    // Converted from birth, for the reason written out in `createClaimedSpace`.
-    cfg.spaces.push({ id: 'general', label: 'General', builtIn: true, folders: [], completeLinkage: true });
-    saveConfig(cfg);
-  }
+  if (!isListed()) await assertNoOldLinkLists('general');
+  // Asked again after the await, as `createClaimedSpace` does. Converted from birth, for the reason written out there.
+  if (!isListed()) listGeneralSpace({ completeLinkage: true });
   await initSpace('general');
 }
 
@@ -1132,8 +1135,10 @@ function resumeThrew(err: unknown): ResumeResult {
  *
  * One run at a time, in the order they were asked for: a start, a reload and any act that meets a marker ask, and two runs would move the same
  * collections, each failing on what the other had moved. The act of a rename waits for them too ({@link resumesSettled}), since it moves what they move.
+ *
+ * A start asks it before it asks its spaces for links in the form from before 5.0 (`index.ts`), so that each is one ordinary space or none by then.
  */
-function resumeStandingSpaceOps(): Promise<ResumeResult> {
+export function resumeStandingSpaceOps(): Promise<ResumeResult> {
   const run = resumes.then(resumeEverySpaceOp);
   resumes = run.catch(() => undefined);
   return run;

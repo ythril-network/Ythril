@@ -212,10 +212,15 @@ async function main(): Promise<void> {
      * and nothing serves a space that must not be served: this version has no way to keep links that still
      * lie in the lists from before 5.0, so the start ends here, and its last line says which space, why and
      * what to do.
+     *
+     * What an interrupted rename or deletion left standing is finished before the question, or the question
+     * would meet a space in two halves, or one that is on its way out. One that cannot be finished is asked
+     * under both its ids, and the reason goes into the line.
      */
+    const { resumeStandingSpaceOps } = await import('./spaces/lifecycle.js');
     const { dropLinkArrays } = await import('./db/drop-link-arrays.js');
     const { refusalToStart } = await import('./db/old-link-lists.js');
-    const refusal = refusalToStart(await dropLinkArrays());
+    const refusal = refusalToStart(await dropLinkArrays(await resumeStandingSpaceOps()));
     if (refusal !== null) {
       console.error(redactSecrets(`  ${YELLOW}✗ FATAL${RESET}  ${refusal}`));
       process.exit(1);

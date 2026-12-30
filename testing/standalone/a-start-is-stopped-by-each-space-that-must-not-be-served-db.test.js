@@ -3,22 +3,28 @@
  *
  * ## The rule
  *
- * After the walk of `dropLinkArrays` a start is stopped (`refusalToStart`, `server/src/db/old-link-lists.ts`) by a space
+ * The walk of `dropLinkArrays` asks every space, and `refusalToStart` (`server/src/db/old-link-lists.ts`) judges its answer. A start is stopped by
+ * a space
  *
  * | that | and the step is |
  * | --- | --- |
  * | holds a link in a list from before 5.0 | the latest 6.5 release, until its log says that the space is converted |
- * | holds facts with links under the collection name from before 5.0 | the merge of the two collections; 6.5 is not named |
+ * | holds facts with links under the collection name from before 5.0 | the merge of the two collections |
  * | has no mark and could not be asked | the store's error; the next start asks again |
- * | has no mark while a rename of it is not finished | the backup from before the rename; 6.5 is not named, because it marks such a space unasked |
- * | was marked, holds such a list, and its mark cannot be taken off in the settings file | the file first, and no start of 6.5 before that |
+ * | is one of the two of a rename that is not finished, and a list stands under one of them | the way to settle such a rename, with the reason why it stands |
+ * | is one of the two of such a rename, and one of them could not be read | the store's error; the next start asks again |
+ * | holds such a list, while the settings file cannot say that it is not converted | the file first, and no start of 6.5 before that |
  *
- * and by no other: not by one that is being deleted, and not by a marked one that could not be read. `general` is asked also when the settings
- * file does not list it, because the start adds it right afterwards.
+ * Two states do not stop a start: a marked space that could not be read, and an unfinished rename without a list.
+ *
+ * **One step at a time.** 6.5 clears the lists of every marked space without asking, and goes on with an unfinished rename or drops it. So the start
+ * on 6.5 is the step only when unconverted spaces are ALL that is left; beside any other state, one that stops no start included, the line names
+ * that state and says to start this version again. The table of all pairs below holds it, over every state the walk can answer.
+ *
+ * A space that is being deleted is asked like any other. `general` is asked also when the settings file does not list it, because the start adds it
+ * right afterwards; with a list it gets a row without the mark, so that 6.5 converts it.
  *
  * Every case looks at the records and at the settings file on disk as well, because a refusal over data that was changed is the loss itself.
- *
- * Two reasons at once are one line. The step to 6.5 is left out of it while another space there would lose something by that step.
  *
  * Run: `node --test testing/standalone/a-start-is-stopped-by-each-space-that-must-not-be-served-db.test.js` (a Mongo the harness accepts, a prior
  * `npm run build` in server/).
@@ -44,7 +50,7 @@ const GENERAL = { id: 'general', label: 'General', builtIn: true, folders: [], c
 /** The step that a space with an old list needs, and that harms some of the others. */
 const START_ON_6_5 = /[Ss]tart this data on the latest 6\.5 release until its log says/;
 
-let db, loader, drop, refusalToStart;
+let db, loader, drop, bound, refusalToStart;
 
 const space = (id, over = {}) => ({ id, label: id, folders: [], ...over });
 const MARKED = { completeLinkage: true };
@@ -66,11 +72,17 @@ const records = async (...collections) => Object.fromEntries(await Promise.all(c
 const saved = () => JSON.parse(fs.readFileSync(CONFIG, 'utf8'));
 const savedRow = (id) => saved().spaces.find(s => s.id === id);
 
+/** An unfinished rename as the settings file keeps it; `HELD` is one that waits for an operator. */
+const rename = (spaceId, newId, over = {}) => ({ type: 'rename', spaceId, newId, startedAt: '2026-01-01T00:00:00.000Z', mayHaveMoved: true, ...over });
+const HELD = { newIdTaken: true };
+/** Several operations as the file keeps them: each behind the one before it. */
+const chained = (ops) => ops.reduceRight((behind, op) => ({ ...op, ...(behind ? { behind } : {}) }), undefined);
+
 /**
  * What a start over these settings does until the first service would run. `unwritable`: the settings file cannot be written from the walk on (its
- * temporary file is a directory, which fails for every user).
+ * temporary file is a directory, which fails for every user). `resumed`: what the start's resume of the standing operations came to.
  */
-async function startOver(spaces, { unwritable = false, general = true, ...config } = {}) {
+async function startOver(spaces, { unwritable = false, general = true, resumed, ...config } = {}) {
   fs.writeFileSync(CONFIG, JSON.stringify({
     instanceId: 'start-stopped-test', instanceLabel: 'test', tokens: [], networks: [], spaces: [...(general ? [GENERAL] : []), ...spaces], ...config,
   }), { mode: 0o600 });
@@ -78,7 +90,7 @@ async function startOver(spaces, { unwritable = false, general = true, ...config
   const blocked = `${CONFIG}.tmp`;
   if (unwritable) fs.mkdirSync(blocked);
   try {
-    const { lines, result: outcome } = await logLinesDuring(() => drop.dropLinkArrays());
+    const { lines, result: outcome } = await logLinesDuring(() => drop.dropLinkArrays(resumed));
     return { outcome, lines, said: refusalToStart(outcome) };
   } finally { if (unwritable) fs.rmSync(blocked, { recursive: true }); }
 }
@@ -89,17 +101,127 @@ function stoppedBy(run, ...ids) {
   assert.ok(!/[\r\n]/.test(run.said), `the reason is more than one line: ${run.said}`);
   for (const id of ids) assert.ok(run.said.includes(`'${id}'`), `'${id}' is not named: ${run.said}`);
 }
+/** Run `fn` while `on` decides about each read of one record: it throws, or answers nothing and the store is asked. */
+async function whileReadsMeet(on, fn) {
+  const proto = Object.getPrototypeOf(db.collection('probe'));
+  const real = proto.findOne;
+  proto.findOne = async function met(...args) { on(this.collectionName); return Reflect.apply(real, this, args); };
+  try { return await fn(); } finally { proto.findOne = real; }
+}
+const gone = () => new MongoNetworkError('scripted: the connection is gone');
+
+/**
+ * One example of each state the walk can answer, by the name it has in the answer. `plant` lays its data and gives what the settings file holds of it;
+ * `stops` says whether it ends a start by itself; `says` is a word only its sentence has. `n` makes a second example of the same state.
+ */
+const STATES = {
+  unconverted: {
+    stops: true, says: /does not convert/, step: START_ON_6_5,
+    plant: async (id) => { await plantOldList(id); return { spaces: [space(id)] }; },
+  },
+  markStays: {
+    stops: true, says: /settings file writable/,
+    plant: async (id) => { await plantOldList(id); return { spaces: [space(id, MARKED)], unwritable: true }; },
+  },
+  mergeFirst: {
+    stops: true, says: /[Mm]erge/,
+    plant: async (id) => { await db.collection(`${id}_facts`).insertOne(factOf(id)); await plantOldList(id, `${id}_memories`); return { spaces: [space(id)] }; },
+  },
+  notAsked: {
+    stops: true, says: /[Nn]ot marked as converted/,
+    plant: async (id) => { await plantUnreadable(id); return { spaces: [space(id)] }; },
+  },
+  movingWithLists: {
+    stops: true, says: /06-spaces-api\.md/, ids: id => [id, `${id}-to`],
+    plant: async (id) => {
+      await plantOldList(id, `${id}-to_facts`);
+      return { spaces: [space(id, MARKED), space(`${id}-to`, MARKED)], ops: [rename(id, `${id}-to`, HELD)] };
+    },
+  },
+  movingNotAsked: {
+    stops: true, says: /rename/, ids: id => [id, `${id}-to`],
+    plant: async (id) => { await plantUnreadable(`${id}-to`); return { spaces: [space(id, MARKED)], ops: [rename(id, `${id}-to`, HELD)] }; },
+  },
+  moving: {
+    stops: false, says: /06-spaces-api\.md/, ids: id => [id, `${id}-to`],
+    plant: async (id) => { await db.collection(`${id}-to_facts`).insertOne(factOf(id)); return { spaces: [space(id, MARKED)], ops: [rename(id, `${id}-to`, HELD)] }; },
+  },
+  markedNotAsked: {
+    stops: false, says: /[Mm]arked as converted, but/,
+    plant: async (id) => { await plantUnreadable(id); return { spaces: [space(id, MARKED)] }; },
+  },
+};
+const idsOf = (state, id) => STATES[state].ids?.(id) ?? [id];
+
+/** What is wrong with the line of a start over these examples, as sentences: nothing when the rule holds. */
+function faultsOf(said, examples) {
+  const states = examples.map(e => e.state);
+  const stopping = examples.filter(e => STATES[e.state].stops);
+  if (stopping.length === 0) return said === null ? [] : [`the start is stopped by what stops none: ${said}`];
+  if (said === null) return ['the start is not stopped'];
+  const wrong = [];
+  // A state that stops no start is named where it holds the step on 6.5 back, which is beside an unconverted space.
+  const beside = states.includes('unconverted') ? examples : stopping;
+  for (const { state, id } of beside) {
+    for (const each of idsOf(state, id)) if (!said.includes(`'${each}'`)) wrong.push(`'${each}' is not named: ${said}`);
+    if (!STATES[state].says.test(said)) wrong.push(`${state} is not said: ${said}`);
+  }
+  const alone = states.every(s => s === 'unconverted');
+  if (START_ON_6_5.test(said) !== alone) wrong.push(`the start on 6.5 is ${alone ? 'not named' : 'named'}: ${said}`);
+  if (!/start this version again/.test(said)) wrong.push(`the line does not say to start this version again: ${said}`);
+  if (!alone && states.includes('unconverted') && !/it then says the step for these/.test(said)) wrong.push(`the unconverted space is left without a step: ${said}`);
+  return wrong;
+}
 
 describe('a start is stopped by each space that must not be served (real MongoDB)', { skip }, () => {
   before(async () => {
     db = (await openTestMongo('startstopped')).getDb();
     loader = await import('../../server/dist/config/loader.js');
     drop = await import('../../server/dist/db/drop-link-arrays.js');
+    bound = await import('../../server/dist/db/write-bound.js');
     ({ refusalToStart } = await import('../../server/dist/db/old-link-lists.js'));
   });
   after(async () => {
     await closeTestMongo();
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('the table below has an example of every state that the walk answers', async () => {
+    const { outcome } = await startOver([]);
+    assert.deepEqual(Object.keys(outcome).filter(k => k !== 'cleared' && k !== 'failed').sort(), Object.keys(STATES).sort());
+  });
+
+  it('every state alone and every pair of two: which stop, what is named, and that 6.5 is the step only when nothing else is left', async () => {
+    const examples = [];
+    for (const state of Object.keys(STATES)) {
+      for (const n of [1, 2]) {
+        const id = `t-${state.toLowerCase()}-${n}`;
+        examples.push({ state, id, n, given: await STATES[state].plant(id) });
+      }
+    }
+    const planted = (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).filter(n => n.startsWith('t-') && !/notasked-\d(?:-to)?_facts$/.test(n));
+    const data = await records(...planted);
+    const wrong = [];
+    const look = async (...of) => {
+      const given = of.map(e => e.given);
+      const spaces = given.flatMap(g => g.spaces);
+      const pendingSpaceOp = chained(given.flatMap(g => g.ops ?? []));
+      const { said, outcome } = await startOver(spaces, { unwritable: given.some(g => g.unwritable), ...(pendingSpaceOp ? { pendingSpaceOp } : {}) });
+      const what = of.map(e => e.state).join(' + ');
+      for (const { state, id } of of) {
+        if (!JSON.stringify(outcome[state] ?? null).includes(id)) wrong.push(`${what}: fixture or walk: ${id} is not in the answer as ${state}`);
+      }
+      wrong.push(...faultsOf(said, of).map(w => `${what}: ${w}`));
+      if (pendingSpaceOp) assert.deepEqual(saved().pendingSpaceOp, pendingSpaceOp, `${what}: a rename was changed in the settings file`);
+    };
+    const firsts = examples.filter(e => e.n === 1);
+    for (const [at, first] of firsts.entries()) {
+      await look(first);
+      for (const second of firsts.slice(at + 1)) await look(first, second);
+      await look(first, examples.find(e => e.state === first.state && e.n === 2));
+    }
+    assert.deepEqual(wrong, []);
+    assert.deepEqual(await records(...planted), data, 'one of the starts changed a record');
   });
 
   it('a space with a link in an old list: the start on 6.5, until its log says that the space is converted', async () => {
@@ -136,40 +258,78 @@ describe('a start is stopped by each space that must not be served (real MongoDB
     stoppedBy(run, id);
     const failure = run.outcome.failed.find(f => f.spaceId === id);
     assert.ok(failure?.reason && run.said.includes(failure.reason), `the store's error is not said: ${run.said}`);
-    assert.match(run.said, /start again/);
+    assert.match(run.said, /start this version again/);
     assert.deepEqual(savedRow(id), space(id));
   });
 
   it('every space without the mark that the walk never came to, because the store stopped answering', async () => {
     const [first, later, marked] = ['store-goes', 'never-asked', 'never-asked-but-marked'];
     await plantOldList(later);
-    const proto = Object.getPrototypeOf(db.collection('probe'));
-    const real = proto.findOne;
-    proto.findOne = async function untilTheStoreGoes(...args) {
-      if (this.collectionName.startsWith(`${first}_`)) throw new MongoNetworkError('scripted: the connection is gone');
-      return Reflect.apply(real, this, args);
-    };
-    let run;
-    try { run = await startOver([space(first), space(later), space(marked, MARKED)]); } finally { proto.findOne = real; }
+    const run = await whileReadsMeet(name => { if (name.startsWith(`${first}_`)) throw gone(); },
+      () => startOver([space(first), space(later), space(marked, MARKED)]));
     stoppedBy(run, first, later);
     assert.ok(!run.said.includes(`'${marked}'`), `a marked space that was not read stops the start: ${run.said}`);
     assert.deepEqual([savedRow(first), savedRow(later), savedRow(marked)], [space(first), space(later), space(marked, MARKED)]);
     assert.deepEqual((await records(`${later}_facts`))[`${later}_facts`].at(-1).entityIds, [ENTITY]);
   });
 
-  it('a space without the mark whose rename is not finished: the backup, and not the start on 6.5', async () => {
+  it('marked spaces that the walk never came to, beside one with a list: they are named, and the start on 6.5 is held back', async () => {
+    const [list, first, later] = ['walk-ends-list', 'walk-ends-here', 'walk-ends-before'];
+    await plantOldList(list);
+    await plantOldList(later);
+    const run = await whileReadsMeet(name => { if (name.startsWith(`${first}_`)) throw gone(); },
+      () => startOver([space(list), space(first, MARKED), space(later, MARKED)]));
+    stoppedBy(run, list, first, later);
+    assert.doesNotMatch(run.said, START_ON_6_5, `6.5 would clear the lists of '${later}', which nobody has asked: ${run.said}`);
+    assert.match(run.said, /it then says the step for these/);
+    assert.deepEqual((await records(`${later}_facts`))[`${later}_facts`].at(-1).entityIds, [ENTITY]);
+    assert.deepEqual([savedRow(first), savedRow(later)], [space(first, MARKED), space(later, MARKED)]);
+  });
+
+  it('a rename that is not finished, with a list under its new id: its two ids, the reason and the way to settle it; no backup and no start on 6.5', async () => {
     const [id, to] = ['half-moved', 'half-moved-to'];
     // Its facts have moved already, with the list; what still lies under its own id holds none.
     await plantOldList(id, `${to}_facts`);
     const data = await records(`${to}_facts`, `${id}_entities`);
-    const pendingSpaceOp = { type: 'rename', spaceId: id, newId: to, startedAt: '2026-01-01T00:00:00.000Z', mayHaveMoved: true };
-    const run = await startOver([space(id)], { pendingSpaceOp });
-    stoppedBy(run, id);
-    assert.match(run.said, /rename/);
-    assert.match(run.said, /backup/);
-    assert.doesNotMatch(run.said, /6\.5/, 'the line names a version that would mark the space unasked');
-    assert.deepEqual(await records(`${to}_facts`, `${id}_entities`), data);
-    assert.deepEqual([savedRow(id), saved().pendingSpaceOp], [space(id), pendingSpaceOp]);
+    const pendingSpaceOp = rename(id, to);
+    for (const over of [{}, MARKED]) {
+      const run = await startOver([space(id, over)], { pendingSpaceOp, resumed: { completed: false, reason: 'scripted: a step of it failed' } });
+      stoppedBy(run, id, to);
+      assert.match(run.said, /rename/);
+      assert.match(run.said, /scripted: a step of it failed/, `the reason of the resume is not said: ${run.said}`);
+      assert.match(run.said, /06-spaces-api\.md/, 'the line does not say where the way out is');
+      assert.match(run.said, /start this version again/);
+      assert.doesNotMatch(run.said, /backup/, 'a restore does not end a rename: the settings file still names it');
+      assert.doesNotMatch(run.said, /6\.5/, 'the line names a version that would go on with the rename or mark the space unasked');
+      assert.deepEqual(await records(`${to}_facts`, `${id}_entities`), data);
+      assert.deepEqual([savedRow(id), saved().pendingSpaceOp], [space(id, over), pendingSpaceOp]);
+    }
+  });
+
+  it('a rename behind a deletion that could not be finished: the reason names the deletion', async () => {
+    const [id, to, first] = ['waits-behind', 'waits-behind-to', 'goes-first'];
+    await plantOldList(id, `${to}_facts`);
+    const pendingSpaceOp = chained([{ type: 'delete', spaceId: first, startedAt: '2026-01-01T00:00:00.000Z' }, rename(id, to)]);
+    const run = await startOver([space(id, MARKED), space(first, MARKED)], { pendingSpaceOp, resumed: { completed: false, reason: 'scripted: the folder is in use' } });
+    stoppedBy(run, id, to, first);
+    assert.match(run.said, /scripted: the folder is in use/);
+  });
+
+  it('a rename that is not finished, without a list: nothing of its two spaces is cleared, and each gets its mark once no rename that names it holds a list', async () => {
+    const [id, to, held, heldTo] = ['clean-from', 'clean-to', 'two-ways', 'two-ways-to'];
+    await db.collection(`${to}_facts`).insertOne(factOf(to, { entityIds: [] }));
+    const data = await records(`${to}_facts`);
+    const ops = chained([rename(id, to, HELD)]);
+    const run = await startOver([space(id), space(to)], { pendingSpaceOp: ops });
+    assert.equal(run.said, null, `a rename without a list stops the start: ${run.said}`);
+    assert.deepEqual([savedRow(id), savedRow(to), saved().pendingSpaceOp], [space(id, MARKED), space(to, MARKED), ops]);
+    assert.deepEqual(await records(`${to}_facts`), data, 'an empty list was cleared in a space whose rename stands');
+
+    // The same space with a second rename, which has moved a list.
+    await plantOldList(held, `${heldTo}_facts`);
+    const two = await startOver([space(held)], { pendingSpaceOp: chained([rename(held, to, HELD), rename(held, heldTo, HELD)]) });
+    stoppedBy(two, held, heldTo);
+    assert.deepEqual(savedRow(held), space(held), 'a space with a list under another id was marked as converted');
   });
 
   it('a marked space with a link in an old list loses the mark and stops the start as any other', async () => {
@@ -197,20 +357,40 @@ describe('a start is stopped by each space that must not be served (real MongoDB
     assert.deepEqual(savedRow(id), space(id, MARKED), 'fixture: the settings file was written');
   });
 
-  it('`general`, also when the settings file does not list it', async () => {
+  it('`general`, also when the settings file does not list it: with a list it gets its row, without the mark', async () => {
+    const row = { id: 'general', label: 'General', builtIn: true, folders: [] };
+    const dropGeneral = async () => { for (const c of ['facts', 'memories', 'entities']) await db.collection(`general_${c}`).drop(); };
     await plantOldList('general');
     try {
       const run = await startOver([], { general: false });
       stoppedBy(run, 'general');
       assert.match(run.said, START_ON_6_5);
       assert.deepEqual((await records('general_facts')).general_facts.at(-1).entityIds, [ENTITY]);
-      assert.deepEqual(saved().spaces, [], 'the start wrote the space into the settings file');
-    } finally { for (const c of ['facts', 'entities']) await db.collection(`general_${c}`).drop(); }
+      assert.deepEqual(saved().spaces, [row], '6.5 adds the space already marked when it is not listed, and clears its lists at the start after that');
+
+      const readOnly = await startOver([], { general: false, unwritable: true });
+      stoppedBy(readOnly, 'general');
+      assert.match(readOnly.said, /not start (it|this data) on 6\.5/);
+      assert.doesNotMatch(readOnly.said, START_ON_6_5);
+      assert.deepEqual(saved().spaces, [], 'fixture: the settings file was written');
+    } finally { await dropGeneral(); }
+
+    // The older facts hold the list: the row is needed all the same, and the merge comes first.
+    await db.collection('general_facts').insertOne(factOf('general'));
+    await plantOldList('general', 'general_memories');
+    try {
+      const run = await startOver([], { general: false });
+      stoppedBy(run, 'general');
+      assert.match(run.said, /[Mm]erge/);
+      assert.deepEqual(saved().spaces, [row]);
+    } finally { await dropGeneral(); }
+
     const without = await startOver([], { general: false });
     assert.equal(without.said, null, `a first space with nothing in it stops the start: ${without.said}`);
+    assert.deepEqual(saved().spaces, [], 'a space with nothing in it is the later step\'s to add');
   });
 
-  it('two reasons at once are one line, which names the start on 6.5 only when no space there would lose by it', async () => {
+  it('two reasons at once are one line, which names the start on 6.5 only when nothing else is left', async () => {
     const [list, two, stays, unread] = ['both-old-list', 'both-two-collections', 'both-mark-stays', 'both-unreadable'];
     await plantOldList(list);
     await db.collection(`${two}_facts`).insertOne(factOf(two));
@@ -228,23 +408,25 @@ describe('a start is stopped by each space that must not be served (real MongoDB
     stoppedBy(file, list, stays);
     assert.doesNotMatch(file.said, START_ON_6_5, `6.5 would clear the lists of '${stays}': ${file.said}`);
 
-    // A space that nobody can read must not keep the step from the space beside it, or neither ever ends: 6.5 marks no space it cannot read.
+    // 6.5 marks the space nobody could read, once it can be read there, with its older facts unread; from then on no start asks it about them.
     const store = await startOver([space(list), space(unread)]);
     stoppedBy(store, list, unread);
-    assert.match(store.said, START_ON_6_5);
+    assert.doesNotMatch(store.said, START_ON_6_5, `the start on 6.5 is named beside a space that nobody has asked: ${store.said}`);
+    assert.match(store.said, /it then says the step for these/, `the line leaves the operator of '${list}' without a step`);
   });
 
   for (const [how, config] of [
     ['by an act', id => ({ pendingSpaceActs: [actEntry({ kind: 'delete', localId: id, state: 'owed' })] })],
     ['by a marker', id => ({ pendingSpaceOp: { type: 'delete', spaceId: id, startedAt: '2026-01-01T00:00:00.000Z' } })],
   ]) {
-    it(`a space that is being deleted (${how}) does not stop the start, and is neither asked nor marked`, async () => {
+    it(`a space that is being deleted (${how}) and holds a list stops the start as any other`, async () => {
       const id = `goes-${how.split(' ').at(-1)}`;
       await plantOldList(id);
       const data = await records(`${id}_facts`);
       const run = await startOver([space(id)], config(id));
-      assert.equal(run.said, null, `a space on its way out holds up the instance: ${run.said}`);
-      assert.deepEqual(run.lines.filter(l => l.includes(id)), [], 'the log sends an operator to convert a space that is being deleted');
+      stoppedBy(run, id);
+      assert.match(run.said, START_ON_6_5);
+      assert.equal(run.lines.filter(l => l.includes(id)).length, 1, run.lines.join('\n'));
       assert.deepEqual(await records(`${id}_facts`), data);
       assert.deepEqual(savedRow(id), space(id));
     });
@@ -270,7 +452,29 @@ describe('a start is stopped by each space that must not be served (real MongoDB
     assert.deepEqual([savedRow(none), savedRow(empty)], [space(none, MARKED), space(empty, MARKED)]);
   });
 
-  it('the ERROR lines before it say nothing of a server that runs', async () => {
+  it('no question of the walk is ended by the time limit of housekeeping, or a large space would never be asked to its end', async () => {
+    const [list, marked, id, to] = ['bound-unmarked', 'bound-marked', 'bound-moving', 'bound-moving-to'];
+    await plantOldList(list);
+    await plantOldList(marked);
+    const read = new Map();
+    const run = await whileReadsMeet(name => { read.set(name, [...(read.get(name) ?? []), bound.boundOperationMs()]); }, async () => {
+      const proto = Object.getPrototypeOf(db.collection('probe'));
+      const real = proto.find;
+      proto.find = function met(...args) { read.set(`${this.collectionName} (page)`, [bound.boundOperationMs()]); return Reflect.apply(real, this, args); };
+      try {
+        return await startOver([space(list), space(marked, MARKED), space(id)], { pendingSpaceOp: rename(id, to, HELD), general: false });
+      } finally { proto.find = real; }
+    });
+    stoppedBy(run, list, marked);
+    // One read of each question: the older facts, the served records, the settled links, and both of them for each id of a rename and for `general`.
+    for (const name of [`${list}_memories`, `${list}_facts`, `${marked}_facts`, `${marked}_facts (page)`, `${id}_memories`, `${id}_facts`, `${to}_memories`, `${to}_facts`,
+      'general_memories', 'general_facts']) {
+      assert.ok(read.has(name), `fixture: ${name} was not read; read were ${[...read.keys()].join(', ')}`);
+    }
+    assert.deepEqual([...read].filter(([, bounds]) => bounds.some(ms => ms !== undefined)), [], 'a question runs inside the bound');
+  });
+
+  it('the ERROR lines before it say nothing of a server that runs, and not that nothing was changed', async () => {
     const [list, two] = ['lines-old-list', 'lines-two-collections'];
     await plantOldList(list);
     await db.collection(`${two}_facts`).insertOne(factOf(two));
@@ -278,6 +482,10 @@ describe('a start is stopped by each space that must not be served (real MongoDB
     const { lines } = await startOver([space(list), space(two)]);
     const errors = lines.filter(l => /\[ERROR/.test(l));
     assert.ok([list, two].every(id => errors.some(l => l.includes(id))), lines.join('\n'));
-    for (const line of errors) assert.doesNotMatch(line, /cannot be read here|connections/, 'the process ends, so nobody reads anything here');
+    for (const line of errors) {
+      assert.doesNotMatch(line, /cannot be read here|connections/, 'the process ends, so nobody reads anything here');
+      assert.match(line, /[Nn]o link was converted or removed/);
+      assert.doesNotMatch(line, /[Nn]o record/, 'the collection of 4.x facts got today\'s name before the question');
+    }
   });
 });

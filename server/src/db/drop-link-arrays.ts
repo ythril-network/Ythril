@@ -34,14 +34,23 @@
  * The starts of 5.x and 6.x converted every space they could. No start does from 7.0 on, so a space without the mark (`completeLinkage`) is
  * asked one question: does a record of it still hold a link in an array?
  *
- * - **Yes:** the array is the only copy of that link. Nothing of the space is touched, one ERROR line names it, and the start ends
+ * - **Yes:** the array is the only copy of that link. No link of the space is touched, one ERROR line names it, and the start ends
  *   (`refusalToStart` in `db/old-link-lists.ts`, which has the question as well).
  * - **Yes, and it lies in facts under the name from before 5.0** (`<space>_memories`, left beside `<space>_facts` for a person to merge): the
  *   same, with a line of its own that says to merge first. No conversion reads that collection, so a mark would let the start after the merge
  *   clear those links.
  * - **No:** there is nothing to convert, so it is marked, and needs no start on an older version.
  *
- * One that could not be asked, or that an unfinished rename keeps out of the walk, ends the start as well: nobody knows what it holds.
+ * One that could not be asked ends the start as well: nobody knows what it holds. A space whose deletion is registered is asked like any other.
+ *
+ * `general` is asked also when the settings file does not list it, because the start adds it right afterwards and marks it as converted, on 6.5
+ * as here. When it holds such a list, its row is written now, without the mark: then it is an ordinary space to convert, there and here.
+ *
+ * ## A rename that is not finished
+ *
+ * The start has tried to finish it before this walk. One that stands all the same is asked under both its ids, whether they are listed or marked, and
+ * nothing is cleared or marked under them one by one: a link of the one can lie under the other, where no question about a single space finds it.
+ * When no rename that names a listed space holds an old list, the space gets the mark it lacks; its lists are cleared by the start after the rename.
  *
  * ## A marked space
  *
@@ -62,15 +71,15 @@
  */
 import { getDb } from './mongo.js';
 import { getConfig } from '../config/loader.js';
-import type { Config } from '../config/types.js';
+import type { Config, PendingSpaceOp } from '../config/types.js';
 import { holdsUnsettledListedLinks } from '../brain/listed-links.js';
-import { spaceActsOfSpace, spaceActStands } from '../spaces/space-act-runner.js';
-import { renameTakesAway } from '../spaces/space-op-marker.js';
+import type { ResumeResult } from '../spaces/held-rename.js';
+import { isWorkableSpaceOp, nextSpaceOp, standingSpaceOps, whyARenameIsHeld } from '../spaces/space-op-marker.js';
 import { updateSpace } from '../spaces/spaces.js';
-import { log, peerList } from '../util/log.js';
+import { log, peerList, peerText } from '../util/log.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
-import { ARRAYS_BY_SUFFIX, formerFactsWithLinks, servedRecordsHoldLinks, type SpacesNotToServe } from './old-link-lists.js';
+import { ARRAYS_BY_SUFFIX, formerFactsWithLinks, holdsOldList, servedRecordsHoldLinks, type SpacesNotToServe } from './old-link-lists.js';
 import { MERGE_STEPS_AT, NEW_SUFFIX, OLD_SUFFIX } from './rename-memories-to-facts.js';
 import { outsideWriteBound } from './write-bound.js';
 
@@ -97,17 +106,27 @@ export interface LinkArrayDropOutcome extends SpacesNotToServe {
  */
 export const oldFactsWithLinks = (spaceId: string): Promise<string | null> => outsideWriteBound(() => formerFactsWithLinks(spaceId));
 
-/** Is the space on its way out? The predicate names the first act that stands for a space, so a deletion behind another act is looked up as well. */
-const isBeingDeleted = (cfg: Config, id: string): boolean =>
-  spaceActStands(cfg, id)?.kind === 'delete' || spaceActsOfSpace(cfg, id).some(act => act.kind === 'delete');
+/** A rename that stands after the start has tried to finish it. */
+type StandingRename = PendingSpaceOp & { newId: string };
+const names = (op: StandingRename, id: string): boolean => op.spaceId === id || op.newId === id;
 
-/**
- * The spaces a start asks: every listed one that is not being deleted, and `general` also when it is not listed, because the start adds it right
- * afterwards and marks it as converted.
- */
-function spacesAStartAsks(cfg: Config): { id: string; completeLinkage?: boolean }[] {
-  const listed = cfg.spaces.filter(s => !isBeingDeleted(cfg, s.id));
-  return cfg.spaces.some(s => s.id === 'general') ? listed : [...listed, { id: 'general' }];
+/** One step of the walk: a space, or a rename that stands, which is asked under both its ids. */
+interface Asked { id: string; completeLinkage?: boolean; rename?: StandingRename }
+
+/** What a start asks: the renames that stand, then every space of the settings file, and `general` also when it is not listed. */
+function whatAStartAsks(cfg: { spaces: Config['spaces']; pendingSpaceOp?: PendingSpaceOp }): { renames: StandingRename[]; steps: Asked[] } {
+  const renames = standingSpaceOps(cfg).filter((op): op is StandingRename => op.type === 'rename' && isWorkableSpaceOp(op));
+  const asked = cfg.spaces.some(s => s.id === 'general') || renames.some(op => names(op, 'general')) ? cfg.spaces : [...cfg.spaces, { id: 'general' }];
+  return { renames, steps: [...renames.map(rename => ({ id: rename.spaceId, rename })), ...asked] };
+}
+
+/** Why `op` still stands, as a clause: it is held, or the start's resume (`resumed`) stopped at it or at an operation before it. */
+function whyItStands(cfg: Config, op: StandingRename, resumed: ResumeResult | undefined): string {
+  if (op.newIdTaken) return `it was interrupted after part of its data had moved, and ${whyARenameIsHeld(op)}`;
+  const at = nextSpaceOp(cfg);
+  if (!resumed || resumed.completed || !at) return 'it was interrupted';
+  const why = peerText(resumed.reason);
+  return at === op ? why : `the ${peerText(at.type)} of '${peerText(at.spaceId)}' that stands before it could not be finished: ${why}`;
 }
 
 /**
@@ -115,38 +134,63 @@ function spacesAStartAsks(cfg: Config): { id: string; completeLinkage?: boolean 
  *
  * It never throws, and it does not end the start: it answers which spaces must not be served, and its caller asks `refusalToStart` of the
  * answer. The other spaces are marked and cleared all the same, so the next start has nothing left to do for them.
+ *
+ * `resumed`: what the start's resume of the interrupted renames and deletions came to, for the reason of one that still stands.
  */
-export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
-  const out: LinkArrayDropOutcome = { cleared: {}, unconverted: [], markStays: [], mergeFirst: [], moving: [], notAsked: [], failed: [] };
+export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayDropOutcome> {
+  const out: LinkArrayDropOutcome = {
+    cleared: {}, unconverted: [], markStays: [], mergeFirst: [], notAsked: [], movingWithLists: [], movingNotAsked: [], moving: [], markedNotAsked: [], failed: [],
+  };
   const db = getDb();
   const cfg = getConfig();
-  const spaces = spacesAStartAsks(cfg);
-  // Read before the walk, which changes the marks: the walk leaves a space out whose rename is not over, and can end before it came to every space.
-  const unmarked = spaces.filter(s => s.completeLinkage !== true).map(s => s.id);
-  out.moving = unmarked.filter(id => renameTakesAway(cfg, id));
-  const answered = new Set(out.moving);
+  const { renames, steps } = whatAStartAsks(cfg);
+  const renamesOf = (id: string): StandingRename[] => renames.filter(op => names(op, id));
+  // Read before the walk, which changes the marks and can end before it came to every space.
+  const alone = steps.filter(s => !s.rename && renamesOf(s.id).length === 0).map(s => ({ id: s.id, marked: s.completeLinkage === true }));
+  const answered = new Set<string>();
+  const clean = new Set<StandingRename>();
 
   /*
    * Each space is a walk step and each of its collections a unit (`eachUnit`): a collection that cannot be cleared is
    * reported by name, once per window, and the space's other collections and the next space still run; a timeout or a store
    * that stopped answering ends the space (or the walk) instead of paying a bound per collection.
    */
-  const walk = await eachSpace(LINK_ARRAY_DROP_STEP, spaces, async (space) => {
+  const walk = await eachSpace(LINK_ARRAY_DROP_STEP, steps, async (space: Asked) => {
+    if (space.rename) {
+      const { spaceId, newId } = space.rename;
+      const holds = await outsideWriteBound(() => holdsOldList(spaceId)) || await outsideWriteBound(() => holdsOldList(newId));
+      if (!holds) clean.add(space.rename);
+      (holds ? out.movingWithLists : out.moving).push({ spaceId, newId, reason: whyItStands(cfg, space.rename, resumed) });
+      return;
+    }
+    // Asked with its renames, which come first in the walk.
+    if (renamesOf(space.id).length > 0) {
+      if (space.completeLinkage !== true && renamesOf(space.id).every(op => clean.has(op))) updateSpace(space.id, { completeLinkage: true });
+      return;
+    }
     const holdsLinks = (): Promise<boolean> => outsideWriteBound(() => servedRecordsHoldLinks(space.id));
     if (space.completeLinkage !== true) {
       const former = await oldFactsWithLinks(space.id);
       const holds = former === null && await holdsLinks();
       answered.add(space.id);
-      if (former !== null) { out.mergeFirst.push(space.id); return; }
-      if (holds) { out.unconverted.push(space.id); return; }
+      if (former !== null || holds) {
+        // Named before the file is written, as below. Called here because the lifecycle module reaches this one.
+        (holds ? out.unconverted : out.mergeFirst).push(space.id);
+        if (!cfg.spaces.some(s => s.id === space.id)) (await import('../spaces/lifecycle.js')).listGeneralSpace();
+        return;
+      }
       // Null for `general` when it is not listed: the start that adds it marks it.
       if (updateSpace(space.id, { completeLinkage: true }) === null) return;
-    } else if (await holdsLinks() && await outsideWriteBound(() => holdsUnsettledListedLinks(space.id))) {
-      // Named before the mark is taken off: a settings file that cannot be written must not lose the name. Without the mark the next start, or
-      // the script, treats the space as what it is, one to convert.
-      out.unconverted.push(space.id);
-      updateSpace(space.id, { completeLinkage: false });
-      return;
+    } else {
+      const unsettled = await holdsLinks() && await outsideWriteBound(() => holdsUnsettledListedLinks(space.id));
+      answered.add(space.id);
+      if (unsettled) {
+        // Named before the mark is taken off: a settings file that cannot be written must not lose the name. Without the mark the next start, or
+        // the script, treats the space as what it is, one to convert.
+        out.unconverted.push(space.id);
+        updateSpace(space.id, { completeLinkage: false });
+        return;
+      }
     }
     await eachUnit(Object.entries(ARRAYS_BY_SUFFIX), async ([suffix, fields]) => {
       const name = `${space.id}_${suffix}`;
@@ -162,23 +206,30 @@ export async function dropLinkArrays(): Promise<LinkArrayDropOutcome> {
       ));
       if (res.modifiedCount > 0) out.cleared[name] = res.modifiedCount;
     }, ([suffix]) => suffix);
-  }, { when: 'next boot' });
+    // `whileRenamed`: a space whose rename stands is asked here and nowhere else, and nothing is cleared in it.
+  }, { when: 'next boot', whileRenamed: true });
   out.failed = walk.failed.map(f => ({
     spaceId: f.spaceId, ...(f.unit === undefined ? {} : { collection: `${f.spaceId}_${f.unit}` }), reason: f.reason,
   }));
   const whyFailed = (id: string): string | undefined => out.failed.find(f => f.spaceId === id && f.collection === undefined)?.reason;
-  out.markStays = out.unconverted.flatMap(spaceId => { const reason = whyFailed(spaceId); return reason === undefined ? [] : [{ spaceId, reason }]; });
-  out.notAsked = unmarked.filter(id => !answered.has(id)).map(spaceId => ({ spaceId, reason: whyFailed(spaceId) ?? 'the database stopped answering before it was asked' }));
+  const whyNotAsked = (spaceId: string): { spaceId: string; reason: string } =>
+    ({ spaceId, reason: whyFailed(spaceId) ?? 'the database stopped answering before it was asked' });
+  out.markStays = [...out.unconverted, ...out.mergeFirst].flatMap(spaceId => { const reason = whyFailed(spaceId); return reason === undefined ? [] : [{ spaceId, reason }]; });
+  out.notAsked = alone.filter(s => !s.marked && !answered.has(s.id)).map(s => whyNotAsked(s.id));
+  out.markedNotAsked = alone.filter(s => s.marked && !answered.has(s.id)).map(s => whyNotAsked(s.id));
+  const said = [...out.movingWithLists, ...out.moving];
+  out.movingNotAsked = renames.filter(op => !said.some(r => r.spaceId === op.spaceId && r.newId === op.newId))
+    .map(op => ({ ...whyNotAsked(op.spaceId), newId: op.newId }));
 
   const total = Object.values(out.cleared).reduce((a, b) => a + b, 0);
   if (total > 0) log.info(`drop-link-arrays: cleared the retired link arrays off ${total} record(s)`);
   if (out.unconverted.length > 0) {
     log.error(`${out.unconverted.length} space(s) still hold links in the form from before 5.0, which a start of 6.5 converts and this version does not: `
-      + `${peerList(out.unconverted)}. No record of them was changed. The start ends, and its last line says what to do first.`);
+      + `${peerList(out.unconverted)}. No link was converted or removed. The start ends, and its last line says what to do first.`);
   }
   if (out.mergeFirst.length > 0) {
     log.error(`${out.mergeFirst.length} space(s) hold facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}): `
-      + `${peerList(out.mergeFirst)}. No record of them was changed. `
+      + `${peerList(out.mergeFirst)}. No link was converted or removed. `
       + `Merge that collection into <space>${NEW_SUFFIX}, remove it and start again; the start then says what is left to convert. ${MERGE_STEPS_AT}`);
   }
   return out;

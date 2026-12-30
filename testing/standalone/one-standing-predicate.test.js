@@ -47,6 +47,7 @@ const MARKER_EXEMPT = new Map([
   ['server/src/spaces/lifecycle.ts', 'the delete body\'s own write-ahead and its crash resume (AM3: phase 1 reads ONLY this)'],
   ['server/src/spaces/rename.ts', 'the rename body\'s own write-ahead and its commit'],
   ['server/src/config/reload-space-diff.ts', 'a reload must not read the space a marker names as removed; it refuses nobody'],
+  ['server/src/db/drop-link-arrays.ts', 'a start asks what lies under both ids of a rename that stands, also when its old id left the settings, which the predicate cannot name; nobody is served yet, so it answers no caller'],
 ]);
 
 /** The directories whose files REFUSE, HOLD or ADMIT a caller: none of them decides from a round's owed state. */
