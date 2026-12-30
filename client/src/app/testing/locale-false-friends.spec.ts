@@ -339,6 +339,10 @@ describe('one term per concept of record conversion in every locale (Q-747)', ()
  *  - tab names: the keys of sibling tabs (the shape `sibling-tabs-have-distinct-names` derives, plus `nav.*`) use the pinned stem too, because
  *    a menu says the kind before any sentence does.
  *
+ * All three begin at an en value that names the kind, so an en value that still says a kind's name from before it was renamed passes them, and so
+ * do its translations: the switch above the Data model said "Memories", "Erinnerungen" and "Wspomnienia" beside a tab named "Facts". Therefore no
+ * en value says a `retired` name, unless `RETIRED_NAME_EXEMPT` says what else the word means there (Q-631).
+ *
  * "Names the kind" is read on the PROSE of an en value: placeholders (`{{space}}`), brace blocks (JSON samples) and dotted or slashed
  * identifiers (`entity.name`, `entity/edge/fact/chrono`) are blanked first, because a schema key name stays English in every language and
  * is not a sentence about the kind. A chrono label standing alone ("Chrono", "Chrono ({{count}})") keeps its name, as the tab does; a
@@ -360,11 +364,16 @@ interface RecordTerm {
   floor: number;
   /** The kind has a sibling tab or menu entry, and its name is checked. */
   hasTab: boolean;
+  /** The kind's en name before it was renamed. */
+  retired?: RegExp;
 }
 
 const RECORD_TERMS: readonly RecordTerm[] = [
   { kind: 'entity', en: /\bentit(?:y|ies)\b/i, stem: { de: /entität/i, pl: /podmiot/i }, wrong: { de: null, pl: /encj|jednost/i }, floor: 30, hasTab: true },
-  { kind: 'fact', en: /\bfacts?\b/i, stem: { de: /fakt/i, pl: /fakt/i }, wrong: { de: /erinnerung|tatsache/i, pl: /wspomnie/i }, floor: 20, hasTab: true },
+  {
+    kind: 'fact', en: /\bfacts?\b/i, stem: { de: /fakt/i, pl: /fakt/i }, wrong: { de: /erinnerung|tatsache/i, pl: /wspomnie/i }, floor: 20, hasTab: true,
+    retired: /\bmemor(?:y|ies)\b/i,
+  },
   { kind: 'edge', en: /\bedges?\b/i, stem: { de: /kante/i, pl: /krawęd/i }, wrong: { de: /beziehung/i, pl: /relacj/i }, floor: 20, hasTab: true },
   // No row for 'link': the word names the record reference, the catalog hyperlink (schemaLib 'Katalog-Link', pl 'łącze') and the verb ('Link as
   // contradiction'), which a stem cannot tell apart, and no tab names the record kind. The edge row's wrong stems leave 'powiąz' out for the
@@ -384,6 +393,11 @@ const RECORD_TERMS: readonly RecordTerm[] = [
  * whose key went with the Overview's 2D data model panel (Q-1062).
  */
 const STEM_EXEMPT: Readonly<Record<string, string>> = {
+};
+
+/** A key whose en value says a kind's retired name and means something else, with what it means. Keyed `<kind>:<key>`. */
+const RETIRED_NAME_EXEMPT: Readonly<Record<string, string>> = {
+  'fact:rdf.export.memoryNote': 'the memory of the computer, where the browser keeps an export until it is done',
 };
 
 /** The en value with what is not a sentence about the kind blanked: placeholders, brace blocks, dotted and slashed identifiers. */
@@ -423,6 +437,15 @@ describe('one word per record kind in every locale (Q-573)', () => {
       const lacking = (['de', 'pl'] as const).some(loc => !stemFor(term!, en[key] ?? '', loc).test(others[loc][key] ?? ''));
       expect(lacking, `${entry} now carries the stem - remove its exemption`).toBe(true);
     }
+  });
+
+  it('no en value names a kind by the name it had before', () => {
+    const saying = RECORD_TERMS.flatMap(term => Object.keys(en)
+      .filter(key => typeof en[key] === 'string' && term.retired?.test(prose(en[key]!)))
+      .map(key => `${term.kind}:${key}`));
+    const wrong = saying.filter(entry => !(entry in RETIRED_NAME_EXEMPT)).map(entry => `${entry} = ${JSON.stringify(en[entry.slice(entry.indexOf(':') + 1)])}`);
+    expect(wrong, `${wrong.length} values say a retired name:\n  ${wrong.join('\n  ')}`).toEqual([]);
+    expect(Object.keys(RETIRED_NAME_EXEMPT).filter(entry => !saying.includes(entry)), 'these no longer say the retired name - remove their exemption').toEqual([]);
   });
 
   for (const term of RECORD_TERMS) {
