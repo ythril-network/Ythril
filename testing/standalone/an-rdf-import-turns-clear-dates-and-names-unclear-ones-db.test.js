@@ -10,7 +10,9 @@
  * - an unclear one, a time without a zone above all, is stored as the file states it, and the report names its statement under
  *   `date-not-clear`, by the length of the text and never by the text;
  * - the same file imported again changes nothing, and neither does the space's own export: a date the file spells in another way than the store
- *   is no change.
+ *   is no change;
+ * - a file that states a part of an entry leaves its other fields as they are stored, except that a clear date from before 7.0 is written back in
+ *   the standard form: the import writes the whole entry.
  *
  * What a single write answers for the same dates is `a-write-door-turns-a-clear-date-and-refuses-an-unclear-one-db`; what an Update does with them is
  * `a-sparql-update-removes-a-date-by-the-literal-once-sent-db`.
@@ -112,6 +114,23 @@ describe('the dates of an RDF import', { skip, timeout: 240_000 }, () => {
       assert.deepEqual(await rowsOf(space), was);
     });
   }
+
+  it('a file that states the title alone writes the stored dates back: clear ones in the standard form, an unclear one as it is', async () => {
+    const space = SPACES.warn;
+    const idOf = Object.fromEntries((await rowsOf(space)).map(row => [row.title, row._id]));
+    // As a release before 7.0 stored them; the end of the second one is unclear already.
+    const before7 = { name: { startsAt: '1.12.2026', endsAt: '31 grudnia 2026' }, twoReadings: { startsAt: '1 Dec 2026' } };
+    const chrono = doors.col(doors.spaceCollection(space, 'chrono'));
+    for (const [name, dates] of Object.entries(before7)) await chrono.updateOne({ _id: idOf[name] }, { $set: dates });
+
+    const file = Object.keys(before7).map(name => `<${baseOf(space)}chrono/${idOf[name]}> <${RDFS_LABEL}> "${name} again" .`).join('\n');
+    const answer = await doors.importRest(writer.key, space, file);
+    assert.equal(answer.status, 200, answer.text.slice(0, 500));
+    const now = Object.fromEntries((await rowsOf(space)).map(({ _id, title, startsAt, endsAt }) => [_id, { title, startsAt, endsAt }]));
+    assert.deepEqual([now[idOf.name], now[idOf.twoReadings]], [
+      { title: 'name again', startsAt: PLAIN, endsAt: ENTRIES.name.stored }, { title: 'twoReadings again', startsAt: PLAIN, endsAt: ENTRIES.twoReadings.sent.value },
+    ], answer.text.slice(0, 500));
+  });
 
   it('the tool of the assistants names the same statements, in a dry run as well', async () => {
     const answer = await doors.importMcp(writer.key, { space: SPACES.strict, document: fileFor(SPACES.strict), format: 'turtle', dryRun: true });
