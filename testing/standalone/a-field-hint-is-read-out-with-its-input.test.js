@@ -8,6 +8,9 @@
  * text when the control takes focus; a hint that is only placed beside the input is never announced, so a user who
  * cannot see the page never hears what the field expects ("paste the token you were given") or what went wrong.
  *
+ * A field that can stand on a page more than once needs a bound id. It counts as named only when a control in the same
+ * template is bound to the same expression.
+ *
  * ## What bought it
  *
  * Q-792's accessibility probe (tools/flow-checks/check-i-a11y-form-label-association.mjs), on its first real run against
@@ -43,6 +46,17 @@ function describedIds(code) {
   return ids;
 }
 
+/** What every bound aria-describedby or aria-errormessage in the code is bound to, as written. */
+function describedExpressions(code) {
+  return [...code.matchAll(/\[(?:attr\.)?aria-(?:describedby|errormessage)\]\s*=\s*"([^"]*)"/g)].map((m) => m[1]);
+}
+
+/** Whether `expression` stands in `whole` as an expression of its own: not as the end of a longer name, a member of something else or a text. */
+function holdsExpression(whole, expression) {
+  const literal = expression.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w$.'"\`])${literal}(?![\\w$.(['"\`])`).test(whole);
+}
+
 /** The hints of one source that no control names, as `file: <tag attrs>` lines. */
 export function unannouncedHints(file, text) {
   // stripComments removes the JS comments; a template's own HTML comments are removed here.
@@ -50,8 +64,11 @@ export function unannouncedHints(file, text) {
   const tags = hintTags(code);
   if (tags.length === 0) return [];
   const named = describedIds(code);
+  const bound = describedExpressions(code);
   return tags
     .filter(({ attrs }) => {
+      const expression = /\[(?:attr\.)?id\]\s*=\s*"([^"]+)"/.exec(attrs)?.[1].trim();
+      if (expression) return !bound.some((whole) => holdsExpression(whole, expression));
       const id = /\bid\s*=\s*"([^"]+)"/.exec(attrs)?.[1];
       return !(id && named.has(id));
     })
@@ -84,5 +101,34 @@ describe('a field hint is read out with its input', () => {
     assert.deepEqual(unannouncedHints('planted.ts', after), []);
     const commented = '<!-- <span class="field-hint">x</span> -->';
     assert.deepEqual(unannouncedHints('planted.ts', commented), [], 'a commented-out hint is not a hint');
+  });
+
+  describe('a hint whose id is bound, as in a field that stands on a page more than once', () => {
+    const page = (id, control) => `<input ${control} />\n<p class="field-hint" ${id}>x</p>`;
+    const NAMED = [
+      ['[id]="hintId()"', '[attr.aria-describedby]="hintId()"'],
+      ['[id]="hintId()"', '[attr.aria-describedby]="unclear() ? hintId() : null"'],
+      ['[attr.id]="hintId()"', '[attr.aria-errormessage]="hintId()"'],
+      [`[id]="name() + '-hint'"`, `[attr.aria-describedby]="shown() ? name() + '-hint' : null"`],
+    ];
+    for (const [id, control] of NAMED) {
+      it(`passes when a control is bound to the same expression: ${id} beside ${control}`, () => {
+        assert.deepEqual(unannouncedHints('planted.ts', page(id, control)), []);
+      });
+    }
+
+    const NOT_NAMED = [
+      ['another expression', '[id]="hintId()"', '[attr.aria-describedby]="errorId()"'],
+      ['a longer name that ends alike', '[id]="hintId()"', '[attr.aria-describedby]="otherhintId()"'],
+      ['a member of something else', '[id]="hintId()"', '[attr.aria-describedby]="field.hintId()"'],
+      ['a longer name that begins alike', '[id]="hint"', '[attr.aria-describedby]="hintId()"'],
+      ['the expression as a fixed text', '[id]="hintId()"', 'aria-describedby="hintId()"'],
+      ['no description at all', '[id]="hintId()"', 'type="text"'],
+    ];
+    for (const [what, id, control] of NOT_NAMED) {
+      it(`is reported when the control has ${what}: ${id} beside ${control}`, () => {
+        assert.equal(unannouncedHints('planted.ts', page(id, control)).length, 1);
+      });
+    }
   });
 });
