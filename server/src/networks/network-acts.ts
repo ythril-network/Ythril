@@ -54,7 +54,7 @@ import { memberView } from './member-view.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { rereadOwedOf } from '../sync/full-reread.js';
 import { spaceRecordCount } from '../spaces/record-count.js';
-import { askerOwnerKey, unknownSpaceAnswer } from '../spaces/unknown-space.js';
+import { askerOwnerKey, RESERVED_SPACE_ID_STATUS, unknownSpaceAnswer } from '../spaces/unknown-space.js';
 import type { SPACE_STILL_BEING_REMOVED } from '../spaces/search-index-drops-in-flight.js';
 
 type Caller = Parameters<typeof visibleNetworks>[0] & { id?: string };
@@ -449,7 +449,8 @@ export async function resolvePendingSpaceAct(caller: Caller, id: string, input: 
   if (!netAfter || accepted.failed || !accepted.added.includes(localId)) {
     // Put the proposal back: an accept that did not add must not silently lose it.
     if (netAfter && !(netAfter.pendingSpaces ?? []).some(p => p.networkId === spaceId)) { (netAfter.pendingSpaces ??= []).push(entry); saveConfig(after); }
-    return { status: 500, error: `${accepted.failed ?? `Could not add '${localId}' to the network.`} The pending entry is kept.` };
+    const failed = (accepted.failed ?? `Could not add '${localId}' to the network`).replace(/\.?$/, '.');
+    return { status: accepted.idRefused ? RESERVED_SPACE_ID_STATUS : 500, error: `${failed} The pending entry is kept.` };
   }
   if (caller.id) netAfter.spaceOrigins = recordOrigin(netAfter.spaceOrigins ?? {}, localId, caller.id);
   saveConfig(after);

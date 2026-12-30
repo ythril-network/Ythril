@@ -48,7 +48,7 @@ import { log, peerList, peerText } from '../util/log.js';
 import { startInBackground } from '../util/background-work.js';
 import { networkRole } from './network-role.js';
 import { spaceAdditionOwed } from './round-state.js';
-import { retiredSpaceIdRefusal } from '../spaces/unknown-space.js';
+import { ReservedSpaceIdError, retiredSpaceIdRefusal } from '../spaces/unknown-space.js';
 import { spaceOpUnderWay } from '../spaces/space-op-marker.js';
 
 /** The shape a space id has everywhere else it is accepted — create, rename, the join's space map. */
@@ -179,7 +179,8 @@ export function widenPeerTokensOf(cfg: Config, peerIds: readonly string[], local
  * (design v5 §1.4a, X16): `added` the local ids it added, and `failed` — our sentence, never the store's — when it could not. An empty
  * `added` without `failed` is "nothing to do"; with it, "could not". A caller that answers an operator reads `failed`; the announcement
  * ignores it, and says why where it does. Before, a failure and "nothing to do" were the same empty list, and the accept of a pending
- * space answered success over a space it never created.
+ * space answered success over a space it never created. `idRefused` says that `failed` is the refusal of the id itself (`ReservedSpaceIdError`), which
+ * the caller can settle, and not a failure of this instance.
  */
 export async function addSpacesToNetwork(
   networkId: string,
@@ -187,7 +188,7 @@ export async function addSpacesToNetwork(
   why: string,
   /** Who a space created here is credited to (Q-134): the accepting token, or the network's joining token. */
   creator: SpaceCreator,
-): Promise<{ added: string[]; failed?: string }> {
+): Promise<{ added: string[]; failed?: string; idRefused?: true }> {
   try {
     // Loaded when a space is created, never at import: the settle of a space round (`spaces/apply-wipe-round.ts`) imports this module,
     // the space-act runner imports the settle, and `lifecycle.ts` hands the runner its bodies when IT loads — a static import here
@@ -216,6 +217,7 @@ export async function addSpacesToNetwork(
     return { added };
   } catch (err) {
     log.warn(`Network ${peerText(networkId)}: could not add space(s) (${peerText(why)}): ${peerText(err)}`);
+    if (err instanceof ReservedSpaceIdError) return { added: [], failed: err.message, idRefused: true };
     return {
       added: [],
       failed: `The space${entries.length === 1 ? '' : 's'} ${peerList(entries.map(e => `'${e.localId}'`), ', ')} could not be created on this instance; see its log.`,

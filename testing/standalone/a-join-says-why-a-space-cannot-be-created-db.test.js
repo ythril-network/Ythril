@@ -13,6 +13,9 @@
  * a space that the join created before stays, the inviter is not told that the join is done, and no network and no token for the inviter is kept. The
  * same join goes through once the id can be used.
  *
+ * The accept of a space that a network announced and that waits here creates it in the same way, so it answers the same, on
+ * `POST /api/networks/:id/pending-spaces` and on `network_pending_space`: it said `500` and "see its log". The space still waits.
+ *
  * ## How it runs
  *
  * The inviter is a small HTTP server that answers the two steps of the handshake as an instance does, with a token encrypted for the key it was sent.
@@ -63,6 +66,24 @@ const bundle = (networkId) => ({
 const DOORS = {
   rest: { join: b => door.rest('POST', '/api/networks/join-remote', b), refusal: a => { assert.equal(a.status, 409, a.text); return a.body?.error; }, done: a => assert.equal(a.status, 200, a.text) },
   tool: { join: b => door.mcp('network_join_remote', b), refusal: a => { assert.equal(a.isError, true, a.text); assert.match(a.text, /^Error \(409\): /); return a.text; }, done: a => assert.equal(a.isError, false, a.text) },
+};
+/** The other door that brings a network's space here: the accept of one that waits. */
+const ACCEPT = {
+  rest: (id, body) => door.rest('POST', `/api/networks/${id}/pending-spaces`, body),
+  tool: (id, body) => door.mcp('network_pending_space', { id, ...body }),
+};
+/** Each way an id cannot be used: how it comes about, a word of its refusal, and how the id is freed. */
+const UNUSABLE = {
+  'is kept back': {
+    reason: /is reserved/,
+    plant: id => { const cfg = loader.getConfig(); cfg.retiredSpaceIds = [...(cfg.retiredSpaceIds ?? []), id]; loader.saveConfig(cfg); },
+    free: id => { const cfg = loader.getConfig(); cfg.retiredSpaceIds = cfg.retiredSpaceIds.filter(r => r !== id); loader.saveConfig(cfg); },
+  },
+  'has collections with old link lists': {
+    reason: /before 5\.0/,
+    plant: id => db.collection(`${id}_facts`).insertOne({ _id: 'a-fact', spaceId: id, fact: 'a fact', entityIds: [ENTITY], seq: 1 }),
+    free: id => db.collection(`${id}_facts`).drop(),
+  },
 };
 
 describe('a join says why a space cannot be created (real MongoDB)', { skip }, () => {
@@ -120,5 +141,31 @@ describe('a join says why a space cannot be created (real MongoDB)', { skip }, (
       assert.equal(saved().networks.length, networks);
       assert.deepEqual(inviter.seen.slice(seen).map(r => r.url), ['/api/invite/apply']);
     });
+
+    for (const [why, { plant, reason, free }] of Object.entries(UNUSABLE)) {
+      it(`(${how}) accepting a waiting space whose id ${why}: a conflict with the reason, the space still waits, and the accept goes through once the id is free`, T, async () => {
+        const [id, networkId] = [`${how}-waits-${Object.keys(UNUSABLE).indexOf(why)}`, crypto.randomUUID()];
+        const waiting = { networkId: id, localId: id, why: 'announced', from: INVITER, at: '2026-01-01T00:00:00.000Z' };
+        const cfg = loader.getConfig();
+        cfg.networks.push({
+          id: networkId, label: 'A club', type: 'club', spaces: ['home'], votingDeadlineHours: 24, members: [], pendingRounds: [], pendingSpaces: [waiting],
+        });
+        loader.saveConfig(cfg);
+        await plant(id);
+        const network = () => saved().networks.find(n => n.id === networkId);
+
+        const said = refusal(await ACCEPT[how](networkId, { spaceId: id, action: 'accept' }));
+        assert.ok(said.includes(`'${id}'`), `the refusal does not name the space: ${said}`);
+        assert.match(said, reason);
+        assert.doesNotMatch(said, /see its log/, 'the operator is sent to a log instead of being told the reason');
+        assert.match(said, /\. The pending entry is kept\.$/);
+        assert.deepEqual(network().pendingSpaces, [waiting], 'the space waits no longer');
+        assert.deepEqual([listed(id), network().spaces], [false, ['home']]);
+
+        await free(id);
+        done(await ACCEPT[how](networkId, { spaceId: id, action: 'accept' }));
+        assert.deepEqual([listed(id), network().spaces, network().pendingSpaces ?? []], [true, ['home', id], []]);
+      });
+    }
   }
 });
