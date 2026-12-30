@@ -49,6 +49,7 @@ import { LANG_SCHEMA, langOf, projectionForLanguageRead } from '../../brain/lang
 import { kindOfCollection } from '../../brain/converted-values.js';
 import { getSpaceMeta } from '../../spaces/schema-validation.js';
 import { LITERAL_VALIDITY_SCHEMAS, literalValidity, validityPredicate } from '../../brain/edge-validity.js';
+import { datesHeld } from '../../sync/positions-ready.js';
 
 export const queryTool: ToolHandler = {
   name: 'filter',
@@ -64,7 +65,8 @@ export const queryTool: ToolHandler = {
     + '• `results` — the matching documents, with ' + WITHHELD_FROM_ANSWERS.join(', ')
     + ' always stripped. Ordered by when each record most recently landed on THIS instance, newest first, unless you pass `sort` (and `dir`, default desc).\n'
     + '• `count` — how many rows are in THIS page. `total` — how many satisfy the filter overall. They differ whenever `limit` bit, and that difference is the only signal that there is more to page through.\n'
-    + '• `limit`, `skip` — echoed back, so a pager can carry on without keeping its own state.\n\n'
+    + '• `limit`, `skip` — echoed back, so a pager can carry on without keeping its own state.\n'
+    + '• `datesBeingRead`: on `chrono`, for a while after the server started: the spaces whose stored dates are still being read. A filter on a date can miss an entry there; ask again once the field is gone.\n\n'
     + 'A count with no rows is a BUG, not an empty page: `results` is carried in both `content` and `structuredContent`, and a client that reads only one of them gets the whole answer either way. Before 3.1 the rows were in `content` alone, so a client preferring `structuredContent` saw {"count":15,"total":40} and not a single row — reported independently by the canary operator and reproduced here. If you ever see a positive `count` with nothing in it, the instance predates that fix.',
   // Optional since 5.0, matching `POST /api/brain/filter` and the rest of the search family. Omit it and
   // the read runs across every space this token holds `knowledge: read` in.
@@ -318,6 +320,8 @@ export const queryTool: ToolHandler = {
     // One member only: the database applies skip and limit there, so a read stopped early is simply a shorter page.
     // A merge across a personal view's members reads a window from every member and is bounded by PROXY_PAGE_CEILING instead.
     let readCut = false;
+    // Asked before the rows are read: a pass that ends in between leaves an answer that says too much, never one that says too little (Q-631).
+    const datesBeingRead = coll === 'chrono' ? members.filter(datesHeld) : [];
     const read = members.length === 1
       ? { bound: { chars: queryBudget.chars, bytes: queryBudget.bytes }, onCut: () => { readCut = true; } }
       : undefined;
@@ -462,6 +466,7 @@ export const queryTool: ToolHandler = {
         ...(sortParse.sort ? { sort: sortQuantity ? `properties.${sortQuantity}` : sortParse.sort.field, dir: sortParse.sort.dir === 1 ? 'asc' : 'desc' } : {}),
         // Only when `schemaVersion` was sent: each member's current version and its unclassified count.
         ...(versionEcho ? { schemaVersion: versionEcho } : {}),
+        ...(datesBeingRead.length > 0 ? { datesBeingRead } : {}),
       },
     };
   },
