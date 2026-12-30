@@ -47,16 +47,9 @@ import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
 import { parseSource, ts } from '../_shared/syntax-tree.mjs';
 import { stripComments } from './_strip-comments.mjs';
+import { clientModule } from './_client-module.mjs';
 
 const read = (rel) => readFileSync(join(REPO_ROOT, rel), 'utf8');
-
-/** A client source file that has no imports, loaded as it stands: transpiled, and imported from a data URL. */
-async function clientModule(rel) {
-  const source = read(rel);
-  assert.doesNotMatch(stripComments(source), /^\s*import\s/m, `${rel} imports something: this gate loads it as a standalone module`);
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
-}
 
 const COMPONENT = 'client/src/app/pages/settings/help.component.ts';
 const SERVICE = 'client/src/app/shared/markdown-render.service.ts';

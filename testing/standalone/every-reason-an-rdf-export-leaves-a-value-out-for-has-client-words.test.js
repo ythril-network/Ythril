@@ -11,15 +11,12 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import ts from 'typescript';
+import { clientModule } from './_client-module.mjs';
 
 const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
 
-/** The client's parser: its source file transpiled, so a change there is a change under test. */
-async function clientParser() {
-  const { outputText } = ts.transpileModule(read('client/src/app/core/rdf-export-ending.ts'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
-  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)).rdfExportEnding;
-}
+/** The client's parser as it stands, so a change there is a change under test. */
+const clientParser = async () => (await clientModule('client/src/app/core/rdf-export-ending.ts')).rdfExportEnding;
 
 /** The server's wording of each reason, read from the table the closing comment and the report node are written from. */
 function serverWords() {
