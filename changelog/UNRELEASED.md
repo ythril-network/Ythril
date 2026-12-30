@@ -62,7 +62,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | After each start a space answers members `503 positions_building` until its stored dates were read; members read that as "wait" | None |
 | While a member still runs 6.x, an entry whose date was put into the standard form can show an open version; nothing is lost | Settle it like any other, and upgrade every member |
 | Chunks of an upload that leave a gap or overlap answer `409 upload_parts_do_not_fit`, not `400`, and are dropped | Send the file again from its first chunk |
-| No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or with a `5xx` that can pass, or not at all; it reads `failed` for that cycle | None when it passes; else look at that member's server |
+| No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or with a `5xx` that can pass, or not at all; it reads `failed` for that cycle, but not for `503 positions_building` | None when it passes; else look at that member's server |
 
 ### Added
 
