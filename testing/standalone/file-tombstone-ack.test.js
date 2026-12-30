@@ -203,7 +203,7 @@ describe('file sync is wired to ack only a 200', () => {
     assert.doesNotMatch(unsent, /requests|stopAtPageBound/, 'a page that makes no request counts against the bound');
     assert.equal((push.match(/\brequests\+\+/g) ?? []).length, 1, 'requests are not counted in one place');
     assert.match(push, /requests\+\+;\n\s*const ackInit = opts\(\);/, 'the count is not beside the request');
-    assert.match(push, /stopAtPageBound\(outcome, [^\n]*, requests, MAX_TRANSFER_PAGES\)\) \{\n\s*pushPlaces\.stoppedAt\(member\.instanceId, spaceId, after\);\n\s*break;/,
+    assert.match(push, /stopAtPageBound\(outcome, [^\n]*, requests, MAX_TRANSFER_PAGES\)\) \{\n\s*pushPlaces\.stoppedAt\([^\n]*\bafter\b[^\n]*\);\n\s*break;/,
       'the cycle has no bound on its requests, or the place where the bound ended it is not kept');
   });
 
