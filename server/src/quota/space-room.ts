@@ -185,7 +185,7 @@ export const countedIn = (spaceId: string): readonly object[] => boundsOf(spaceI
 /** What an operation brings, or how to work it out: a function is called only where there is a limit. */
 export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 
-const NOTHING_HELD: RoomHold = { landed: () => {}, comesAgain: () => {}, end: () => {}, cancel: () => {} };
+const NOTHING_HELD: RoomHold = { landed: () => {}, comesAgain: () => {}, replacedGoes: () => {}, end: () => {}, cancel: () => {} };
 
 export interface RoomOptions {
   /** It comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
@@ -216,6 +216,7 @@ export async function holdRoom(
   const all: RoomHold = {
     landed: (part) => { for (const hold of holds) hold.landed(part); },
     comesAgain: (part) => { for (const hold of holds) hold.comesAgain(part); },
+    replacedGoes: () => { for (const hold of holds) hold.replacedGoes(); },
     end: () => { for (const hold of holds) hold.end(); },
     cancel: () => { for (const hold of holds) hold.cancel(); },
   };
@@ -251,13 +252,17 @@ const EVERY_PART: Amount = { files: 1, brain: 1 };
 /**
  * A write passed `bounds` or will: tell the log what is new, and the answer that is being made, if one is, each limit on a part that `grew` which is
  * nearly used up or, soft, passed. Nothing is told by a figure that is too old and cannot be renewed, or could be only by waiting where nobody may.
+ * The figures are waited for together, so for no longer than one of them is.
  */
 async function sayUse(bounds: readonly Bound[], grew: Amount, mayWait = true): Promise<void> {
   if (grew.files <= 0 && grew.brain <= 0) return;
-  for (const { of: { ledger, watch }, limits, soft } of bounds) {
+  const canBeTold = await Promise.all(bounds.map(async ({ of: { ledger }, limits, soft }) => {
     // All that was promised since is counted beside the figure, so one that says there is room is right however old it is.
     const isNear = toldFrom(limits, soft).some(({ name, bytes }) => (ledger.used(name) ?? Number.POSITIVE_INFINITY) >= bytes);
-    if (isNear && !(mayWait ? await ledger.known(TOLD_NO_OLDER_MS) : ledger.isYoungerThan(TOLD_NO_OLDER_MS))) continue;
+    return !isNear || (mayWait ? ledger.known(TOLD_NO_OLDER_MS) : ledger.isYoungerThan(TOLD_NO_OLDER_MS));
+  }));
+  for (const [i, { of: { watch }, limits, soft }] of bounds.entries()) {
+    if (!canBeTold[i]) continue;
     watch.log(limits);
     watch.note(limits, soft, grew);
   }
@@ -311,13 +316,13 @@ async function inOperation<T>(spaceId: string, run: () => Promise<T>): Promise<T
 
 /**
  * Run `run`, which makes `spaceId` bigger by at most `growth`, when there is room for it; else throw the {@link QuotaError} before it starts. The room
- * is held while it runs and given back however it ends.
+ * is held while it runs and given back however it ends. `run` gets the hold for what only it can know (`replacedGoes`), and never ends it.
  */
-export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () => Promise<T>, options?: RoomOptions): Promise<T> {
-  if (operations.getStore()?.some(o => o.open && o.spaceId === spaceId)) return run();
+export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: (room: RoomHold) => Promise<T>, options?: RoomOptions): Promise<T> {
+  if (operations.getStore()?.some(o => o.open && o.spaceId === spaceId)) return run(NOTHING_HELD);
   const room = await holdRoom(spaceId, growth, options);
   try {
-    return await inOperation(spaceId, run);
+    return await inOperation(spaceId, () => run(room));
   } finally {
     room.end();
   }

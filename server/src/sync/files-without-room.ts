@@ -54,8 +54,11 @@ export class FilesWithoutRoom {
     const { instanceId, label } = this.member;
     const count = this.count[side];
     const key = `${side} ${this.spaceId} ${instanceId}`;
+    const files = { spaceId: this.spaceId, memberId: instanceId, side, what: 'bytes' } as const;
     // This leg fetches what comes here and sends what goes there.
-    if (count > 0 || complete) noteRoom({ spaceId: this.spaceId, memberId: instanceId, side, door: side === 'here' ? 'pull' : 'push', what: 'bytes' }, count > 0);
+    if (count > 0 || complete) noteRoom({ ...files, door: side === 'here' ? 'pull' : 'push' }, count > 0);
+    // Every file of the member is here, so also one that it had sent and was refused: it does not send that one again to tell.
+    if (side === 'here' && complete && count === 0) noteRoom({ ...files, door: 'push' }, false);
     if (count === 0) { if (complete) said.forget(key); return; }
     said(key, () => log.warn(`File sync with ${peerText(label ?? instanceId)}: space '${peerText(this.spaceId)}': ${count} file(s) ${SENTENCE[side]}. `
       + (side === 'here' ? peerText(this.why) : '')));

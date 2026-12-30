@@ -565,7 +565,8 @@ async function processJob(
         // What was made of the file goes before the new set is stored — every derived row of it, under THIS run's claim and in chunks
         // (`deleteConversionArtifactsUnderClaim`): a run that lost its claim to a re-upload stops, and never deletes the new run's rows.
         // Made of other bytes it goes now, so a file that was replaced is not found by its old text, whatever becomes of this run. Made of these
-        // bytes it stays until there is something to put in its place and room for it: a run that cannot read the file or is refused leaves it as it was.
+        // bytes it stays until what takes its place is ready and has room: a run that cannot read the file, is refused or finds the embedder away leaves
+        // it as it was.
         const clear = (): Promise<void> => deleteConversionArtifactsUnderClaim(spaceId, claim, fileId);
         const staysUntilReplaced = await isMadeOfTheseBytes(spaceId, claim, String(fileId));
         if (!staysUntilReplaced) await clear();
@@ -596,16 +597,16 @@ async function processJob(
           // Before the first of it is stored, and before a model is asked for a vector: how much a document makes is known only now.
           const { chunkCount, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds } = await withRoom(spaceId,
             () => conversionGrowth(spaceId, filePath, resolvedFmt, converted),
-            async () => {
-              if (staysUntilReplaced) await clear();
-              return storeConversionResults(
-                spaceId, filePath, chunks, convertedMarkdown, extractedImages,
-                // Embedding is the longest phase and reported nothing, so a document with more than
-                // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
-                // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
-                { claim, onProgress: heartbeat, shouldStop: () => leaseLost },
-              );
-            });
+            (room) => storeConversionResults(
+              spaceId, filePath, chunks, convertedMarkdown, extractedImages,
+              // Embedding is the longest phase and reported nothing, so a document with more than
+              // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
+              // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
+              {
+                claim, onProgress: heartbeat, shouldStop: () => leaseLost,
+                ...(staysUntilReplaced ? { replaces: () => { room.replacedGoes(); return clear(); } } : {}),
+              },
+            ));
           // The embedder was unavailable for every passage, or the run skipped passages because it already looked dead: the job is handed back
           // to wait for the embedder without spending an attempt (`embedder-unavailable.ts`), before the describe call is paid for. A run that
           // skipped any passage is handed back whatever a call still in flight brought back: ended `partial`, the passages it never sent would
@@ -615,6 +616,9 @@ async function processJob(
               ? `${unavailableFailures} of the ${chunkCount} passage(s), ${skippedEmbeds} of them not sent`
               : `every one of the ${chunkCount} passage(s)`, 'see the chunk embed warnings in the log');
           }
+          const allFailed = chunkCount > 0 && embedFailures === chunkCount ? new Error(`All ${chunkCount} chunk(s) failed to embed`) : undefined;
+          // Nothing of this run was stored then, so nothing of it is said of the file.
+          if (allFailed && staysUntilReplaced) throw allFailed;
           const processed: FileProcessingState = { chunkCount };
           if (convertedFileId) processed.convertedFileId = convertedFileId;
           // Give the PARENT record a summary, through the SAME path images already use.
@@ -658,9 +662,7 @@ async function processJob(
           // Embedding outcome drives the job result (B3); the unavailable embedder is decided above. Every passage failed and at least one for
           // another reason (a refusal of the request, the record's own failure): a failed attempt, retried behind the queue's backoff until its
           // attempts are spent. A partial failure is recorded but not retried (the embedded chunks are useful and a retry re-embeds everything).
-          if (chunkCount > 0 && embedFailures === chunkCount) {
-            throw new Error(`All ${chunkCount} chunk(s) failed to embed`);
-          }
+          if (allFailed) throw allFailed;
           if (embedFailures > 0) {
             fileEmbeddingStatus = 'partial';
             log.warn(`Media worker: ${spaceId}/${fileId} embedded with ${embedFailures}/${chunkCount} chunk failure(s) — marked partial`);

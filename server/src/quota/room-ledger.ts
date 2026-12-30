@@ -12,7 +12,7 @@
  * - **A refusal by an old figure.** Somebody deletes to make room and is refused all the same. So a refusal rests on a measurement that began after
  *   the question. A pass does not need one: the kept figure with the promises is never below what is stored. What arrives from another member is the
  *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once. Behind that refusal room is made and the figure
- *   renewed for the next time. While the store gives no newer figure, the kept one turns nothing away.
+ *   renewed for the next time. While the store gives no newer figure, the kept one turns nothing away, and what arrives waits for no other.
  * - **A store that is measured to death.** All who wait at one moment share one measurement; the figure behind a pass is renewed after
  *   {@link RENEW_AFTER_MS} at the earliest and never sooner than {@link REST_PER_MEASURED} times what the last one took. The second holds behind a
  *   refused arrival too: a member may offer hundreds of files that do not fit.
@@ -51,6 +51,11 @@ export interface RoomHold {
    * question, for the bytes are stored already; said just before the first of them go, so that a measurement in between does not miss them.
    */
   comesAgain(part: Partial<Amount>): void;
+  /**
+   * What the operation replaces is removed now, before what takes its place is written: from here on the whole of it is promised, where it was only the
+   * difference, so that nobody else is given the room between the two. Said just before the removal; a second time it does nothing.
+   */
+  replacedGoes(): void;
   /** The operation is over, and what was promised may be written. */
   end(): void;
   /** The operation is over and wrote nothing of what is still open. */
@@ -103,6 +108,7 @@ export const TAKES: Readonly<Record<LimitName, (a: Amount) => number>> = {
 
 /** How a measurement ended: with a figure, or with the reason there is none. */
 type Outcome = { readonly measured: true } | { readonly measured: false; readonly why: unknown };
+const notInTime = (): Error => new Error(`the measurement did not come back within ${ROOM_WAIT_MS} ms`);
 
 export class RoomLedger<F extends Amount = Amount> {
   /** The last figure that came back, and when its measurement began. */
@@ -111,10 +117,10 @@ export class RoomLedger<F extends Amount = Amount> {
   /** How often the kept figure was declared too low ({@link outdate}), and how often it had been when its measurement began. */
   private outdated = 0;
   private keptSince = 0;
-  /** When the last measurement ended, how long it took, and whether it brought no figure. */
+  /** When the last measurement ended, how long it took, and why it brought no figure, if it brought none. */
   private endedAt = Number.NEGATIVE_INFINITY;
   private took = 0;
-  private failed = false;
+  private failed: { readonly why: unknown } | undefined;
   /** Room is being made behind a refusal. */
   private makingRoom = false;
   /** Promised to operations that still run. */
@@ -170,14 +176,19 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
   async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom, near = [] }: AskOptions = {}): Promise<RoomAnswer> {
-    let asked = whole(growth);
-    if (this.fits(asked, limits) && (!growth.replaced || this.fits(asked, near))) return this.passed(asked);
+    const brings = whole(growth);
+    let asked = brings;
+    if (this.fits(asked, limits) && (!growth.replaced || this.fits(asked, near))) return this.passed(asked, brings);
     if (growth.replaced) {
       asked = minus(asked, whole(await growth.replaced()));
-      if (this.fits(asked, limits)) return this.passed(asked);
+      if (this.fits(asked, limits)) return this.passed(asked, brings);
     }
-    const turnedAway = arriving && this.current && !this.failed && !this.hangs ? this.shortOf(asked, limits) : undefined;
+    const turnedAway = arriving && this.current ? this.shortOf(asked, limits) : undefined;
     if (turnedAway) {
+      if (this.failed || this.hangs) {
+        this.deps.unmeasured(this.failed ? this.failed.why : notInTime());
+        return this.passed(asked, brings);
+      }
       this.renewBehindRefusal(makeRoom);
       return { short: turnedAway };
     }
@@ -188,10 +199,10 @@ export class RoomLedger<F extends Amount = Amount> {
       const outcome = await this.measuredFromNow(until);
       if (!outcome.measured) {
         this.deps.unmeasured(outcome.why);
-        return { held: this.hold(asked) };
+        return { held: this.hold(asked, brings) };
       }
       const short = this.shortOf(asked, limits);
-      if (!short) return { held: this.hold(asked) };
+      if (!short) return { held: this.hold(asked, brings) };
       // An operation that ended while this was measured may stand in the figure and in the promises: only a newer figure can tell.
       if (again < MEASURED_AGAIN_MAX && !this.shortOf(asked, limits, this.open)) { again++; continue; }
       if (mayMakeRoom) {
@@ -202,9 +213,9 @@ export class RoomLedger<F extends Amount = Amount> {
     }
   }
 
-  private passed(asked: Amount): RoomAnswer {
+  private passed(asked: Amount, brings: Amount): RoomAnswer {
     this.renewWhenDue();
-    return { held: this.hold(asked) };
+    return { held: this.hold(asked, brings) };
   }
 
   /** Does it fit by what is known now? Without a figure only what makes nothing bigger does. */
@@ -222,10 +233,20 @@ export class RoomLedger<F extends Amount = Amount> {
     return undefined;
   }
 
-  /** Promise `asked`. What it takes away in one part is not promised as room in the other: it is still there until it is written. */
-  private hold(asked: Amount): RoomHold {
-    let mine: Amount = { files: Math.max(0, asked.files), brain: Math.max(0, asked.brain) };
+  /**
+   * Promise `asked`, of an operation that `brings` so much without what it replaces. What it takes away in one part is not promised as room in the other:
+   * it is still there until it is written.
+   */
+  private hold(asked: Amount, brings: Amount): RoomHold {
+    const atLeastNothing = ({ files, brain }: Amount): Amount => ({ files: Math.max(0, files), brain: Math.max(0, brain) });
+    let mine = atLeastNothing(asked);
+    /** What was not promised because something goes for it. */
+    let inPlaceOfReplaced = atLeastNothing(minus(brings, mine));
     this.open = plus(this.open, mine);
+    const promiseMore = (part: Amount): void => {
+      mine = plus(mine, part);
+      this.open = plus(this.open, part);
+    };
     /** Take `part` out of what is still promised here, never more than that. */
     const take = (part: Amount): Amount => {
       const taken = { files: Math.min(mine.files, part.files), brain: Math.min(mine.brain, part.brain) };
@@ -236,10 +257,11 @@ export class RoomLedger<F extends Amount = Amount> {
     let isOver = false;
     return {
       landed: (part) => { this.endedSince = plus(this.endedSince, take(whole(part))); },
-      comesAgain: (part) => {
+      comesAgain: (part) => { if (!isOver) promiseMore(whole(part)); },
+      replacedGoes: () => {
         if (isOver) return;
-        mine = plus(mine, whole(part));
-        this.open = plus(this.open, whole(part));
+        promiseMore(inPlaceOfReplaced);
+        inPlaceOfReplaced = NOTHING;
       },
       end: () => { isOver = true; this.endedSince = plus(this.endedSince, take(mine)); },
       cancel: () => { isOver = true; take(mine); },
@@ -259,7 +281,7 @@ export class RoomLedger<F extends Amount = Amount> {
       const waited = await this.within(measurement(), until - now);
       if (waited.finished) return waited.value;
     }
-    return { measured: false, why: new Error(`the measurement did not come back within ${ROOM_WAIT_MS} ms`) };
+    return { measured: false, why: notInTime() };
   }
 
   /** The measurement that begins now or, while one runs, right after it. */
@@ -303,7 +325,7 @@ export class RoomLedger<F extends Amount = Amount> {
       this.running = undefined;
       this.endedAt = this.now();
       this.took = this.endedAt - since;
-      this.failed = !outcome.measured;
+      this.failed = outcome.measured ? undefined : outcome;
       return outcome;
     };
     const done = this.deps.measure().then(

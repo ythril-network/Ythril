@@ -10,7 +10,7 @@
  *
  * A file over a stored one takes its place, and what that one holds is read only when the new one does not fit beside it.
  */
-import { holdsVectorExpr } from '../brain/holds-vector.js';
+import { holdsVectorExpr, vectorLengthExpr } from '../brain/holds-vector.js';
 import { storedFileEmbeddingSuppressed } from '../brain/suppress-embeddings.js';
 import { getEmbeddingConfig } from '../config/loader.js';
 import type { FileMetaDoc } from '../config/types.js';
@@ -53,26 +53,23 @@ const besideRows = (spaceId: string, rows: number): Growth => bodiesGrowth(space
 
 /**
  * What was made of the document before, which goes when it is stored anew (`files/media/worker.ts`). By the measure that its new parts are taken at, so that a
- * document processed again as it is brings nothing.
+ * document processed again as it is brings nothing; its vectors by the length they have, which is another one where another model made them.
  */
 async function madeBefore(spaceId: string, key: string): Promise<Partial<Amount>> {
   const isPart = { $gte: ['$chunkIndex', 0] };
   const textBytes = (field: string): object => ({ $strLenBytes: { $ifNull: [field, ''] } });
-  const [made] = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).aggregate<{ parts: number; vectors: number; text: number; rows: number; files: number }>([
+  const byVectorLength = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).aggregate<{ _id: number; parts: number; text: number; rows: number; files: number }>([
     { $match: asFilter<FileMetaDoc>({ parentFileId: key }) },
     { $group: {
-      _id: null,
+      _id: { $cond: [holdsVectorExpr, vectorLengthExpr, 0] },
       parts: { $sum: { $cond: [isPart, 1, 0] } },
-      vectors: { $sum: { $cond: [{ $and: [isPart, holdsVectorExpr] }, 1, 0] } },
       text: { $sum: { $cond: [isPart, { $add: [textBytes('$headingText'), textBytes('$content')] }, 0] } },
       rows: { $sum: { $cond: [isPart, 0, 1] } },
       files: { $sum: { $cond: [isPart, 0, '$sizeBytes'] } },
     } },
   ]).toArray();
-  if (!made) return {};
-  const { parts, vectors, text, rows, files } = made;
-  const { dimensions } = getEmbeddingConfig();
-  return { files, brain: (besideRows(spaceId, rows).brain ?? 0) + textPartsBytes(text, vectors, dimensions) + textPartsBytes(0, parts - vectors, 0) };
+  return growthTogether(byVectorLength.map(({ _id: length, parts, text, rows, files }): Growth => (
+    { files, brain: (besideRows(spaceId, rows).brain ?? 0) + textPartsBytes(text, parts, length) })));
 }
 
 /**

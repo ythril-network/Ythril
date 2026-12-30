@@ -22,15 +22,18 @@ export async function openStagedUploads(prefix) {
   const chunks = await importOrFail('server/dist/files/chunks.js', 'the staged ranges of an upload');
   const treeOf = (space) => path.join(dir, 'data', 'files', space);
   const stagingOf = (space) => chunks.stagedUploadsRoot(space);
-  room.defineRoomSources({
+  const sources = {
     measureSpace: async (id) => {
       const uploads = bytesBelow(stagingOf(id)), files = uploads + bytesBelow(treeOf(id));
       return { files, uploads, brain: 0, records: 0, pending: 0, incomplete: [] };
     },
     dropIdleUploads: (of) => chunks.dropIdleUploads(of),
-  });
+  };
+  room.defineRoomSources(sources);
   return {
     loader, room, chunks, treeOf, stagingOf,
+    /** What the room is measured with, for a case that puts something in between. */
+    sources,
     /** `limit`: in bytes; without it the space has none. */
     addSpace: (id, limit) => loader.mutateConfig((cfg) => { cfg.spaces.push({ id, label: id, folders: [], ...(limit === undefined ? {} : { maxGiB: limit / GiB }) }); }),
     setLimit: (id, limit) => loader.mutateConfig((cfg) => { cfg.spaces.find((s) => s.id === id).maxGiB = limit / GiB; }),

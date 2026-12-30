@@ -11,7 +11,8 @@
  *  4. A store that does not say its sizes costs the list nothing but the records' part: the files still stand in the figure, `usageIncomplete` says in
  *     words of ours why it is a floor, and no text of the driver is passed on. A size that cannot be right is such a reason too. What failed is not kept:
  *     the next list asks again.
- *  5. A store that hangs holds the list for 5 s and no longer, holds the next list not at all, and is asked again once a minute has passed.
+ *  5. A store that hangs holds the list for 5 s and no longer, holds the next list not at all, however many spaces there are, and is asked again once a
+ *     minute has passed.
  *
  * What counts as a part, and how it is measured, is `a-write-that-does-not-fit-its-space-never-starts-db.test.js`'s.
  *
@@ -32,6 +33,8 @@ const { Db } = createRequire(path.resolve('server/package.json'))('mongodb');
 const S = 'partsspace';
 const EMPTY = 'emptyspace';
 const MOVED = 'oldname', MOVED_TO = 'newname';
+/** Together more spaces than a list measures at one moment (four), so one that hangs has not begun with all of them. */
+const MORE = ['more1', 'more2', 'more3'];
 const GiB = 1024 ** 3;
 const FILE_BYTES = 5000, UPLOAD_BYTES = 3000, WAITING = 10;
 const PARTS = ['usageFilesGiB', 'usageUploadsGiB', 'usageRecordsGiB', 'usagePendingGiB'];
@@ -45,7 +48,7 @@ describe('what a space holds, in the list of spaces', { skip, timeout: 120_000 }
   let asked = 0, answers = true;
 
   before(async () => {
-    d = await openViewDoors({ suite: 'space-parts', spaces: [S, EMPTY, MOVED] });
+    d = await openViewDoors({ suite: 'space-parts', spaces: [S, EMPTY, MOVED, ...MORE] });
     key = (await d.mint('parts', {}, { admin: true })).key;
     quota = await import('../../server/dist/quota/quota.js');
     await d.door.coll(S, 'facts').insertMany(Array.from({ length: 50 }, (_, i) => build.fact(S, `f${i}`, i + 1, { fact: 'x'.repeat(1000) })));
