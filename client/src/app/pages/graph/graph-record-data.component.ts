@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { RecordKind } from '../../core/graph-cloud/record-kinds';
+import { ChronoDateComponent } from '../../shared/chrono-date.component';
 import { InstantComponent } from '../../shared/instant.component';
 import { PropertiesViewComponent } from '../../shared/properties-view.component';
 
@@ -45,7 +46,7 @@ export interface ShownRecord {
   selector: 'app-graph-record-data',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe, InstantComponent, PropertiesViewComponent],
+  imports: [TranslocoPipe, ChronoDateComponent, InstantComponent, PropertiesViewComponent],
   styles: [`
     :host { display: block; }
     .data-dates { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 12px; }
@@ -67,8 +68,8 @@ export interface ShownRecord {
       <span class="data-date data-created"><span class="data-k">{{ 'graph.data.created' | transloco }}</span><app-instant [value]="record().createdAt" /></span>
       <span class="data-date data-updated"><span class="data-k">{{ 'graph.data.updated' | transloco }}</span><app-instant [value]="record().updatedAt" /></span>
       @if (kind() === 'chrono') {
-        @if (record().startsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.starts' | transloco }}</span><app-instant [value]="s" /></span> }
-        @if (record().endsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.ends' | transloco }}</span><app-instant [value]="s" /></span> }
+        @if (record().startsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.starts' | transloco }}</span><app-chrono-date inline [value]="s" /></span> }
+        @if (record().endsAt; as s) { <span class="data-date"><span class="data-k">{{ 'graph.data.ends' | transloco }}</span><app-chrono-date inline [value]="s" /></span> }
       }
     </div>
     @if (kind() === 'fact' && record().fact; as f) {

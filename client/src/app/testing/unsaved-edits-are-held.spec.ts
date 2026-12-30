@@ -66,6 +66,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   'src/app/shared/mfa-prompt.component.ts': 'a one-shot six-digit code sent by Verify; it cannot be recovered or reused later, so nothing is lost by leaving',
   'src/app/shared/confirm-dialog.component.ts': 'the type-to-confirm text is a one-shot confirmation of a destructive act that the dialog itself sends or cancels',
   // Fields that edit a draft their host holds.
+  'src/app/pages/brain/chrono-date-field.component.ts': 'edits one date of its host\'s draft, which chrono-tab.component.ts and record-drawer.component.ts hold',
   'src/app/pages/brain/chrono-ref-field.component.ts': 'a record picker whose search box finds a chrono entry to add; the picked ids land in its host\'s draft, which src/app/pages/files/file-meta-editor.component.ts holds',
   'src/app/pages/brain/fact-ref-field.component.ts': 'a record picker whose search box finds a fact to add; the picked ids land in its host\'s draft, which chrono-tab.component.ts, record-drawer.component.ts and src/app/pages/files/file-meta-editor.component.ts hold',
   'src/app/shared/tag-input.component.ts': 'edits the tag list of its host\'s draft, which the Brain tabs (facts, entities, edges, chrono), record-drawer.component.ts and file-meta-editor.component.ts hold',

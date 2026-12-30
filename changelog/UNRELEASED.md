@@ -117,6 +117,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Brain:** below 600 px the Data model tab shows a type picker and the picked type with its neighbours drawn flat in one column; tap a box to pick; side panels fold to bars. A pick's lines show as its boxes land and improve once the view is still; in 3D they pulse until the first route is drawn.
 - **Brain:** Data model switches (Types, Facts, Chrono, Files) hide a kind; search marks matching boxes (/, Ctrl+F, arrows, Enter; regex refuses slow patterns); Reset view shows all, clears it. A pick on a 120-type model routes its lines 20 to 50 % faster, in 3 to 15 s.
 - **Brain:** `lang` on read tools gives multilingual text in one language (`_graph` too); writing `languages` is refused; numbers embed with unit.
+- **Brain:** the start and the end of a chrono entry can each be a whole day, in the create form and in the record drawer.
+- **Brain:** the chrono list and the drawer show a date with no clear meaning as it was written, with a note; a filter in the list finds these entries.
 - **Brain:** a record's detail drawer lists the relations that start and end at it, ten at a time; a name opens the other record, a label the relation, and an edge's drawer opens its two ends.
 - **Import/export:** an admin space export carries `schemaSnapshots`, `{ fp, text, links }` for each schema version its records use and each one those link; one too large for an importer is left out, counted `schemaSnapshotsOmitted`.
 - **Import/export:** an import keeps each verified schema version, after its records, and skips one that is not, answering `schemaSnapshots: { landed, held, refused }`; its audit row counts them.
@@ -311,6 +313,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Record drawer:** a field you empty is removed: an edge's type and weight, a chrono entry's end and confidence. The save said that it worked, and the old value stayed.
 - **Record drawer:** taking all tags off an entity or an edge removes them, and taking a single one off holds the save back with a message naming it. The save said that it worked, and the tags stayed.
 - **Record drawer:** a number or date that is only half typed holds the save back, and so does an empty start of a chrono entry; a message names the field.
+- **Record drawer:** a save of a chrono entry sends its start and end only when you changed them. Every save cut their seconds off, and made a whole day a time.
 - **Record drawer:** a property marked "not declared" keeps its value when it is renamed to a property the type declares. That property's start value, such as 0 or "false", was saved in its place; the upgrade does not restore the value.
 - **Record drawer:** a text typed in one record is no longer taken for typed in the next record that is opened, where it could be stored as a number.
 - **Record drawer:** a value typed by hand is stored as the number, date or yes/no that the record's type declares, also when that type is chosen last. It was sent as text, which a strict space refused.
@@ -340,6 +343,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Brain:** right after a change of space the forms no longer offer the types and fields of the space you left, and a schema you save in the space's settings reaches the forms at once.
 - **Brain:** a `$ref:` key in a bulk item's link field is refused saying a key is resolved only at an edge's `from` or `to`: save the record first and pass its id, or connect by an edge. The guides now agree.
 - **Brain:** a loaded tab opens at once, with no 200 ms spinner.
+- **Brain:** the chrono list and the Graph tab show a whole day as that day, without a clock time. West of Greenwich it was shown as the day before.
 - **RDF:** `PUT /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName` and `PUT /api/spaces/:id/schema` refuse a type that would give two terms of the space one RDF address (`422 rdf_term_clash`), as `PATCH /api/spaces/:id` and `schema_update` do.
 - **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.

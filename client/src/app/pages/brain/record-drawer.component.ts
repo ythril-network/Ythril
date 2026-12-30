@@ -15,6 +15,7 @@ import { ModalDirective } from '../../shared/modal.directive';
 import { TagInputComponent } from '../../shared/tag-input.component';
 import { PropertiesEditorComponent } from '../../shared/properties-editor.component';
 import { EntityRefFieldComponent } from './entity-ref-field.component';
+import { ChronoDateFieldComponent } from './chrono-date-field.component';
 import { FactRefFieldComponent } from './fact-ref-field.component';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
@@ -47,7 +48,7 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
   selector: 'app-record-drawer',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, InstantComponent, FormsModule, TranslocoPipe, TagInputComponent, PropertiesEditorComponent, EntityRefFieldComponent, FactRefFieldComponent, PhIconComponent, ModalDirective, RefusalAlertComponent, WriteWarningsComponent, RecordTypeDefinitionComponent, SchemaTypeHistoryComponent, PluralPipe],
+  imports: [CommonModule, InstantComponent, FormsModule, TranslocoPipe, TagInputComponent, PropertiesEditorComponent, EntityRefFieldComponent, FactRefFieldComponent, ChronoDateFieldComponent, PhIconComponent, ModalDirective, RefusalAlertComponent, WriteWarningsComponent, RecordTypeDefinitionComponent, SchemaTypeHistoryComponent, PluralPipe],
   styles: [BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES],
   template: `
       @if (state.drawerRecord(); as dr) {
@@ -222,11 +223,11 @@ import { BRAIN_CHIP_STYLES, BRAIN_DRAWER_STYLES, RECORD_RELATIONS_STYLES } from 
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.startsAt' | transloco }} <span style="color:var(--error)">*</span></div>
-                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.startsAt" name="drwChronoStarts" [attr.aria-label]="'common.form.startsAt' | transloco" />
+                  <app-chrono-date-field name="drwChronoStarts" [label]="'common.form.startsAt' | transloco" [stored]="dr.record.startsAt" [(value)]="state.drawerEditChrono.startsAt" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.form.endsAt' | transloco }}</div>
-                  <input type="datetime-local" [(ngModel)]="state.drawerEditChrono.endsAt" name="drwChronoEnds" [attr.aria-label]="'common.form.endsAt' | transloco" />
+                  <app-chrono-date-field name="drwChronoEnds" [label]="'common.form.endsAt' | transloco" [stored]="dr.record.endsAt" [(value)]="state.drawerEditChrono.endsAt" />
                 </div>
                 <div class="drawer-field">
                   <div class="drawer-label">{{ 'common.confidence' | transloco }} <span class="drawer-muted">(0-1)</span></div>
@@ -447,14 +448,13 @@ export class RecordDrawerComponent {
 
   /**
    * Save, unless a number or a date is half typed. The browser gives such a field an empty value, the same as a field the person emptied, and
-   * an emptied field is removed from the record. An empty start holds the save back too: a chrono entry cannot be without one. So does a tag
+   * an emptied field is removed from the record. An emptied start holds the save back too: a chrono entry cannot be without one. So does a tag
    * taken off that the server would keep.
    */
   protected save(): void {
     const inputs = Array.from(this.host.nativeElement.querySelectorAll<HTMLInputElement>('.drawer input'));
     const halfTyped = inputs.find(input => input.validity.badInput);
-    const noStart = this.state.drawerRecord()?.kind === 'chrono' && !this.state.drawerEditChrono.startsAt;
-    const input = halfTyped ?? (noStart ? inputs.find(i => i.name === 'drwChronoStarts') : undefined);
+    const input = halfTyped ?? (this.state.startIsEmptied() ? inputs.find(i => i.name === 'drwChronoStarts') : undefined);
     if (!input) {
       const tags = this.state.tagsThatStay();
       this.held.set(tags.length ? [{ key: 'brain.drawer.tagsStay', field: formatList(tags, this.language()) }] : []);

@@ -10,7 +10,7 @@ import { splitWriteWarnings } from '../../core/write-warnings';
 import { sameRecord } from '../../shared/same-record';
 import { BrainStore } from './brain-store.service';
 import { EntityRefPicker } from './entity-ref-picker.service';
-import { toLocalDatetime } from './brain-format';
+import { chronoDateOf, chronoFieldOf } from './brain-format';
 import { isRetypeCancelled, saveWithRetype, type PropertyEdit } from './retype-flow';
 
 /**
@@ -114,6 +114,14 @@ const LEFT_OUT: Record<DrawerKind, readonly string[]> = { fact: [], entity: ['ta
 const filledIn = (kind: DrawerKind, draft: object): Record<string, unknown> =>
   Object.fromEntries(Object.entries(draft).filter(([field, value]) => LEFT_OUT[kind].includes(field) && String(value ?? '').trim() !== ''));
 
+/**
+ * The dates of a chrono entry. The form holds them to the minute and shows none for a text without one clear meaning, so a save names only the
+ * ones a person changed; sent with every save, a new title would cut the seconds off and make a whole day a time (Q-631).
+ */
+const CHRONO_DATES = ['startsAt', 'endsAt'] as const;
+type ChronoDateName = (typeof CHRONO_DATES)[number];
+type ChronoDates = Partial<Record<ChronoDateName, string>>;
+
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** The tags of a draft, whichever kind it is of. */
@@ -152,6 +160,8 @@ export class RecordDrawerState {
   private unanswered: ReadonlyMap<string, Props[string]> = new Map();
   /** The same for the fields beside the properties (`LEFT_OUT`). */
   private unansweredFields: Record<string, unknown> = {};
+  /** The dates such a save changed or removed: the next save names them even when the person has set them back. */
+  private unansweredDates: ReadonlySet<ChronoDateName> = new Set();
 
   /** The space the open record was opened in: its saves go there, whatever space the page shows by then. */
   private openedIn = '';
@@ -267,9 +277,15 @@ export class RecordDrawerState {
     this.dismissWarnings();
     this.drawerSaving.set(false);
     this.histories.get(this.keyOf(target))?.unanswered.clear();
+    this.forgetUnanswered();
+    this.fill(target);
+  }
+
+  /** Nothing is open about what is stored: the record was read anew, or its newest save was answered. */
+  private forgetUnanswered(): void {
     this.unanswered = new Map();
     this.unansweredFields = {};
-    this.fill(target);
+    this.unansweredDates = new Set();
   }
 
   /** Show one record: the edit model of its kind is filled from it. */
@@ -318,8 +334,8 @@ export class RecordDrawerState {
         // which is where a space's own declared types landed, and the box could only ever save a 400.
         kind: r.type,
         status: r.status,
-        startsAt: r.startsAt ? toLocalDatetime(r.startsAt) : '',
-        endsAt: r.endsAt ? toLocalDatetime(r.endsAt) : '',
+        startsAt: chronoFieldOf(r.startsAt),
+        endsAt: chronoFieldOf(r.endsAt),
         description: r.description ?? '',
         tags: [...(r.tags ?? [])],
         linkEntities: (r.linkEntities ?? []).join(', '),
@@ -448,8 +464,7 @@ export class RecordDrawerState {
         title: this.drawerEditChrono.title.trim(),
         type: resolvedKind,
         status: this.drawerEditChrono.status as ChronoStatus,
-        ...(this.drawerEditChrono.startsAt ? { startsAt: new Date(this.drawerEditChrono.startsAt).toISOString() } : {}),
-        ...(this.drawerEditChrono.endsAt ? { endsAt: new Date(this.drawerEditChrono.endsAt).toISOString() } : {}),
+        ...this.datesToSend(dr.record),
         description: this.drawerEditChrono.description.trim(),
         tags: this.drawerEditChrono.tags,
         ...(this.drawerEditChrono.confidence != null ? { confidence: this.drawerEditChrono.confidence } : {}),
@@ -491,6 +506,35 @@ export class RecordDrawerState {
     const before = { ...this.unansweredFields, ...filledIn(kind, JSON.parse(this.openedWith) as object) };
     const now = filledIn(kind, this.draftOf(kind));
     return removalOf(kind, Object.fromEntries(Object.entries(before).filter(([field]) => !(field in now))), {});
+  }
+
+  /** The dates that differ from what the form was opened or last saved with. */
+  private changedDates(): ChronoDateName[] {
+    const opened = JSON.parse(this.openedWith) as ChronoDates;
+    return CHRONO_DATES.filter(name => this.drawerEditChrono[name] !== opened[name]);
+  }
+
+  /** The dates a save names. One that was set back goes as `stored` has it, with its seconds; an emptied one is a removal (`emptied`). */
+  private datesToSend(stored: ChronoDates): ChronoDates {
+    const form = this.drawerEditChrono, changed = this.changedDates();
+    const named = CHRONO_DATES.filter(name => form[name] && (changed.includes(name) || this.unansweredDates.has(name)));
+    return Object.fromEntries(named.map(name => [name, changed.includes(name) ? chronoDateOf(form[name]) : stored[name]]));
+  }
+
+  /** Whether the person emptied the start, which a chrono entry cannot be without. One that was shown empty (`chronoFieldOf`) still stands. */
+  startIsEmptied(): boolean {
+    return this.drawerRecord()?.kind === 'chrono' && !this.drawerEditChrono.startsAt
+      && (this.changedDates().includes('startsAt') || this.unansweredDates.has('startsAt'));
+  }
+
+  /** The form takes the dates the answer holds, as it takes the tags: a date that was not sent may have been changed by somebody else. */
+  private showDates(answer: ChronoDates, asSent: ChronoDates): void {
+    if (!answer.startsAt) return; // no whole record
+    for (const name of CHRONO_DATES) {
+      const stored = chronoFieldOf(answer[name]);
+      if (this.drawerEditChrono[name] === asSent[name]) this.drawerEditChrono[name] = stored;
+      asSent[name] = stored;
+    }
   }
 
   /** The tags the person took off that a save would leave stored: the server unites the tags of an entity or an edge, and removes all or none. */
@@ -535,7 +579,7 @@ export class RecordDrawerState {
   private persist<T extends Fact | Entity | Edge | ChronoEntry>(save: Observable<T>, was: DrawerRecord, sent: Props = {}, onSaved: (record: T) => DrawerRecord): void {
     const key = this.keyOf(was), history = this.historyOf(key), turn = ++history.sent;
     // What this save sends: once it is stored, the draft is clean against it, and an edit typed while it was in flight is not.
-    const sentDraft = this.draftJson(), opening = this.opening;
+    const sentDraft = this.draftJson(), opening = this.opening, sentDates = was.kind === 'chrono' ? this.changedDates() : [];
     const isOpen = (): boolean => { const dr = this.drawerRecord(); return dr !== null && this.keyOf(dr) === key; };
     save.subscribe({
       next: answer => {
@@ -557,17 +601,17 @@ export class RecordDrawerState {
         if (open === was) {
           this.drawerRecord.set(whole);
           this.stored = this.storedAfter(record, sent);
-          const asSent = JSON.parse(sentDraft) as { properties: Props };
+          const asSent = JSON.parse(sentDraft) as { properties: Props } & ChronoDates;
           this.dropRemoved(whole.kind, record, sent, asSent);
           this.showTags(whole.kind, record, asSent);
+          if (whole.kind === 'chrono') this.showDates(whole.record, asSent);
           this.showLinks(whole, linksIn(this.draftOf(whole.kind)), linksIn(asSent));
           this.openedWith = JSON.stringify(withFormLinks(asSent, linksOf(whole.record)));
         } else if (!isNewer(open.record, saved.record)) {
           this.refill(open, saved);
         }
         if (turn === history.sent) {
-          this.unanswered = new Map();
-          this.unansweredFields = {};
+          this.forgetUnanswered();
           this.drawerSaving.set(false);
         }
         this.drawerWarnings.set(warnings);
@@ -579,6 +623,7 @@ export class RecordDrawerState {
         if (lost && isOpen() && this.opening === opening) {
           this.unanswered = new Map([...this.unanswered, ...Object.entries(sent)]);
           this.unansweredFields = { ...this.unansweredFields, ...filledIn(was.kind, JSON.parse(sentDraft) as object) };
+          this.unansweredDates = new Set([...this.unansweredDates, ...sentDates]);
         }
         if (!isOpen() || turn !== history.sent) { if (!cancelled) this.failedElsewhere.next({ record: was, error: err }); return; }
         this.drawerSaving.set(false);

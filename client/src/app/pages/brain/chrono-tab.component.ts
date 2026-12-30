@@ -27,6 +27,10 @@ import { BRAIN_CHIP_STYLES } from './brain-form.styles';
 import { BRAIN_RECORD_TABLE_STYLES } from './brain-table.styles';
 import { HscrollTopDirective } from '../../shared/hscroll-top.directive';
 import { TimestampComponent } from '../../shared/timestamp.component';
+import { ChronoDateComponent } from '../../shared/chrono-date.component';
+import { chronoDateKind } from '../../core/chrono-date';
+import { ChronoDateFieldComponent } from './chrono-date-field.component';
+import { chronoDateOf } from './brain-format';
 import { refusalText, type RefusalSource } from '../../core/refusal-text';
 import { propertyErrorsOf, refusalViewOf } from '../../core/refusal-signals';
 import { RefusalAlertComponent } from '../../shared/refusal-alert.component';
@@ -48,8 +52,8 @@ import { WriteWarningsComponent } from '../../shared/write-warnings.component';
   selector: 'app-chrono-tab',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, FormsModule, TranslocoPipe, TagInputComponent, EntityRefFieldComponent, FactRefFieldComponent, PropertiesEditorComponent, PhIconComponent, ErrorStateComponent, RecordSearchBarComponent, SortableHeaderComponent, RecordOrderLineComponent, HscrollTopDirective, TimestampComponent, SupersededBadgeComponent, ForkMarkerComponent, RefusalAlertComponent, WriteWarningsComponent, DefinitionChipsComponent],
-  styles: [BRAIN_CHIP_STYLES, BRAIN_RECORD_TABLE_STYLES],
+  imports: [CommonModule, FormsModule, TranslocoPipe, TagInputComponent, EntityRefFieldComponent, FactRefFieldComponent, PropertiesEditorComponent, PhIconComponent, ErrorStateComponent, RecordSearchBarComponent, SortableHeaderComponent, RecordOrderLineComponent, HscrollTopDirective, TimestampComponent, ChronoDateComponent, ChronoDateFieldComponent, SupersededBadgeComponent, ForkMarkerComponent, RefusalAlertComponent, WriteWarningsComponent, DefinitionChipsComponent],
+  styles: [BRAIN_CHIP_STYLES, BRAIN_RECORD_TABLE_STYLES, `.until { margin-top: 4px; font-size: 11px; color: var(--text-muted); }`],
   template: `
 
           <div class="content-header">
@@ -78,11 +82,11 @@ import { WriteWarningsComponent } from '../../shared/write-warnings.component';
                 </div>
                 <div class="field" style="width:200px;">
                   <label>{{ 'brain.chrono.form.startsAt' | transloco }}</label>
-                  <input type="datetime-local" [(ngModel)]="chronoForm.startsAt" name="startsAt" required />
+                  <app-chrono-date-field name="startsAt" [label]="'common.form.startsAt' | transloco" [required]="true" [(value)]="chronoForm.startsAt" />
                 </div>
                 <div class="field" style="width:200px;">
                   <label>{{ 'brain.chrono.form.endsAt' | transloco }}</label>
-                  <input type="datetime-local" [(ngModel)]="chronoForm.endsAt" name="endsAt" />
+                  <app-chrono-date-field name="endsAt" [label]="'common.form.endsAt' | transloco" [(value)]="chronoForm.endsAt" />
                 </div>
               </div>
               <div class="form-row rich">
@@ -158,7 +162,12 @@ import { WriteWarningsComponent } from '../../shared/write-warnings.component';
                       <option value="">{{ 'brain.filter.allStatuses' | transloco }}</option>
                       @for (st of store.chronoStatusOptions; track st) { <option [value]="st">{{ st }}</option> }
                     </select>
-                  </th><th app-sort-th field="startsAt" label="brain.chrono.table.starts" [activeField]="sortField()" [dir]="sortDir()" (sort)="setSort($event)"></th><th app-sort-th field="endsAt" label="brain.chrono.table.ends" [activeField]="sortField()" [dir]="sortDir()" (sort)="setSort($event)"></th>
+                  </th><th app-sort-th field="startsAt" label="brain.chrono.table.starts" [activeField]="sortField()" [dir]="sortDir()" (sort)="setSort($event)">
+                    <select class="col-filter-select" [ngModel]="unclearDates()" (ngModelChange)="setUnclearDates($event)" [attr.aria-label]="'brain.filter.dateLabel' | transloco">
+                      <option [ngValue]="false">{{ 'brain.filter.anyDate' | transloco }}</option>
+                      <option [ngValue]="true">{{ 'brain.filter.unclearDate' | transloco }}</option>
+                    </select>
+                  </th><th app-sort-th field="endsAt" label="brain.chrono.table.ends" [activeField]="sortField()" [dir]="sortDir()" (sort)="setSort($event)"></th>
                   <th app-sort-th label="brain.chrono.table.tags">
                     <input class="col-filter-input" type="text" [ngModel]="recordFilter().tag" (ngModelChange)="setTagFilter($event)"
                       [attr.list]="tagListId" [placeholder]="'brain.filter.tagPlaceholder' | transloco" [attr.aria-label]="'brain.filter.tagPlaceholder' | transloco" />
@@ -179,8 +188,11 @@ import { WriteWarningsComponent } from '../../shared/write-warnings.component';
                     </td>
                     <td><span class="badge badge-blue">{{ entry.type }}</span></td>
                     <td><span class="badge" [class.badge-purple]="entry.status === 'upcoming'" [class.badge-blue]="entry.status === 'active'">{{ entry.status }}</span></td>
-                    <td><app-timestamp [value]="entry.startsAt"/></td>
-                    <td><app-timestamp [value]="entry.endsAt"/></td>
+                    <td><app-chrono-date [value]="entry.startsAt"/></td>
+                    <td>
+                      <app-chrono-date [value]="entry.endsAt"/>
+                      @if (unclearUntil(entry); as until) { <div class="until">{{ 'brain.chrono.repeatsUntil' | transloco }} <app-chrono-date inline [value]="until"/></div> }
+                    </td>
                     <td>
                       @for (tag of entry.tags; track tag) { <span class="tag">{{ tag }}</span> }
                     </td>
@@ -266,18 +278,33 @@ export class ChronoTabComponent extends RecordTabBase {
     this.load();
   }
 
+  /** Docked Starts header filter: only the entries with a date that has no clear meaning, whichever of their dates it is (Q-631). */
+  readonly unclearDates = signal(false);
+  setUnclearDates(only: boolean): void {
+    this.unclearDates.set(only);
+    this.skip.set(0);
+    this.load();
+  }
+
+  /** The last repetition, when it is such a text: nothing else in the list would say why the filter found the entry. */
+  protected unclearUntil(entry: ChronoEntry): string | null {
+    const until = entry.recurrence?.until;
+    return until && chronoDateKind(until) === 'unclear' ? until : null;
+  }
+
   /** `?type=` (with `&definition=`, a type's history landing here) seeds the type filter on the tab's first load (Q-744). */
   protected readonly landing = new DefinitionLanding('chrono', () => this.relandOnLink());
 
   protected override resetOnSpaceChange(): void {
     this.recordFilter.set({ type: this.landing.takeType(), tag: '', description: '', properties: '', fromName: '', toName: '', entityName: '' });
     this.statusFilter.set('');
+    this.unclearDates.set(false);
   }
 
   protected override load(): void {
     const spaceId = this.spaceId();
     if (!spaceId) return;
-    const cf:{ search?: string; type?: string; tag?: string; description?: string; status?: string; entityName?: string } & VersionArgs = { ...this.landing.listArgs() };
+    const cf:{ search?: string; type?: string; tag?: string; description?: string; status?: string; entityName?: string; unclearDates?: boolean } & VersionArgs = { ...this.landing.listArgs() };
     // Docked Title column freetext filter → server-side substring (2b-iii-c), matching memories/edges.
     // The top bar is semantic-only now and never feeds this.
     if (this.searchParam()) cf.search = this.searchParam();
@@ -286,6 +313,7 @@ export class ChronoTabComponent extends RecordTabBase {
     if (this.recordFilter().description) cf.description = this.recordFilter().description;
     if (this.recordFilter().entityName) cf.entityName = this.recordFilter().entityName;
     if (this.statusFilter()) cf.status = this.statusFilter();
+    if (this.unclearDates()) cf.unclearDates = true;
     // Through the tab's rows slot (Q-112): a newer filter's request, or a semantic search, cancels this one.
     this.loadRows(this.brainApi.listChrono(spaceId, this.pageSize, this.skip(), cf, this.sortParam()),
       ({ chrono }) => {
@@ -379,9 +407,9 @@ export class ChronoTabComponent extends RecordTabBase {
     const body: Parameters<BrainApi['createChrono']>[1] = {
       title: this.chronoForm.title.trim(),
       type: resolvedKind,
-      startsAt: new Date(this.chronoForm.startsAt).toISOString(),
+      startsAt: chronoDateOf(this.chronoForm.startsAt),
     };
-    if (this.chronoForm.endsAt) body.endsAt = new Date(this.chronoForm.endsAt).toISOString();
+    if (this.chronoForm.endsAt) body.endsAt = chronoDateOf(this.chronoForm.endsAt);
     if (this.chronoForm.description.trim()) body.description = this.chronoForm.description.trim();
     if (this.chronoForm.tags.length) body.tags = this.chronoForm.tags;
     if (linkEntities.length) body.linkEntities = linkEntities;
