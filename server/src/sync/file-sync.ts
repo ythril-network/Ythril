@@ -11,7 +11,7 @@ import type { NetworkMember } from '../config/types.js';
 import { answerIsUnreadable, boundedJson, UnreadableAnswerError } from '../util/bounded-read.js';
 import { log, logSafe, peerText } from '../util/log.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
-import { ISO_START_CURSOR, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
+import { beginsAtTheStart, ISO_START_CURSOR, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
 import {
   stageStored, commitStaged, statStored, bytesPresent, isMissingPath, type StagedStoredFile,
 } from '../files/stored-bytes.js';
@@ -26,7 +26,7 @@ import { reportSpaceFailure, reportSpaceRecovered } from '../util/space-failure.
 import { declareStep } from '../util/housekeeping-signals.js';
 import {
   publishedFileTombstonePage, settledFileTombstones, fileTombstoneOnTheWire, decideArrivals,
-  LEGACY_FILE_TOMBSTONE_LIMIT,
+  positionLegacyFileTombstones, LEGACY_FILE_TOMBSTONE_LIMIT,
 } from '../files/tombstones.js';
 import { applyPeerFileTombstones } from '../files/peer-tombstone-apply.js';
 import { peerSafeFetch, transferInit } from './peer-fetch.js';
@@ -265,6 +265,9 @@ export async function syncFiles(
       let requests = 0;
       for (;;) {
         if (turn && !turn.mayContinue()) break;
+        // A deletion without a position is in no page, and the member would offer its copy of the file as a new one. Not behind the first page: the
+        // lookup reads the whole collection.
+        if (beginsAtTheStart(after)) await positionLegacyFileTombstones(spaceId);
         // Published ones only: a tombstone whose act has not happened is pushed to no peer (bundle-30 I15). The page names the
         // row past it (`peek`), to know whether it ends inside a run of rows at one position, and whether there is a next one.
         const { rows: sent, through, next, peek } = await publishedFileTombstonePage(spaceId, after);

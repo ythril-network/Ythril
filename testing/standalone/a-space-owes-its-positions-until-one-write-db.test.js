@@ -21,7 +21,7 @@
  *    owed job finishes the carry (every row positioned, `positionsReadyAt` written, `positionsOwed` gone).
  * 5. **A failed `(pos,_id)` index build keeps the space owing**, and the job retries within a tick, not at the next boot.
  * 6. **A space created or renamed at runtime is ready before its act answers**; a pre-6.0 backup restored by the act has identity
- *    positions (`pos = posAtSeq = seq`) and `writtenHere` on every row before the act releases the space.
+ *    positions (`pos = posAtSeq = seq`) and `writtenHere` on every row, and a place for every file deletion, before the act releases the space.
  *
  * ## What is not here, and why
  *
@@ -252,14 +252,16 @@ describe('a space owes its positions until one write', { skip }, () => {
       assert.equal(await isReady(door, 'owedrename-b'), true, `a renamed space is not ready: ${JSON.stringify(await counterDoc(door, 'owedrename-b'))}`);
     });
 
-    it('restored from a pre-6.0 backup: identity positions and writtenHere before the act releases the space', async () => {
+    it('restored from a pre-6.0 backup: identity positions, writtenHere and a place for a file deletion, before the act releases the space', async () => {
       const space = 'owedrestore';
       const own = build.fact(space, 'owed-own', 5, { author: ME });
       const relayed = build.fact(space, 'owed-relayed', 9, { author: PEER_AUTHOR, deliveredBy: PEER_AUTHOR.instanceId });
       await door.coll(space, 'facts').insertMany([own, relayed]);
       await door.raiseVersionTo(space, 9);
+      await door.coll(space, 'file_tombstones').insertOne({ _id: 'owed-file', spaceId: space, path: 'old.txt', deletedAt: '2026-01-01T00:00:00.000Z', origin: 'own' });
       const backup = await takeBackup(SUITE, 'b81tB-owed-backup');
       await door.wipe(space);
+      await runOwedJob();   // the job looks through the file deletions of a space once, so from here on the restore has to place them itself
       // The rule is about this one space: the restore serves it alone (`servingOnly`), so the other ten are not dropped and built again,
       // and `assertRestoreCovers` holds that it was this space that was restored, no more and no fewer.
       const modules = await restoreModules();
@@ -276,6 +278,11 @@ describe('a space owes its positions until one write', { skip }, () => {
       assert.equal(rows['owed-own'].writtenHere, true, 'a restored pre-6.0 row written here has no writtenHere: it would never be pushed on a mesh');
       assert.equal(rows['owed-relayed'].writtenHere, false, 'a restored pre-6.0 row a peer delivered was stamped writtenHere');
       assert.equal(await isReady(door, space), true, 'the restored space was released while it still owed its positions');
+      const placed = await door.coll(space, 'file_tombstones').findOne({ _id: 'owed-file' });
+      assert.equal(typeof placed?.positionAt, 'string', 'a restored file deletion has no place after the act');
+      const deletions = await getAnswer('/file-tombstones', { spaceId: space });
+      assert.deepEqual([deletions.code, deletions.body?.tombstones?.map(t => t._id)], [200, ['owed-file']],
+        'a restored file deletion has no place, so members wait for the space');
     });
   });
 });

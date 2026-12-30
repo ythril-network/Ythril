@@ -21,7 +21,7 @@ import { openDeletionClockDoor, FIELD, GONE, HOUR_MS, LONG_AGO, WHOLE } from './
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['sweepslow', 'sweepfine', 'both', 'legacy', 'nolegacy'];
+const SPACES = ['sweepslow', 'sweepfine', 'both', 'legacy', 'nolegacy', 'lateplace'];
 
 let door, tombs, coll, seedFile, leftOf, servedPaths;
 
@@ -99,5 +99,21 @@ describe('background work passes a space over whose clock was not read', { skip 
     } finally { restore(); held.end(); }
     assert.equal(await positionLegacyFileTombstones('legacy'), 1);
     assert.deepEqual(await servedPaths('legacy'), ['old.txt']);
+  });
+
+  it('the job that runs every minute places what the start passed over, although the space owes nothing else', async () => {
+    const { runPositionsOwedTick, positionsOwed } = await import('../../server/dist/sync/positions-owed.js');
+    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
+    await coll('lateplace', 'file_tombstones').insertOne({ _id: 'late', spaceId: 'lateplace', path: 'late.txt', deletedAt: LONG_AGO, origin: 'own' });
+    const placeOf = async () => (await coll('lateplace', 'file_tombstones').findOne({ _id: 'late' })).positionAt;
+    const restore = failTheSeedRead(door.mongo, 'lateplace', { ...FIELD, error: new StoreTimeout('the read') });
+    try {
+      await runPositionsOwedTick();
+      assert.equal(await placeOf(), undefined, 'control: the clock was read');
+    } finally { restore(); }
+    assert.equal(await positionsOwed('lateplace'), undefined, 'control: the space owes its positions, so the case shows nothing');
+    await eventually(async () => { await runPositionsOwedTick(); return typeof await placeOf() === 'string'; }, 30_000);
+    assert.equal(typeof await placeOf(), 'string', 'no later run of the job placed it');
+    assert.deepEqual(await servedPaths('lateplace'), ['late.txt']);
   });
 });

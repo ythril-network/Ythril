@@ -71,8 +71,8 @@
  *
  * A tombstone has no seq, so paging, acknowledgement and pruning key on a LOCAL position, `positionAt`: the publish time of
  * an own tombstone, the RECEIVE time of a relayed one ({@link fileTombstonePosition} is the one reading of it). A row stored
- * before positions existed gets one first ({@link positionLegacyFileTombstones}), at the latest when a page of deletions is read from the start, and is neither
- * sent nor pruned until then. A relayed tombstone keyed by its sender's `deletedAt` was pruned
+ * before positions existed gets one first ({@link positionLegacyFileTombstones}), is neither sent nor pruned until then, and no member begins a transfer of
+ * deletions before it has one ({@link assertFileDeletionsPlaced}). A relayed tombstone keyed by its sender's `deletedAt` was pruned
  * before it was ever served when that was old, and a far-future one sat above every acknowledgement for ever.
  *
  * **A position is never handed out while an earlier one is uncommitted** (Q-346): a stamp is taken from this instance's
@@ -133,7 +133,7 @@ import { highestOwnMark } from '../sync/receive-marks.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { eachUnitOfSpace } from '../util/housekeeping-walk.js';
 import { boundOperationMs, withinWriteBound } from '../db/write-bound.js';
-import { PositionsSeedUnavailable } from '../util/errors.js';
+import { PositionsBuilding, PositionsSeedUnavailable } from '../util/errors.js';
 import { bytesHeldAt } from './held-spelling.js';
 import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
@@ -205,6 +205,9 @@ export const FILE_TOMBSTONE_INDEXES = [
   { keys: { positionAt: 1, _id: 1 }, options: { partialFilterExpression: { positionAt: { $exists: true } } } },
 ] as const;
 
+/** The rows stored before positions existed that can be given one. A row with no `deletedAt` to carry gets none, so nothing waits for it. */
+const UNPLACED = asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } });
+
 /** The most old deletions that get one position together: far below what one exchange sends (`MAX_TRANSFER_PAGES` pages of {@link FILE_TOMBSTONE_PAGE}). */
 const PLACED_AT_ONE_POSITION = 10_000;
 
@@ -214,28 +217,28 @@ const PLACED_AT_ONE_POSITION = 10_000;
  * `deletedAt` was its position, but a relayed one carried the SENDER's clock, which is exactly what a local position must
  * never hold — and now sorts above every acknowledgement recorded so far, so the one thing it can cost is that a row is kept
  * until its next acknowledgement, never pruned unsent. Idempotent, and one read of the collection when there is nothing to do, so the start
- * runs it for every space, and so do every prune and every transfer of deletions that begins: the start passes a space over when this clock is not
- * read in time, and a restore can bring such rows back. A row with no `deletedAt` to carry is left alone.
+ * runs it for every space. The start passes a space over when this clock is not read in time, and a restore can bring such rows back, so the job of the owed
+ * positions runs it too (`sync/positions-owed.ts`), and so do every prune and this instance's own cycle before it sends its deletions.
  *
  * In slices ({@link PLACED_AT_ONE_POSITION}), each at a position of its own. An acknowledgement goes past a position only once every row at it was sent, so
  * more rows at one position than an exchange sends could never be acknowledged, and nothing after them either.
  *
  * Until it has run, a page read does not see such a row (it reads `positionAt`). A member that was not told of a deletion offers its copy of the file as a
- * new one, so a transfer places first and reads then ({@link publishedRows}). No prune removes a row without a place.
+ * new one, so a member's transfer waits until it has run ({@link assertFileDeletionsPlaced}). No prune removes a row without a place.
  */
 export async function positionLegacyFileTombstones(spaceId: string): Promise<number> {
-  // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
-  try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
-  const unplaced = asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $exists: false }, deletedAt: { $type: 'string' } });
   let placed = 0;
   for (;;) {
-    // Looked for first, so a space without such a row does not wait for the clock. One that cannot be read is the walk's to judge.
-    const ids = (await tombstonesOf(spaceId).find(unplaced, { projection: { _id: 1 } }).limit(PLACED_AT_ONE_POSITION).toArray()).map(t => t._id);
+    // Looked for first, so a space without such a row does not wait for the clock, and one that is being made, which takes no writes yet, is no failure.
+    // A clock that cannot be read is the walk's to judge.
+    const ids = (await tombstonesOf(spaceId).find(UNPLACED, { projection: { _id: 1 } }).limit(PLACED_AT_ONE_POSITION).toArray()).map(t => t._id);
     if (ids.length === 0) return placed;
+    // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
+    try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return placed; throw err; }
     // Its stamp is a position like any other, so it is held like any other: a page read between the stamp and the write's
     // commit would hand a peer a position above a row that has not landed.
     const moved = await withPositionHeld(spaceId, async (stamp) => {
-      const res = await tombstonesOf(spaceId).updateMany(asFilter<StoredFileTombstone>({ $and: [unplaced, { _id: { $in: ids } }] }),
+      const res = await tombstonesOf(spaceId).updateMany(asFilter<StoredFileTombstone>({ $and: [UNPLACED, { _id: { $in: ids } }] }),
         asUpdate<StoredFileTombstone>({ $set: { positionAt: stamp } }));
       return res.modifiedCount;
     }, 'file.tombstone.legacy');
@@ -243,6 +246,16 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
     // A short slice was the last one. One of which nothing was placed went to another pass meanwhile, which goes on with the rest.
     if (moved === 0 || ids.length < PLACED_AT_ONE_POSITION) return placed;
   }
+}
+
+/**
+ * Refuse a member's transfer of deletions as "not ready" ({@link PositionsBuilding}, which it reads as a wait) while a deletion that can have a position has
+ * none: the pages would leave it out unsaid. Reads only, because a request to read never writes a space ({@link positionLegacyFileTombstones} says who
+ * places it). Asked where the transfer begins and not behind its first page: the lookup reads the whole collection.
+ */
+export async function assertFileDeletionsPlaced(spaceId: string, from: IsoPosition): Promise<void> {
+  if (!beginsAtTheStart(from)) return;
+  if (await tombstonesOf(spaceId).findOne(UNPLACED, { projection: { _id: 1 } })) throw new PositionsBuilding(spaceId);
 }
 
 // ── A position is never handed out while an earlier one is uncommitted (Q-346) ─────────────────────────────────────
@@ -977,9 +990,8 @@ export const FILE_TOMBSTONE_PAGE = 500;
  * - `since` is the older, instant-only question (`positionAt > since`), kept for a client that still sends it.
  * - `limit` bounds the answer; the rows of the answer carry their position, which a page's own cursor is built from.
  *
- * Reads `positionAt`, which every row stored before positions existed gets here when the read begins at the start ({@link positionLegacyFileTombstones}).
- * With a clock that is not read, such a read fails (`PositionsSeedUnavailable`) and leaves no deletion out unsaid. A deletion whose file was created
- * again here is left out ({@link withoutReplaced}).
+ * Reads `positionAt`, so a row stored before positions existed is not in it until it has one: a door asks {@link assertFileDeletionsPlaced} first, and this
+ * instance's own cycle places them ({@link positionLegacyFileTombstones}). A deletion whose file was created again here is left out ({@link withoutReplaced}).
  */
 export async function publishedFileTombstones(
   spaceId: string, read: { after?: IsoPosition; since?: string; limit?: number } = {},
@@ -1021,13 +1033,11 @@ async function withoutReplaced(spaceId: string, rows: PositionedFileTombstone[])
 async function publishedRows(
   spaceId: string, { after, since, limit }: { after?: IsoPosition; since?: string; limit?: number },
 ): Promise<PositionedFileTombstone[]> {
-  const from = after ?? { at: since ?? '' };
-  // Before the cap, which would end the page below what is placed now. Not on the pages behind the first: the lookup reads the whole collection.
-  if (beginsAtTheStart(from)) await positionLegacyFileTombstones(spaceId);
   // Below the cap, whichever way the read starts (a cursor, or the older `since`): an open position hold stops the page
   // short of its stamp, so nothing it hands out can be acknowledged above a row that has not landed.
   const cap = await settledPositionCap(spaceId);
-  return ask<PositionedFileTombstone>(spaceId, FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: from, cap, limit }), { ...WIRE, positionAt: 1 });
+  return ask<PositionedFileTombstone>(spaceId,
+    FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: after ?? { at: since ?? '' }, cap, limit }), { ...WIRE, positionAt: 1 });
 }
 
 /**

@@ -38,13 +38,13 @@ export function writesAPosition(method, args) {
   return written.some(u => u && JSON.stringify(u.$set ?? u.$setOnInsert ?? u).includes('"positionAt"'));
 }
 
-/** What a push of the space's published tombstones would record as acknowledged, as a 200 for its first page, or for the page behind `after`. */
-export async function sentThenAcknowledged(spaceId, after) {
+/** What a push of the space's published tombstones would record as acknowledged, as a 200 for its first page. */
+export async function sentThenAcknowledged(spaceId) {
   // Loaded when asked, after the door is open: these modules read the data root and the config at import.
   const { publishedFileTombstonePage, settledFileTombstones } = await import('../../server/dist/files/tombstones.js');
   const { ackedPositionFrom } = await import('../../server/dist/sync/file-tombstone-ack.js');
   const { ISO_READ_START } = await import('../../server/dist/util/seq-keyset.js');
-  const { rows, through, next, peek } = await publishedFileTombstonePage(spaceId, after ?? ISO_READ_START);
+  const { rows, through, next, peek } = await publishedFileTombstonePage(spaceId, ISO_READ_START);
   const proven = settledFileTombstones(through, peek);
   return { sent: rows.map(r => r.path), next, upTo: ackedPositionFrom(proven) };
 }
