@@ -29,7 +29,7 @@ for (const k of ['SKIP_GLOBAL_RATE_LIMIT', 'SKIP_AUTH_RATE_LIMIT', 'SKIP_SYNC_RA
 const dir = tempInstanceDir('ythril-clock-read-again-');
 const FILE = process.env['CONFIG_PATH'];
 const SUITE = 'clockreadagain';
-const SPACES = ['restored', 'abandoned', 'reloaded'];
+const SPACES = ['restored', 'abandoned', 'cutshort', 'reloaded'];
 const HOUR_MS = 3_600_000;
 const inHours = (h) => new Date(Date.now() + h * HOUR_MS).toISOString();
 const microseconds = (iso) => Date.parse(iso) * 1000;
@@ -90,6 +90,7 @@ describe('the position clocks are read again after a restore and a reload', { sk
     assert.ok(first.positionAt < ahead, 'fixture: the clock lies ahead already');
     await coll(space, 'facts').updateOne({ fact: 'a fact before' }, { $set: { pos: microseconds(ahead) } });
     await coll(space, 'file_tombstones').updateOne({ path: 'before.txt' }, { $set: { positionAt: ahead } });
+    await ask('POST', `/api/files/${space}?path=stays.txt`, { content: 'a row that is loaded behind them', encoding: 'utf8' });
     return { mods, ahead, backupId: (await takeBackup(SUITE, `clock-${space}-${Date.now()}`)).id };
   }
   /** The rows of the backup stand in `space` again, and what is made there now lies above them. */
@@ -109,21 +110,28 @@ describe('the position clocks are read again after a restore and a reload', { sk
     resetRunnerForTest(mods.runner);
   });
 
-  it('after a restore that failed when the rows stood there again, and was abandoned, both lie above the highest restored place', async () => {
-    const { mods, ahead, backupId } = await backupAheadOf('abandoned', 3);
-    const faults = failWrites(Object.getPrototypeOf(mongo.col('x')), ['findOneAndUpdate']);
-    try {
-      faults.fail('findOneAndUpdate', 'ythril_counters', new MongoNetworkError('scripted: connection reset'), { times: 100 });
-      await servingOnly(mods.loader, ['abandoned'], async (leaveOut) => {
-        await restoreAsActs(mods, { backupId, leaveOut });
-        for (const r of await Promise.all(startRestoreActs(mods.runner, mods.loader))) assert.equal(r.ok, false, `fixture: the restore completed: ${JSON.stringify(r)}`);
-      });
-      assert.ok(faults.fired('findOneAndUpdate', 'ythril_counters') > 0, 'fixture: the restore failed for another reason');
-    } finally { faults.restore(); }
-    await ask('POST', '/api/admin/data/restore/abandon');
-    await assertAboveWhatWasRestored('abandoned', ahead);
-    resetRunnerForTest(mods.runner);
-  });
+  /** Where a restore fails once the record and the deletion stand there again: the collections of a space are loaded in the order of their names. */
+  const FAILS = [
+    ['behind the last row', 'abandoned', 'findOneAndUpdate', 'ythril_counters'],
+    ['while the rows behind them were loaded', 'cutshort', 'insertMany', 'cutshort_files'],
+  ];
+  for (const [when, space, method, collection] of FAILS) {
+    it(`after a restore that failed ${when}, and was abandoned, both lie above the highest restored place`, async () => {
+      const { mods, ahead, backupId } = await backupAheadOf(space, 3);
+      const faults = failWrites(Object.getPrototypeOf(mongo.col('x')), [method]);
+      try {
+        faults.fail(method, collection, new MongoNetworkError('scripted: connection reset'), { times: 100 });
+        await servingOnly(mods.loader, [space], async (leaveOut) => {
+          await restoreAsActs(mods, { backupId, leaveOut });
+          for (const r of await Promise.all(startRestoreActs(mods.runner, mods.loader))) assert.equal(r.ok, false, `fixture: the restore completed: ${JSON.stringify(r)}`);
+        });
+        assert.ok(faults.fired(method, collection) > 0, 'fixture: the restore failed for another reason');
+      } finally { faults.restore(); }
+      await ask('POST', '/api/admin/data/restore/abandon');
+      await assertAboveWhatWasRestored(space, ahead);
+      resetRunnerForTest(mods.runner);
+    });
+  }
 
   it('after a reload both lie above what the file says a member has confirmed', async () => {
     const S = 'reloaded';

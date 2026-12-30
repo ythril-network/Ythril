@@ -230,6 +230,21 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
     assert.deepEqual([door.state.fileTombstonesReceived.map(t => t._id), door.localFileExists(S, NEW_THERE), sentPaths()], [[`ft-${GONE}`], true, [NEW_HERE]]);
   });
 
+  it('the member refuses its deletions, and the page of our own cannot be read here: the refusal counts all the same', async () => {
+    const { rereadPositionClocks } = await import('../../server/dist/util/position-clock.js');
+    await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
+    rereadPositionClocks(S);
+    door.state.fileTombstoneGet = (_req, res) => { res.status(403).json({ error: 'scripted refusal' }); };
+    const restore = failTheSeedRead(door.mongo, S, { field: 'positionAt', error: new MongoNetworkError('scripted: connection reset') });
+    let cycle;
+    try { cycle = await door.cycle(); } finally { restore(); }
+    assert.deepEqual([door.state.fileTombstoneRequests.length, door.state.fileTombstonePosts.length], [1, 0], 'control: the page was read, or the member was not asked');
+    assert.ok(cycle.historyErrors.some(e => e.includes(S) && /file deletions pull/.test(e)), `the history does not say that the member refused: ${JSON.stringify(cycle.historyErrors)}`);
+    assert.equal(door.memberOf(cycle.out)?.outcome, 'failed');
+    door.state.fileTombstoneGet = null;
+    await door.cycle();
+  });
+
   it('a deletion that fails here is no answer of the member\'s that was missed: the other files go, and the result does not say that files were left out', async () => {
     await door.seedPeerFileTombstones(S, [tomb(GONE, 1)]);
     await heldFromMember(GONE);

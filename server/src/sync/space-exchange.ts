@@ -53,7 +53,7 @@ import { RereadSlot, beginFullReread, endFullReread } from './full-reread.js';
 import { REPLICATED_FAMILIES, addCounts, countsOf, familiesNotComplete, zeroCounts, type PayloadKey } from './replicated-families.js';
 import { arrivalStopReason, stopKindIfShutdownBegan } from './arrival-stop.js';
 import { isStoreSide } from '../brain/store-failure.js';
-import { storeIsNotAnswering } from '../db/store-condition.js';
+import { isStoreUnreachable, storeIsNotAnswering } from '../db/store-condition.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { reverseSpaceMap, localToRemote } from './space-map.js';
 import { exchangeVerdicts, mayExchangeNow, enterSpaceTransfer, spaceHold } from './space-exchange-set.js';
@@ -289,15 +289,21 @@ function declineNow(net: NetworkConfig, member: NetworkMember, spaceId: string):
  * A throw that reached the turn: a hold, shutdown or THIS instance's store failing is written into `out` (true), anything else is the member's failure
  * and is rethrown by the caller (false). The store's own failure is `isStoreSide`, the predicate the doors answer 503 by (bundle-39 D1 v2 (ii)): a
  * Mongo stepdown during the positions read or a push's read is this instance's, never PEER UNREACHABLE.
+ *
+ * A store that does not answer ends the cycle (`storeDown`). In the files leg only one that cannot be reached does: applying a page of file deletions removes
+ * files inside the time limit of a write, and on a slow disk that limit ends although the database answers. It ends this space's turn alone.
  */
-function turnThrowIsOurs(err: unknown, out: Turn, spaceId: string, direction: string): boolean {
+function turnThrowIsOurs(err: unknown, out: Turn, spaceId: string, leg: TurnLeg): boolean {
   if (stopKindIfShutdownBegan() === 'closing') { out.interrupted.push(spaceId); return true; }
   if (!isStoreSide(err)) return false;
-  out.localFaults.push(`space '${spaceId}' ${direction}: ${arrivalStopReason(err, spaceId)}`);
-  if (storeIsNotAnswering(err)) out.storeDown = true;
+  out.localFaults.push(`space '${spaceId}' ${leg}: ${arrivalStopReason(err, spaceId)}`);
+  if (leg === 'files' ? isStoreUnreachable(err) : storeIsNotAnswering(err)) out.storeDown = true;
   log.warn(`Sync turn for space '${peerText(spaceId)}': ${arrivalStopReason(err, spaceId)} — this instance's database, not the peer.`);
   return true;
 }
+
+/** The leg a space's turn is in: named in the history when the turn throws. */
+type TurnLeg = 'receive' | 'push' | 'schema-snapshot' | 'files';
 
 /** One space's turn with one member: meta, records, file rows, files and merkle, in the fence, stopped by an act or a refusal. */
 async function exchangeSpaceWithMember(
@@ -323,7 +329,7 @@ async function exchangeSpaceWithMember(
   let reread: 'begin' | 'continue' | undefined;
   let pullEnded = !shouldPull;
   let pushEnded = !shouldPush;
-  let leg: 'receive' | 'push' | 'schema-snapshot' | 'files' = 'receive';
+  let leg: TurnLeg = 'receive';
   try {
     // A space that owes its positions is not exchanged (design rev 8 §3): the turn is HELD for the cycle and counts no failure. Asked here so no
     // transfer starts on rows that are not paged yet; the readers and the writers ask it again inside, for a space that began to owe meanwhile.

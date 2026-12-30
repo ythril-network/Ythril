@@ -186,6 +186,9 @@ export async function pushStoredFile(args: {
 }): Promise<PushOutcome> {
   const { peerId, abs, size, sha256, send, onSent = () => {} } = args;
   const known = peerBodyLimits.get(peerId);
+  // Before the first byte goes: the file can be changed and deleted here while the peer still takes this version. In ranges the peer takes no other assembly
+  // than this hash, and any range can complete one, because it may hold ranges of an earlier try.
+  onSent(sha256);
   if (size <= (known ?? PROBE_BYTES)) {
     const whole = await sendWhole(abs, size, send, onSent);
     if (whole.status !== 413) return settled(whole, sha256);
@@ -193,17 +196,15 @@ export async function pushStoredFile(args: {
     // which answers with the limit in force now.
     peerBodyLimits.delete(peerId);
   }
-  // The peer takes no other assembly than this hash, and any range can complete one: it may hold ranges of an earlier try.
-  onSent(sha256);
   return sendRanges(peerId, abs, size, sha256, send);
 }
 
 /** One streamed body, never held whole: the stored file's plaintext as the request body, its length as the `Content-Length`. */
 async function sendWhole(abs: string, size: number, send: SendUpload, onSent: (sha256: string) => void): Promise<UploadAnswer> {
   const source = await openStoredRead(abs);
-  const tap = sha256Tap();
-  // Told as the last byte goes out, not when the answer comes: the file can be changed and deleted here while the peer still takes this version.
-  tap.once('finish', () => onSent(tap.hex()));
+  // What leaves can be another version than the listed one, because the file may change between the two. Told when the last byte of the listed size is read,
+  // not at the end of the stream: a peer that answers at once is done before that, and its answer closes the stream.
+  const tap = sha256Tap({ size, onWhole: onSent });
   // A failure to read reaches the request through the tap, and the request is what fails: nothing is left to do with it here.
   const body = pipeline(source, tap, () => {});
   try {

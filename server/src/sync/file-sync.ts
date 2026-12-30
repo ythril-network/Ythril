@@ -243,6 +243,7 @@ export async function syncFiles(
     // are removed locally before the manifest comparison runs.
     const unapplied: UnappliedDeletions = { paths: new Set(), count: 0, firstFailure: undefined, cutsLeft: MAX_PAGE_CUTS };
     const pulled = doPull ? await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, unapplied, turn) : 'whole';
+    if (pulled === 'passes' || pulled === 'lasting') stoppedEarly.push('file deletions pull');   // here, because reading our own page below can throw
     if (unapplied.count > 0) reportSpaceFailure(DELETION_STEP, spaceId, unapplied.firstFailure, { unit: member.label ?? member.instanceId, count: unapplied.count, when: 'next cycle' });
     else if (doPull && pulled === 'whole') reportSpaceRecovered(DELETION_STEP, spaceId, member.label ?? member.instanceId);
 
@@ -278,8 +279,8 @@ export async function syncFiles(
           if (next === null) { pushPlaces.ended(ends); break; }
           continue;
         }
-        requests++;
         pushed = 'passes';   // until the member's own answer is read: a throw in between leaves it so
+        requests++;
         const ackInit = opts();
         const ackResp = await peerSafeFetch(endpoint, {
           ...ackInit,
@@ -335,7 +336,6 @@ export async function syncFiles(
       sayPeerDeclined('file tombstones', member.label, spaceId, declined);
     }
 
-    if (pulled === 'passes' || pulled === 'lasting') stoppedEarly.push('file deletions pull');
     if (pushed === 'passes' || pushed === 'lasting') stoppedEarly.push('file deletions push');
 
     // ── 2. Fetch peer manifest and download new/changed files ─────────────
@@ -414,7 +414,9 @@ export async function syncFiles(
       try {
         const { key } = fileKeyOf(spaceId, remote.path);
         arriving.push({ remote, key });
-        offered.set(key, [...(offered.get(key) ?? []), { key, sha256: remote.sha256 }]);
+        const versions = offered.get(key) ?? [];
+        versions.push({ key, sha256: remote.sha256 });
+        offered.set(key, versions);
       } catch (err) {
         // An entry that leaves the space (`../../other-space/x`) is skipped and touches nothing. Collected, and said ONCE for the peer's manifest with the
         // count (the shared reporter keeps one line per window): a manifest of such entries said every one of them on every cycle.

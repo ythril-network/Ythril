@@ -42,13 +42,15 @@ export interface TapExpectation {
   sha256?: string | undefined;
   /** The exact size in bytes: a longer stream is stopped at it, a shorter one is refused in `flush`. */
   size?: number | undefined;
+  /** Told the hash when the last byte of the declared `size` passes, before it goes on: the reader can be done with the stream before the stream ends. */
+  onWhole?: ((sha256: string) => void) | undefined;
 }
 
-/** A pass-through that counts and hashes what flows through it. `hex()` is the digest once the stream has ended. */
+/** A pass-through that counts and hashes what flows through it. `hex()` is the digest once the stream has ended, or once its declared size has passed. */
 export interface Sha256Tap extends Transform {
   /** Bytes seen so far; the size of the stream once it has ended. */
   readonly size: number;
-  /** The lowercase hex sha256 of everything that passed. Throws until the stream has ended (a hash of a prefix is a wrong answer). */
+  /** The lowercase hex sha256 of everything that passed. Throws before that (a hash of a prefix is a wrong answer). */
   hex(): string;
 }
 
@@ -72,12 +74,18 @@ class Tap extends Transform implements Sha256Tap {
       done(new StreamVerificationError('size-exceeded', `the stream is longer than the ${this.expect.size} bytes it declared`));
       return;
     }
-    this.hash.update(chunk);
+    if (this.digest === undefined) {   // with the declared size passed, only an empty chunk gets here
+      this.hash.update(chunk);
+      if (this.seen === this.expect.size) {
+        this.digest = this.hash.digest('hex');
+        this.expect.onWhole?.(this.digest);
+      }
+    }
     done(null, chunk);
   }
 
   override _flush(done: (err?: Error | null) => void): void {
-    this.digest = this.hash.digest('hex');
+    this.digest ??= this.hash.digest('hex');
     if (this.expect.size !== undefined && this.seen !== this.expect.size) {
       done(new StreamVerificationError('size-short', `the stream ended at ${this.seen} bytes, short of the ${this.expect.size} it declared`));
       return;
