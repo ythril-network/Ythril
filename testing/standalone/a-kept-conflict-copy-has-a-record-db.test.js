@@ -493,7 +493,9 @@ describe('a conflict copy that is kept under a name has the record of an upload'
 
       const wrong = [];
       const check = async (when) => {
-        for (const p of fs.readdirSync(acts.rootOf(S))) {
+        const names = fs.readdirSync(acts.rootOf(S));
+        assert.ok(names.length > 0, `${when}: the space lists no file, not even the one in conflict`);
+        for (const p of names) {
           if ([ORIGINAL, COPY, SECOND].includes(p)) continue;
           const row = await rowOf(S, p);
           if (row?.sha256 !== sha(read(S, p))) wrong.push(`${when}: the record of ${p} names ${row?.sha256 ?? 'nothing'}, the file is "${read(S, p)}"`);
