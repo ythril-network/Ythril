@@ -23,7 +23,9 @@ import { TimestampComponent } from './timestamp.component';
   imports: [TranslocoPipe, InstantComponent, TimestampComponent],
   styles: [`
     time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    /* A long text may break anywhere. In a column that alone would break a date in the middle of a number: a text as long as a date keeps its line. */
     .written { overflow-wrap: anywhere; }
+    .written:not(.inline) { display: inline-block; min-width: 10ch; }
     .not-clear { color: var(--warning); font-size: .85em; }
     .not-clear:not(.inline) { display: block; }
   `],
@@ -31,7 +33,7 @@ import { TimestampComponent } from './timestamp.component';
     @switch (kind()) {
       @case ('day') { <time [attr.datetime]="value()" [attr.title]="value()">{{ day() }}</time> }
       @case ('unclear') {
-        <span class="written">{{ value() }}</span>&ngsp;<span class="not-clear" [class.inline]="inline()">{{ 'common.dateNotClear' | transloco }}</span>
+        <span class="written" [class.inline]="inline()">{{ value() }}</span>&ngsp;<span class="not-clear" [class.inline]="inline()">{{ 'common.dateNotClear' | transloco }}</span>
       }
       @default {
         @if (inline()) { <app-instant [value]="value()" /> } @else { <app-timestamp [value]="value()" /> }
