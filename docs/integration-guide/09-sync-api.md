@@ -731,7 +731,8 @@ answer is lost is read back while the hold is still held. On the serving instanc
   **`x-expected-sha256`**, the SHA-256 (64 hex digits) of the whole file, on any range: the door binds it to the assembly
   and refuses a different one before the rename with `422`, storing nothing and dropping the staged ranges (a malformed
   value is `400`, never read as absent). The sync engine sends it on every range, and remembers a refusal of the bytes
-  (`400`/`422` with an `error`) per peer, path and hash, so the same bytes are not sent whole every cycle; a `422` before the
+  (`400`/`422` with an `error`) per peer, path and hash, so the same bytes are not sent whole every cycle; they are offered
+  again once the peer lists another version of the file, or none any more. A `422` before the
   last range is about ranges of an earlier upload and is not remembered, and neither is a `409` with
   `code: "upload_parts_do_not_fit"`: the ranges the receiver held left a gap or overlapped, it dropped them, and the next sync sends the file anew. **A path that runs through a
   regular file on the receiver answers `409` (`code: "path_blocked"`), not `400`:** that refusal is about the receiver's
