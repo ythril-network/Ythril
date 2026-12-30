@@ -88,7 +88,6 @@ function nestedUnboundedGroups(src, flags = '') {
       const start = i;
       i++;
       if (src[i] === '^') i++;
-      if (src[i] === ']') i++;
       while (i < src.length && src[i] !== ']') i += src[i] === '\\' ? 2 : 1;
       i++;
       const re = new RegExp(src.slice(start, i), unicode);
@@ -164,9 +163,9 @@ function regexLiterals(file, text) {
 describe('no regex the server runs can backtrack exponentially', () => {
   it('the judge refuses a quantified group holding an unbounded quantifier, and only that', () => {
     const refused = ['(?:(?:PREFIX|BASE)\\b[^{]*?)*\\bINSERT', '(a+)+$', '(a*)*b', '(?:a+b?)+$', '(?:a+a)+$', '(x+){2,}', '(\\d+)+$', '(?:-[a-z-]+)*$',
-      '(?:.+-)*$', '(?:-?[a-z]+)*$', '(?<n>\\w+\\.?)+$'];
+      '(?:.+-)*$', '(?:-?[a-z]+)*$', '(?<n>\\w+\\.?)+$', '([^]+a?)+$'];
     const passed = ['^(?:PREFIX|BASE)\\s+', '(ab)+c', '(a+)?', '(a+){1,3}', '[(a+)]+', '\\(a+\\)+', '(a)+b*', '[^)]+\\)+', '((ab)+c)+$',
-      '(?:-[a-z0-9]+)*$', '([a-z0-9-]+\\.)+[a-z]{2,}$', '(\\/[a-z][a-z_-]*)*$'];
+      '(?:-[a-z0-9]+)*$', '([a-z0-9-]+\\.)+[a-z]{2,}$', '(\\/[a-z][a-z_-]*)*$', '(a|[^])+$'];
     for (const p of refused) assert.notDeepEqual(nestedUnboundedGroups(p), [], `${p} is refused`);
     for (const p of passed) assert.deepEqual(nestedUnboundedGroups(p), [], `${p} passes`);
   });
