@@ -78,10 +78,13 @@ leaves a record that says nothing of its processing. **Send the file again**: it
 
 The old caption, faces and passages stop matching when the new run starts, and the new run clears them before it calls
 any model. When the new bytes are **not analysed** (over `MAX_FILE_SIZE_BYTES`, or that class of analysis is `off` for the
-space, or documents are off, or they are stored as plain text) they are removed at once, in the same write, and the record
-reads `"skipped"`: a picture is never found by the caption of the one it replaced. The same bytes sent again without their
-type, or with an `inputFormat` that does not exist, keep what was made of them, also after a `"partial"` run. Face labels go with the face rows (see
+space, or documents are off, or they are stored as plain text) they are removed by that upload itself, and the record then
+reads `"skipped"`: a picture is never found by the caption of the one it replaced. Face labels go with the face rows (see
 [Face recognition](05c-face-recognition.md#a-label-the-face-already-had)).
+
+**The same bytes sent again keep what was made of them**, also when such a file is not analysed any more (documents or that
+class were switched off since, or the size limit was lowered), and when they come without their type or with an `inputFormat`
+that does not exist. What a `"partial"` run made stays as well in these cases; the answer then carries no `embeddingStatus`.
 
 A write that cannot queue the new analysis does not fail the upload, and does not leave the record `"pending"`: the record
 reads `"failed"` with the reason in `mediaJobError`, and uploading the file again queues it.
