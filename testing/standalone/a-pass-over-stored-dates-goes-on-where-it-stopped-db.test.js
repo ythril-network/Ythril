@@ -88,11 +88,11 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
   }
   const storeAsOf6 = (space) => door.coll(space, 'chrono')
     .insertMany(NAMES.map((name, i) => build.chrono(space, name, i + 1, { startsAt: ENTRIES[name][SENT], pos: i + 1, posAtSeq: i + 1 })));
-  /** `space` with `count` entries of 6.x that each have a date to turn, and no mark. */
-  async function seedMany(space, count) {
+  /** `space` with `count` entries of 6.x and no mark: the n-th has a date to turn where `isOld(n)`. */
+  async function seedMany(space, count, isOld = () => true) {
     await door.wipe(space);
     await door.coll(space, 'chrono').insertMany(Array.from({ length: count }, (_, i) => i + 1)
-      .map(n => build.chrono(space, `entry ${n}`, n, { startsAt: ENTRIES.dots[SENT], pos: n, posAtSeq: n })));
+      .map(n => build.chrono(space, `entry ${n}`, n, { startsAt: ENTRIES.dots[isOld(n) ? SENT : KEPT], pos: n, posAtSeq: n })));
     await door.setCounter(space, count);
   }
   const untouched = (space) => door.coll(space, 'chrono').countDocuments({ startsAt: ENTRIES.dots[SENT] });
@@ -231,7 +231,9 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     });
 
     it('lets a short one have its turn before it has ended', async () => {
-      await seedMany(LONG, 10_500);
+      // Nothing is left to read of an earlier case, so the spaces have their turns in the order the instance lists them: the long one first.
+      await dates.runStoredDatesTick();
+      await seedMany(LONG, 10_500, n => n === 1 || n === 10_500);
       await seed(SHORT);
       start();
       const turns = relay.record(c => c.update === `${LONG}_chrono` || c.update === `${SHORT}_chrono`);
