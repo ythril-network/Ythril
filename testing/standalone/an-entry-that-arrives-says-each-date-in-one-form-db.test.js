@@ -21,10 +21,10 @@
  *   content that is open beside it can have one more than ten for good, and even then what is open already is not refused:
  *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page. One more stays where
  *   that copy is overtaken by a newer entry before it becomes the entry, and none beyond that one.
- * - Nor does one go that another page is setting its entry aside for: the pages of a space set aside, swap and remove one after the other, and each
- *   looks again at what it planned to rely on. What somebody settled or deleted while a page waited for its turn stays settled and deleted, and a page
- *   waits only for a part of its time: then it is answered with an error its sender repeats, and does nothing afterwards. A page that is sent again
- *   after a failure removes what the first one left open twice, where a copy of it is set aside or a newer entry overtook one.
+ * - Nor does one go that another page is setting its entry aside for: the pages of a space that set aside, swap and remove versions take turns, and each
+ *   plans only when it has its turn. What somebody settled, deleted, redacted or opened while a page waited is what it finds. A page waits only for a part
+ *   of its time: then it has written nothing and is answered with an error its sender repeats. A page that is sent again after a later failure removes
+ *   what the first one left open twice, where a copy of it is set aside or a newer entry overtook one.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -37,8 +37,8 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { holdsWithin, waitFor } from '../_shared/wait-for.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
-import { forkIdOfBody, initForkFixtures, reviewDoors } from './_fork-kinds.mjs';
-import { withWriteBound } from './_write-faults.mjs';
+import { copyBeating, forkIdOfBody, initForkFixtures, reviewDoors } from './_fork-kinds.mjs';
+import { parkWrites, withWriteBound } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -56,11 +56,12 @@ const SENT = 0, KEPT = 1;
 describe('a chrono entry that arrives', { skip }, () => {
   let door, review, maxOpenVersions, inTurnOfVersions;
   before(async () => {
-    door = await openPushDoor({ suite: 'q631arrives', spaces: [{ id: S, label: S, folders: [], meta: { suppressEmbeddings: true } }] });
+    door = await openPushDoor({ suite: 'q631arrives', spaces: [{ id: S, label: S, folders: [], meta: { suppressEmbeddings: true } }], monitorCommands: true });
     await initForkFixtures();
     review = await reviewDoors(door, S);
     maxOpenVersions = (await import('../../server/dist/sync/upsert-plan.js')).MAX_FORKS_PER_RECORD;
-    inTurnOfVersions = (await import('../../server/dist/sync/repeated-versions.js')).inTurnOfVersions ?? ((_, act) => act());
+    const versions = await import('../../server/dist/sync/repeated-versions.js');
+    inTurnOfVersions = (spaceId, act) => versions.inTurnOfVersions(spaceId, async takeTurn => { await takeTurn(); return act(); });
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => { await door.wipe(S); await door.setCounter(S, 100); });
@@ -269,15 +270,40 @@ describe('a chrono entry that arrives', { skip }, () => {
     });
   }
 
-  /** Send `docs` while another page has the turn, and run `meanwhile` in that turn once the page of `docs` has read what is open and stored its new entry. */
+  /** Send `docs` while another page has the turn, and run `meanwhile` in that turn once the page of `docs` has read which versions of its entries are open. */
   async function whileAnotherHasTheTurn(docs, meanwhile) {
-    let sent;
-    await inTurnOfVersions(S, async () => {
-      sent = page(...docs, entry('new', { startsAt: OTHER }));
-      await waitFor(async () => await chrono().countDocuments({ _id: 'new' }) === 1, 10_000, 5, undefined, { what: 'the page to store its new entry' });
-      await meanwhile();
-    });
-    await sent;
+    const client = door.mongo.getMongo(), asked = new Set();
+    let read = false, sent;
+    const onStarted = ({ commandName, command, requestId }) => {
+      if (commandName === 'aggregate' && command.aggregate === `${S}_chrono` && command.pipeline.some(step => step.$group?._id === '$forkOf')) asked.add(requestId);
+    };
+    const onSucceeded = ({ requestId }) => { read ||= asked.has(requestId); };
+    client.on('commandStarted', onStarted);
+    client.on('commandSucceeded', onSucceeded);
+    try {
+      await inTurnOfVersions(S, async () => {
+        sent = page(...docs);
+        await waitFor(async () => read, 10_000, 5, undefined, { what: 'the page to read which versions of its entries are open' });
+        await meanwhile();
+      });
+    } finally {
+      client.off('commandStarted', onStarted);
+      client.off('commandSucceeded', onSucceeded);
+    }
+    return sent;
+  }
+
+  /** What `send` is answered while another page has the turn and keeps it. */
+  async function answeredInAnothersTurn(send) {
+    let answer;
+    // The page may spend a quarter of its time on the wait: 2 seconds here. The limit below is only for a page that would wait for ever.
+    await withWriteBound({ holdDeadlineMs: 8_000, writeTimeoutMs: 8_000 }, () => inTurnOfVersions(S, async () => {
+      send().then(got => { answer = got; });
+      await waitFor(async () => answer !== undefined, 20_000, 20, undefined, { what: 'the page to be answered while another one has the turn' });
+    }));
+    // Its place in the row of turns has passed once a later one has run.
+    await inTurnOfVersions(S, async () => {});
+    return answer;
   }
 
   it('the content of an entry is open after a copy replaced it, although another page removed that open version meanwhile', async () => {
@@ -322,33 +348,78 @@ describe('a chrono entry that arrives', { skip }, () => {
       const { deleteChrono } = await import('../../server/dist/brain/chrono.js');
       await withOpen(0, was, ...beside);
       await whileAnotherHasTheTurn([copy(arrives)], async () => { assert.equal(await deleteChrono(S, 'P'), true); });
-      assert.deepEqual((await rows()).map(r => r._id), ['new']);
+      assert.deepEqual(await rows(), []);
     });
   }
 
-  it('a page that waits too long for its turn is answered as one to send again, and does nothing afterwards', async () => {
+  it('copies of an entry that a newer one overtook while their page waits are not set aside', async () => {
+    await whileAnotherHasTheTurn(PAIRS[0].map(copy), () => stored(newer()));
+    assert.deepEqual((await rows()).map(r => [r._id, r.seq]), [['P', SEQ + 1]]);
+  });
+
+  it('a page counts the versions that were opened while it waited', async () => {
+    const [{ pair: [wins] }] = await pairsThatStay();
+    await almostFull(wins);
+    const answer = await whileAnotherHasTheTurn([version(NEW)], () => stored({ ...other('more'), seq: SEQ + 1 }));
+    assert.equal(answer.forkDepthRefused, 1);
+    assert.deepEqual(await open(), beside(maxOpenVersions));
+  });
+
+  it('the text of an entry that was redacted while a page waits to replace it is not in the version the page sets aside', async () => {
+    const { redactLapsedChronoContent } = await import('../../server/dist/brain/chrono-redaction.js');
+    const held = entry('P', { startsAt: '2026-12-24' }, { description: 'what was redacted' });
+    const arriving = await copyBeating('chrono', S, 'P', SEQ, held, 'another title');
+    await stored({ ...held, _contentExpireAt: new Date(0) });
+    await whileAnotherHasTheTurn([arriving], async () => { assert.equal(await redactLapsedChronoContent(S, new Date()), 1); });
+    assert.deepEqual((await rows()).filter(r => r.description === held.description), []);
+  });
+
+  /** What a page brings that waits too long for its turn, by the content that wins against the stored one. */
+  const WAITS_TOO_LONG = {
+    'to replace an entry': (wins) => [copy(wins)],
+    'to replace an entry, with a newer one of it': (wins) => [copy(wins), newer()],
+  };
+  for (const [what, make] of Object.entries(WAITS_TOO_LONG)) {
+    it(`a page that waits too long ${what} is answered as one to send again and has written nothing, and sent again it sets the content aside`, async () => {
+      const [{ pair: [wins, loses] }] = await pairsThatStay();
+      const docs = make(wins);
+      await withOpen(0, loses);
+      const before = await rows();
+      const { code, body } = await answeredInAnothersTurn(() => door.push('/batch-upsert', { chrono: docs }, { spaceId: S }));
+      assert.equal(code, 503, JSON.stringify(body));
+      assert.deepEqual(await rows(), before);
+      await page(...docs);
+      assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, docs.at(-1).startsAt);
+      assert.deepEqual(await open(), [loses]);
+    });
+  }
+
+  it('a page that finds another copy stored while it writes waits for its turn, too, before it sets one of the two aside', async () => {
     const [{ pair: [wins, loses] }] = await pairsThatStay();
-    await withOpen(0, loses);
-    let answer;
-    // The page may spend a quarter of its time on the wait: 2 seconds here. The limit below is only for a page that would wait for ever.
-    await withWriteBound({ holdDeadlineMs: 8_000, writeTimeoutMs: 8_000 }, () => inTurnOfVersions(S, async () => {
-      door.push('/batch-upsert', { chrono: [copy(wins)] }, { spaceId: S }).then(got => { answer = got; });
-      await waitFor(async () => answer !== undefined, 20_000, 20, undefined, { what: 'the page to be answered while another one has the turn' });
-    }));
-    assert.equal(answer.code, 503, JSON.stringify(answer.body));
-    // Its place in the row of turns has passed once a later one has run.
-    await inTurnOfVersions(S, async () => {});
+    const park = parkWrites(Object.getPrototypeOf(door.mongo.col('probe')));
+    try {
+      const { reached, release } = park.arm(`${S}_chrono`, { when: method => method === 'bulkWrite' });
+      const { code, body } = await answeredInAnothersTurn(async () => {
+        const sent = door.push('/batch-upsert', { chrono: [copy(wins)] }, { spaceId: S });
+        await reached;
+        await stored(copy(loses));
+        release();
+        return sent;
+      });
+      assert.equal(code, 503, JSON.stringify(body));
+    } finally { park.restore(); }
     assert.deepEqual((await rows()).map(saysOf), [loses]);
     await page(copy(wins));
     assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
+    assert.deepEqual(await open(), [loses]);
   });
 
   it('an open version that says what the entry says is not removed while another page replaces that entry', async () => {
     const [{ pair: [wins, loses] }] = await pairsThatStay();
     await withOpen(0, loses, version(BEFORE_7[loses]));
     await whileAnotherHasTheTurn([other(0)], async () => {
-      // A page that did not wait for its turn would remove the version here; one that waits lets this time pass.
-      await holdsWithin(async () => (await open()).length === 1, 300, 5);
+      // A page that did not wait for its turn would store its version here and remove the other one; one that waits lets this time pass.
+      await holdsWithin(async () => (await open()).join() === OTHER, 300, 5);
       await chrono().updateOne({ _id: 'P' }, { $set: { startsAt: wins } });
     });
     assert.deepEqual(await open(), [loses, OTHER].sort());
