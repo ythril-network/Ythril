@@ -1,0 +1,53 @@
+/**
+ * The dates a caller states of a chrono entry, read into the standard form before anything is planned or written (Q-631).
+ *
+ * ## What it prevents
+ *
+ * - **An unclear date stored.** `03/04/2026` is two days and a time without its zone is another moment in each country. Text order is time order only
+ *   in the standard form, so a list by date, a filter and `overdue` are wrong for every other text. A write door refuses it, naming the field and
+ *   what to send ({@link statedDates}).
+ * - **An entry nobody can change.** Only what the caller states is judged. An entry stored before 7.0 may hold a date that is not clear, and a new
+ *   title of it is no statement about that date; so this stands at the doors, and never in the checks every planned record passes.
+ *
+ * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`.
+ */
+import { clearDate, unclearDateError } from '../util/clear-date.js';
+import { RequestRefusal } from '../util/errors.js';
+import { DATE_PATHS, dateAt } from './chrono-date-filter.js';
+
+/** The text each turned date was sent as, by the path of the date. */
+export type TurnedDates = Readonly<Record<string, string>>;
+
+/** `entry` with the date at `path`, a field or a part of one, set to `date`. */
+function withDateAt<T extends object>(entry: T, path: string, date: string): T {
+  const [field, part] = path.split('.') as [string, string?];
+  return { ...entry, [field]: part === undefined ? date : { ...(entry as Record<string, object>)[field], [part]: date } };
+}
+
+/**
+ * `entry` with each clear date in the standard form, what the changed ones were sent as (`turned`, absent when none was), and the refusal of the
+ * first one that is not clear (`unclear`), which stays as it is. A date that is absent or `null` is not judged.
+ */
+export function turnDates<T extends object>(entry: T): { entry: T; turned?: TurnedDates; unclear?: string } {
+  const turned: Record<string, string> = {};
+  let unclear: string | null = null;
+  let read = entry;
+  for (const path of DATE_PATHS) {
+    const sent = dateAt(entry, path);
+    if (sent === undefined || sent === null) continue;
+    const { date } = clearDate(sent);
+    if (date === undefined) unclear ??= unclearDateError(path, sent);
+    else if (date !== sent) {
+      turned[path] = String(sent);
+      read = withDateAt(read, path, date);
+    }
+  }
+  return { entry: read, ...(Object.keys(turned).length > 0 ? { turned } : {}), ...(unclear === null ? {} : { unclear }) };
+}
+
+/** `fields` as a door that writes one entry stores them; throws the refusal of the first date that is not clear. */
+export function statedDates<T extends object>(fields: T): T {
+  const { entry, unclear } = turnDates(fields);
+  if (unclear !== undefined) throw new RequestRefusal(unclear);
+  return entry;
+}
