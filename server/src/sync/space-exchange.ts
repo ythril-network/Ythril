@@ -53,7 +53,7 @@ import { RereadSlot, beginFullReread, endFullReread } from './full-reread.js';
 import { REPLICATED_FAMILIES, addCounts, countsOf, familiesNotComplete, zeroCounts, type PayloadKey } from './replicated-families.js';
 import { arrivalStopReason, stopKindIfShutdownBegan } from './arrival-stop.js';
 import { isStoreSide } from '../brain/store-failure.js';
-import { isStoreUnreachable, storeIsNotAnswering } from '../db/store-condition.js';
+import { storeIsNotAnswering } from '../db/store-condition.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { reverseSpaceMap, localToRemote } from './space-map.js';
 import { exchangeVerdicts, mayExchangeNow, enterSpaceTransfer, spaceHold } from './space-exchange-set.js';
@@ -297,7 +297,7 @@ function turnThrowIsOurs(err: unknown, out: Turn, spaceId: string, leg: TurnLeg)
   if (stopKindIfShutdownBegan() === 'closing') { out.interrupted.push(spaceId); return true; }
   if (!isStoreSide(err)) return false;
   out.localFaults.push(`space '${spaceId}' ${leg}: ${arrivalStopReason(err, spaceId)}`);
-  if (leg === 'files' ? isStoreUnreachable(err) : storeIsNotAnswering(err)) out.storeDown = true;
+  if (storeIsNotAnswering(err, { limitCoversOtherWork: leg === 'files' })) out.storeDown = true;
   log.warn(`Sync turn for space '${peerText(spaceId)}': ${arrivalStopReason(err, spaceId)} — this instance's database, not the peer.`);
   return true;
 }

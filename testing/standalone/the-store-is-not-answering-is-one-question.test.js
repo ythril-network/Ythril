@@ -15,6 +15,7 @@
  *
  *  - the predicate: a bound of ours ending the operation, a network error, a server-selection error, and any of those wrapped, are
  *    "not answering"; a plain refusal, a validation failure, a `NotFoundError` and a write concern that can never be met are not;
+ *  - the same for a step whose time limit covers other work too, such as removing files: there a limit that ended is not enough;
  *  - the request-side seed runner (`seedsInRequest`): a plain seed failure is reported and the other seeds are still asked; a seed whose
  *    failure is the store not answering is reported once and RETHROWN after ONE seed, so the request answers it the way its door maps a
  *    store failure;
@@ -73,6 +74,13 @@ describe('storeIsNotAnswering', () => {
     assert.equal(sc.isStoreUnreachable(new StoreTimeout('x')), false, 'isStoreUnreachable now counts a timeout: the walk\'s ping question is gone');
     assert.equal(sc.storeIsNotAnswering?.(new StoreTimeout('x')), true);
     assert.equal(sc.isStoreUnreachable(new MongoNetworkError('x')), true);
+  });
+
+  it('for a step whose time limit covers other work too, only a store that cannot be reached counts', () => {
+    const says = Object.fromEntries(Object.entries({ ...answers, ...refusals })
+      .map(([name, make]) => [name, sc.storeIsNotAnswering(make(), { limitCoversOtherWork: true })]));
+    assert.deepEqual(Object.keys(says).filter(name => says[name]),
+      ['a network error', 'a server-selection error', 'a network error under a wrapper']);
   });
 });
 
