@@ -83,17 +83,27 @@ const counters = () => col<SpaceCounterDoc>(COUNTERS);
 // ── the marker ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How often {@link owePositions} recorded each space since the start. A pass under way when a space owes anew has done rows that are gone by now, and the
- * marker reads the same as before: only this tells the two apart. A crash ends the pass with the count.
+ * How often an act took the rows of each space away since the start: a restore, which puts others there, and a rename, which moves them to another id
+ * and, when it fails, back. A pass over the positions that was under way found no row in a collection that was away, or did rows that are gone by now,
+ * and the marker can read the same as before: only this tells the two apart. A crash ends the pass with the count.
  */
-const timesOwed = new Map<string, number>();
+const timesTaken = new Map<string, number>();
+
+/**
+ * The rows of the space are about to be taken away: a pass over its positions that is under way does not call it ready. Told by the act once it
+ * stands and before it takes the first of them, so a pass that began earlier sees the count change, and one that begins later waits for the act.
+ */
+export function rowsAreTaken(spaceId: string): void {
+  timesTaken.set(spaceId, (timesTaken.get(spaceId) ?? 0) + 1);
+}
 
 /**
  * Record that the space owes `kind` of work, and that it is not ready. A space that already owes `'carry'` keeps it (a carry covers a repair's rows, and never the
- * other way round). Upserts, so a space with no counter document owes too. In-process readiness is forgotten.
+ * other way round). Upserts, so a space with no counter document owes too. In-process readiness is forgotten, and what a pass under way did does not
+ * count any more ({@link rowsAreTaken}).
  */
 export async function owePositions(spaceId: string, kind: PositionsOwed): Promise<void> {
-  timesOwed.set(spaceId, (timesOwed.get(spaceId) ?? 0) + 1);
+  rowsAreTaken(spaceId);
   await counters().updateOne(
     asFilter<SpaceCounterDoc>({ _id: spaceId }),
     [
@@ -281,23 +291,22 @@ async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise
  * that make a space owe (a restore).
  */
 export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillResult> {
-  const times = timesOwed.get(spaceId);
+  const taken = timesTaken.get(spaceId);
   const kind = await positionsOwed(spaceId);
   if (!kind) return { finished: true, changed: 0, stop: false };
   // The collections a rename has moved are missing under this id, and those a restore loads are not whole yet: a pass would record the space ready
   // without the rows it did not find. The job comes back once the act is over; what a renamed space owes has moved with its counter document, so it is
   // found under the new id. An act that asks for its own space does not wait for itself.
-  const waits = (): boolean => spaceActStands(getConfig(), spaceId, { except: spaceActInScope() }) !== null;
-  if (waits()) return { finished: false, changed: 0, stop: false };
+  if (spaceActStands(getConfig(), spaceId, { except: spaceActInScope() }) !== null) return { finished: false, changed: 0, stop: false };
   const result = await backfillSpaceOnce<Unit>({
     step: STEP,
     spaceId,
     units: unitsOf(kind),
     unit: (u) => doUnit(spaceId, kind, u),
     label: unitName,
-    // Asked again: a rename or a restore that began during the pass took collections away before their unit came, and that unit found no row to carry. A
-    // restore can have been abandoned meanwhile, and then the space owes anew what this pass did for the rows before it.
-    markDone: () => !waits() && timesOwed.get(spaceId) === times && recordPositionsReady(spaceId, kind),
+    // An act that began during the pass can be over by now: a unit whose collection was away found no row to carry, and a restore put rows there that no
+    // unit has seen. The space still owes then, under this id or the one it was renamed to, and the job begins again.
+    markDone: () => timesTaken.get(spaceId) === taken && recordPositionsReady(spaceId, kind),
     onFinished: (changed) => log.info(`Space '${peerText(spaceId)}': ${kind === 'carry' ? 'carried' : 'repaired'} the positions of ${changed} row(s); the space takes part in sync again.`),
     when: 'next tick',
   });
