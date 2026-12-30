@@ -25,6 +25,7 @@ import { NEVER_RETURNED_PROJECTION } from './read-projection.js';
 import { writeFilterFor } from './write-precondition.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
+import { turnWrittenDates } from './stated-dates.js';
 import { ABSENT_KEEPS_STORED } from '../sync/incoming-schemas.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, kindOfCollection, ERA_OF_PAIR } from './converted-values.js';
@@ -103,6 +104,7 @@ export async function writeKeptBody(
     // body, and the removal would replicate as a copy without the key, which every other member reads as "keep what you hold".
     else if (parent[f] !== undefined && !ABSENT_KEEPS_STORED.has(f)) $unset[f] = '';
   }
+  if (family === 'chrono') turnWrittenDates($set);
   // The meta and the schema stamp in ONE read (Q-736): the keep is judged with it and stamped from it.
   const write = readMetaForWrite(spaceId);
   // Q-879: the end of the period decides whether the edge carries the cardinality guards (an open-ended one does), so a keep that opens or closes

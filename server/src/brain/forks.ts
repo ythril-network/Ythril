@@ -78,6 +78,7 @@ import type { AuditChange } from '../audit/audit-changes.js';
 import { convertedOpNow, ownedUnitsNow } from '../spaces/schema-stamp.js';
 import { landedEraOf } from './unit-stamp-on-touch.js';
 import { convertedSetOf } from './converted-values.js';
+import { turnedDatesOf } from './stated-dates.js';
 import { CONVERTED } from '../sync/local-only-fields.js';
 
 export { MAX_FORKS_PER_RECORD, ForkRowReadOnly, ForkCapRefusal };
@@ -893,9 +894,10 @@ async function resolveOrphan(
   if (kind !== 'edge') {
     const [at] = await versionsFor(spaceId, [fork._id], { parts: [family] });
     const unsetConverted = '$unset' in converted ? { [CONVERTED]: '' } : {};
+    const dates = kind === 'chrono' ? turnedDatesOf(fork) : {};
     const done = await admitSpaceWrite(spaceId, family, () => withLandingStamp(spaceId, [localRow(at!.version)], ([patch]) => coll.updateOne(
       asFilter<{ _id: string }>({ _id: fork._id, seq: fork.seq }),
-      { $set: { updatedAt: now, ...unitsSet, ...convertedSetOf(converted), ...patch! }, $unset: { forkOf: '', forkAt: '', [RESOLVED_ELSEWHERE]: '', ...unsetConverted } } as never,
+      { $set: { updatedAt: now, ...dates, ...unitsSet, ...convertedSetOf(converted), ...patch! }, $unset: { forkOf: '', forkAt: '', [RESOLVED_ELSEWHERE]: '', ...unsetConverted } } as never,
     ), 'fork.resolve.orphan'));
     if (done.matchedCount === 0) throw new ForkRefusal(409, `${word} fork '${peerText(fork._id)}' changed since it was listed; list again`);
   } else {
