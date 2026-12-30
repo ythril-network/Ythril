@@ -383,16 +383,19 @@ export async function acceptArrivingPage(
     try {
       // The chrono entries that stay the entry while an arriving copy is set aside: its sender may have read past them (Q-631).
       const displaced = new Set(swaps.map(s => s.loserForkId));
-      await offerAgain(spaceId, [...new Set(forks.filter(f => f.key === 'chrono' && !displaced.has(f.doc._id)).map(f => String(f.doc['forkOf'])))]);
+      const versions = forks.filter(f => f.key === 'chrono'), entryOf = (f: { doc: Arrived }): string => String(f.doc['forkOf']);
+      await offerAgain(spaceId, [...new Set(versions.filter(f => !displaced.has(f.doc._id)).map(entryOf))]);
       const forkFailed = await writeForks(forks);
       // The parent swaps, AFTER every fork (Q-324): a swap whose loser fork did not land is not made, so the displaced text is never stored nowhere.
       const refusedSwaps = await landSwaps(spaceId, swaps.filter(s => s.loserForkId === undefined || !forkFailed.has(`${s.key}:${s.loserForkId}`)), results, landed, record, watches, { peer, deliveredBy });
       // A swap the store could not take for a reason of the record (a unique index another record holds, a body moved meanwhile) keeps today's outcome:
       // the arriving copy is kept as a fork under the id ITS body derives, so both texts are stored. Named once per page below.
       if (refusedSwaps.length > 0) await writeForks(refusedSwaps);
-      // From the verdicts and not from what landed, so that a page sent again after a failure here asks again.
+      // From the verdicts and not from what landed, so that a page sent again after a failure here asks again; and from what was set aside, because a copy
+      // that a newer entry overtook is told `skipped` and has left the content it won against as an open version.
       const { docs, verdicts } = results.chrono;
-      await dropRepeatedVersions(spaceId, [...new Set(docs.flatMap((d, i) => (d?.forkOf ?? (verdicts[i] === 'forked' ? d?._id : undefined)) ?? []))]);
+      const brought = docs.flatMap((d, i) => (d?.forkOf ?? (verdicts[i] === 'forked' ? d?._id : undefined)) ?? []);
+      await dropRepeatedVersions(spaceId, [...new Set([...versions.map(entryOf), ...brought])]);
     } finally {
       // Said once for the page, whatever the forks did: what landed is stored, and an operator is told what it carried.
       say();

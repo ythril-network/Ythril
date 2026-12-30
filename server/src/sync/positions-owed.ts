@@ -83,7 +83,10 @@ const counters = () => col<SpaceCounterDoc>(COUNTERS);
 
 // ── the marker ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What a space owes and that it is ready are written in the order they were said: a "ready" still on its way never lands behind what the space owes since. */
+/**
+ * What a space owes and that it is ready are written in the order they were said: a "ready" still on its way does not land behind what the space owes
+ * since, as far as a write that ran out of time is gone when its caller is told (`db/write-bound.ts`).
+ */
 const inOrder = keyedLock();
 
 /**
