@@ -1,14 +1,14 @@
 /**
- * The pull never records bytes it did not deliver, never lets a refused body pass unsaid, and bounds the work of its repair
- * (bundle-48 sweep: findings 1, 3, 7 and 8 of the pre-ship lens pass).
+ * The pull never removes a file because its record is missing, never records bytes as its own that a member authored, never lets a refused
+ * body pass unsaid, and bounds the work of its repair.
  *
  * ## The rule
  *
- *  1. BYTES HELD WITH NO ROW are taken back, not recorded. A file whose record failed in an earlier release was left on disk with
- *     no row (the failure was swallowed); the pull's repair used to INSERT a row for it with this instance as its author and its
- *     deliverer, which hands the derived-description guard (`author == self`) a file a peer authored and reads as authorless the
- *     file the origin may delete. The repair now removes the bytes, and the next cycle delivers the file as a normal arrival: the
- *     row names the PEER as its author and as its deliverer, at no cycle this instance
+ *  1. BYTES HELD WITH NO ROW stay. When a member offers the same content, the member is asked for its record of that one file. The
+ *     record is taken over by the rules every arriving record meets, and the bytes are recorded where they lie: the row names the MEMBER as
+ *     author and deliverer, nothing is fetched, and nothing leaves the disk on the way. A member without a record leaves the file
+ *     as it is, and is not asked again about the same content. An answer nobody can use is no answer: asked again next cycle. Nothing is
+ *     recorded when the file changed, or was deleted, while the member was asked
  *  2. a row that names OTHER bytes than the disk's (`stale_row`) is brought up to date in place, and its author and deliverer are
  *     the ones it had; counted `repaired_stale_row`
  *  3. a pulled body that fails verification (not the hash it declared, longer than its size, or shorter) leaves the stored file
@@ -21,9 +21,9 @@
  *
  * ## Seen red
  *
- * On the base: 1 fails on a row authored and delivered by this instance, 3 on a line that names no space and a counter outcome that
- * does not exist, 4 on one read more per shadowed path, 5 on bytes removed under a failing lookup. 2 and its controls are green on
- * the base (the stale repair never touched the author): they pin what the fix must not change.
+ * Each on the code before its rule: 1 on a file that is gone after one cycle, 3 on a line that names no space and a counter outcome that
+ * did not exist, 4 on one read more per shadowed path, 5 on bytes removed under a failing lookup. 2 and its controls were green (the
+ * stale repair never touched the author): they pin what the rules must not change.
  *
  * Run: YTHRIL_TEST_MONGO_PORT=27219 YTHRIL_TEST_MONGO_CREDS=ythril:ythril-test-pw node --test testing/standalone/a-pull-takes-back-bytes-nothing-names-db.test.js
  * (requires a prior `npm run build:server`)
@@ -70,7 +70,7 @@ const shadow = (p, content) => door.coll(S, 'file_tombstones').insertOne({
   _id: `held-${p}`, spaceId: S, path: p, deletedAt: HELD_AT, positionAt: HELD_AT, rowSeq: 5, contentHash: sha(content), issuer: PEER,
 });
 
-describe('the pull takes back what nothing names, and says what it refuses', { skip }, () => {
+describe('the pull keeps what nothing names, and says what it refuses', { skip }, () => {
   before(async () => {
     door = await openPullDoor({ suite: 'takeback', spaces: [S], files: true, monitorCommands: true, meta: { [S]: { suppressEmbeddings: true } } });
     metrics = await import('../../server/dist/metrics/registry.js');
@@ -82,43 +82,176 @@ describe('the pull takes back what nothing names, and says what it refuses', { s
   beforeEach(async () => { await door.reset(); });
 
   describe('bytes held with no row (rule 1)', () => {
-    const FILES = [['orphan.html', 'bytes of a document whose record failed'], ['orphan.log', 'bytes of a plain file whose record failed']];
+    const FILES = [['orphan.html', 'bytes of a document without a record'], ['orphan.log', 'bytes of a plain file without a record']];
+    const inode = (rel) => fs.statSync(path.join(door.localFilesRoot(S), rel)).ino;
+    const asked = () => door.state.recordRequests.map(q => q.id).sort();
+    const hold = ([rel, content]) => { door.writeLocalFile(S, rel, content); door.seedPeerFile(S, rel, content); };
 
-    it('are taken back, delivered again by the peer, and recorded as the PEER\'s: never as this instance\'s own', async () => {
-      for (const [n, content] of FILES) { door.writeLocalFile(S, n, content); door.seedPeerFile(S, n, content); }
-      const removed = await counted('repaired_missing_row');
+    /** The member's records of `files`, delivered here in an earlier cycle and lost since: no later page brings them again. */
+    async function recordsLost(files) {
+      await door.seedPeerRecords(S, 'filemeta', files.map(([rel, content], i) => build.filemeta(S, rel, i + 1, {
+        author: PEER_AUTHOR, sizeBytes: Buffer.byteLength(content), sha256: sha(content), tags: ['set by the member'],
+      })));
+      door.state.family = door.serveFamily;
+      await door.sync();
+      door.state.family = null;
+      for (const [rel] of files) assert.ok(await rowOf(rel), `fixture: the member's record of ${rel} never arrived`);
+      await door.coll(S, 'files').deleteMany({ _id: { $in: files.map(([rel]) => rel) } });
+    }
+
+    it('are recorded where they lie with the member\'s record: its author, its deliverer, its tags, nothing fetched and nothing removed', async () => {
+      await recordsLost(FILES);
+      FILES.forEach(hold);
+      const files = FILES.map(([n]) => inode(n));
+      const repaired = await counted('repaired_missing_row');
+      await door.sync();
       const wrong = [];
-      let cycles = 0;
-      for (; cycles < CYCLES; cycles++) {
-        await door.sync();
-        for (const [n] of FILES) {
-          const row = await rowOf(n);
-          if (row && row.author?.instanceId === door.instanceId) wrong.push(`${n}: after cycle ${cycles + 1} the row is authored by this instance (${JSON.stringify(row.author)})`);
-          if (row && row.deliveredBy === door.instanceId) wrong.push(`${n}: after cycle ${cycles + 1} the row is delivered by this instance`);
-        }
-        if ((await Promise.all(FILES.map(([n]) => rowOf(n)))).every(Boolean)) { cycles++; break; }
-      }
-      for (const [n, content] of FILES) {
+      for (const [i, [n, content]] of FILES.entries()) {
+        if (!onDisk(n)) { wrong.push(`${n}: the file is gone`); continue; }
+        if (inode(n) !== files[i]) wrong.push(`${n}: another file stands there`);
         const row = await rowOf(n);
-        if (!row) { wrong.push(`${n}: still no row after ${cycles} cycles`); continue; }
-        if (row.author?.instanceId !== PEER) wrong.push(`${n}: author is ${JSON.stringify(row.author)}, want the peer ${PEER}`);
+        if (!row) { wrong.push(`${n}: no record`); continue; }
+        if (row.author?.instanceId !== PEER) wrong.push(`${n}: author is ${JSON.stringify(row.author)}, want the member ${PEER}`);
         if (row.deliveredBy !== PEER) wrong.push(`${n}: deliveredBy is ${JSON.stringify(row.deliveredBy)}, want ${PEER}`);
-        if (row.sha256 !== sha(content)) wrong.push(`${n}: the row names other bytes (${row.sha256})`);
-        if (!onDisk(n) || readLocal(n) !== content) wrong.push(`${n}: the bytes are not on disk as the peer holds them`);
+        if (row.sha256 !== sha(content) || row.sizeBytes !== Buffer.byteLength(content)) wrong.push(`${n}: the row names other bytes (${row.sha256}, ${row.sizeBytes})`);
+        if (row.tags?.[0] !== 'set by the member') wrong.push(`${n}: the record is not the member's (tags ${JSON.stringify(row.tags)})`);
+        if (row.embeddingStatus === undefined) wrong.push(`${n}: the file was never offered to the processing`);
+        if (row.syncBase?.[PEER] !== sha(content)) wrong.push(`${n}: the version both sides hold is not remembered (${JSON.stringify(row.syncBase)})`);
       }
       assert.deepEqual(wrong, [], 'what the pull did with bytes nothing named');
-      assert.deepEqual(downloaded(), FILES.map(([n]) => n).sort(), 'the bytes were not delivered again: they were recorded as they lay');
-      assert.equal(await counted('repaired_missing_row') - removed, FILES.length, 'each take-back is counted once, under the outcome the docs name');
+      assert.deepEqual(downloaded(), [], 'the bytes were fetched although they lie here');
+      assert.deepEqual(asked(), FILES.map(([n]) => n).sort(), 'the member was not asked once for each file');
+      assert.equal(await counted('repaired_missing_row') - repaired, FILES.length, 'each completed file is counted once, under the outcome the docs name');
+      await door.sync();
+      assert.equal(asked().length, FILES.length, 'a completed file was asked about again');
     });
 
-    it('a file the pull delivered itself is not touched: control, recorded once with its deliverer and no take-back', async () => {
+    it('stay as they are when the member has no record either, and are asked about once for the same content', async () => {
+      FILES.forEach(hold);
+      const files = FILES.map(([n]) => inode(n));
+      const repaired = await counted('repaired_missing_row');
+      for (let cycle = 1; cycle <= CYCLES; cycle++) {
+        await door.sync();
+        for (const [i, [n]] of FILES.entries()) {
+          assert.ok(onDisk(n), `cycle ${cycle}: ${n} was removed because no record names it`);
+          assert.equal(inode(n), files[i], `cycle ${cycle}: another file stands at ${n}`);
+          assert.equal(await rowOf(n), null, `cycle ${cycle}: ${n} was recorded although nobody says who made it`);
+        }
+      }
+      assert.deepEqual(asked(), FILES.map(([n]) => n).sort(), 'the same question was asked again in a later cycle');
+      assert.deepEqual(downloaded(), []);
+      assert.equal(await counted('repaired_missing_row'), repaired, 'a file that stayed as it was is counted as repaired');
+
+      const [[changed]] = FILES;
+      hold([changed, 'the same new content on both sides']);
+      await door.sync();
+      assert.equal(asked().filter(n => n === changed).length, 2, 'other content is a new question');
+    });
+
+    it('without a record at the member do not hold up the others: more of them than a cycle repairs, and the one with a record is completed in the second cycle', async () => {
+      const LAST = ['z-last.html', 'the file the member has a record of'];
+      await recordsLost([LAST]);
+      const many = Array.from({ length: repairCap + 5 }, (_, i) => [`many/f${String(i).padStart(4, '0')}.log`, `file ${i}`]);
+      [...many, LAST].forEach(hold);
+      await door.sync();
+      await door.sync();
+      assert.equal((await rowOf(LAST[0]))?.sha256, sha(LAST[1]), 'the file behind them was not completed');
+      assert.deepEqual(asked(), [...many, LAST].map(([n]) => n).sort(), 'every file is asked about once');
+      assert.equal(many.filter(([n]) => !onDisk(n)).length, 0, 'files without a record were removed');
+    });
+
+    const NO_ANSWER = {
+      'an error': (_req, res) => { res.status(500).json({ error: 'scripted' }); },
+      'a text that is no record': (_req, res) => { res.type('text/html').send('<html>a page of a proxy</html>'); },
+      'the record of another file': (_req, res) => { res.json(build.filemeta(S, 'another.html', 1, { author: PEER_AUTHOR })); },
+      'a list': (req, res) => { res.json([build.filemeta(S, req.params.id, 1, { author: PEER_AUTHOR })]); },
+      'nothing, and the connection ends': (_req, res) => { res.destroy(); },
+    };
+    for (const [what, answer] of Object.entries(NO_ANSWER)) {
+      it(`stay when the member answers ${what}, and are completed when it answers with the record in a later cycle`, async () => {
+        const [file] = FILES;
+        await recordsLost([file]);
+        hold(file);
+        const before = inode(file[0]);
+        door.state.record = answer;
+        for (const cycle of [1, 2]) {
+          await door.sync();
+          assert.ok(onDisk(file[0]), `cycle ${cycle}: the file was removed`);
+          assert.equal(await door.coll(S, 'files').countDocuments({}), 0, `cycle ${cycle}: something was recorded from an answer that is none`);
+          assert.equal(asked().length, cycle, `cycle ${cycle}: the member was asked ${asked().length} times in all`);
+        }
+        door.state.record = null;
+        await door.sync();
+        assert.equal((await rowOf(file[0]))?.sha256, sha(file[1]), 'the file was not completed');
+        assert.equal(inode(file[0]), before);
+      });
+    }
+
+    it('that change while the member is asked are not recorded under the content they had', async () => {
+      const [file] = FILES;
+      const NOW = 'what somebody saved in the meantime';
+      await recordsLost([file]);
+      hold(file);
+      const record = await door.mongo.col(`${door.peerSide(S)}_files`).findOne({ _id: file[0] });
+      door.state.record = (_req, res) => { door.writeLocalFile(S, file[0], NOW); res.json(record); };
+      await door.sync();
+      assert.ok(asked().length > 0, 'the member was never asked, so nothing changed meanwhile');
+      assert.equal(readLocal(file[0]), NOW, 'the new content is not on the disk');
+      assert.notEqual((await rowOf(file[0]))?.sha256, sha(file[1]), 'the record names the content the file had before');
+      door.state.record = null;
+      await door.sync();
+      assert.equal(readLocal(file[0]), NOW, 'the new content was replaced');
+    });
+
+    it('that are deleted while the member is asked get no record', async () => {
+      const [file] = FILES;
+      await recordsLost([file]);
+      hold(file);
+      const record = await door.mongo.col(`${door.peerSide(S)}_files`).findOne({ _id: file[0] });
+      door.state.record = async (_req, res) => { await shadow(file[0], file[1]); res.json(record); };
+      const repaired = await counted('repaired_missing_row');
+      await door.sync();
+      assert.ok(asked().length > 0, 'the member was never asked, so nothing was deleted meanwhile');
+      assert.equal(await rowOf(file[0]), null, 'a deleted file has a live record again');
+      assert.equal(await counted('repaired_missing_row'), repaired, 'a deleted file is counted as completed');
+    });
+
+    it('that replaced a file of this instance stay when their record fails, also when the row went away meanwhile', async () => {
+      const AGREED = 'the version both held';
+      const THEIRS = 'the version the member changed it to';
+      const P = 'replaced.html';
+      door.writeLocalFile(S, P, AGREED);
+      door.seedPeerFile(S, P, THEIRS);
+      await door.coll(S, 'files').insertOne(build.filemeta(S, P, 3, {
+        author: PEER_AUTHOR, deliveredBy: PEER, sizeBytes: Buffer.byteLength(AGREED), sha256: sha(AGREED), syncBase: { [PEER]: sha(AGREED) },
+      }));
+      await door.failRecordWrite(S, sha(THEIRS));
+      door.state.fileDownload = async () => { await door.coll(S, 'files').deleteOne({ _id: P }); return false; };
+      await door.sync();
+      assert.deepEqual(downloaded(), [P], 'fixture: the member\'s version was never fetched');
+      assert.equal(await rowOf(P), null, 'fixture: the record of the new version was written');
+      assert.ok(onDisk(P), 'the only copy here was removed because its record failed');
+      assert.equal(readLocal(P), THEIRS);
+    });
+
+    it('control: a member\'s deletion of a path this instance has no record of removes nothing', async () => {
+      const [file] = FILES;
+      door.writeLocalFile(S, ...file);
+      await door.seedPeerFileTombstones(S, [{ _id: `gone-${file[0]}`, spaceId: S, path: file[0], deletedAt: HELD_AT, positionAt: HELD_AT, rowSeq: 5, contentHash: sha(file[1]), issuer: PEER }]);
+      await door.sync();
+      await door.sync();
+      assert.ok(door.state.fileTombstoneRequests.length > 0, 'fixture: the deletion was never read');
+      assert.equal(readLocal(file[0]), file[1]);
+    });
+
+    it('a file the pull delivered itself is not touched: control, recorded once with its deliverer and no repair', async () => {
       door.seedPeerFile(S, 'fresh.html', 'a file only the peer holds');
       const removed = await counted('repaired_missing_row');
       await door.sync();
       const row = await rowOf('fresh.html');
       assert.equal(row?.deliveredBy, PEER);
       assert.equal(row?.author?.instanceId, PEER);
-      assert.equal(await counted('repaired_missing_row'), removed, 'a file that was never held was counted as taken back');
+      assert.equal(await counted('repaired_missing_row'), removed, 'a file that was never held was counted as completed');
     });
   });
 
@@ -274,16 +407,22 @@ describe('the pull takes back what nothing names, and says what it refuses', { s
     const NFD = NFC.normalize('NFD');
     const names = () => fs.readdirSync(door.localFilesRoot(S)).filter(n => n.normalize('NFC') === NFC);
 
-    it('bytes held under the NFD name with no row are taken back from where they are, and the file arrives once', async () => {
+    it('bytes held under the NFD name with no row are recorded under the key and stay under the name they have', async () => {
       assert.notEqual(NFD, NFC, 'the fixture name has no decomposed form');
-      const content = 'bytes under a decomposed name whose record failed';
+      const content = 'bytes under a decomposed name without a record';
+      await door.seedPeerRecords(S, 'filemeta', [build.filemeta(S, NFC, 1, { author: PEER_AUTHOR, sizeBytes: Buffer.byteLength(content), sha256: sha(content) })]);
+      door.state.family = door.serveFamily;
+      await door.sync();
+      door.state.family = null;
+      const { deletedCount } = await door.coll(S, 'files').deleteOne({ _id: NFC });
+      assert.equal(deletedCount, 1, 'fixture: the member\'s record never arrived');
       door.writeLocalFile(S, NFD, content);
       door.seedPeerFile(S, NFC, content);
-      const removed = await counted('repaired_missing_row');
-      for (let c = 0; c < CYCLES && !(await rowOf(NFC)); c++) await door.sync();
-      assert.ok(await rowOf(NFC), 'the file never arrived with a row');
-      assert.deepEqual(names(), [NFC], 'the decomposed bytes were left beside the delivered file: the take-back looked at the NFC key');
-      assert.equal(await counted('repaired_missing_row') - removed, 1);
+      const repaired = await counted('repaired_missing_row');
+      await door.sync();
+      assert.deepEqual(names(), [NFD], 'the one file is gone, or lies here under a second spelling');
+      assert.equal((await rowOf(NFC))?.sha256, sha(content), 'no record under the key names the bytes');
+      assert.equal(await counted('repaired_missing_row') - repaired, 1);
     });
 
     it('a change the peer alone made replaces the NFD file in place: no conflict copy and no second spelling', async () => {
