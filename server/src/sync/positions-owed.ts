@@ -47,13 +47,14 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import type { SpaceCounterDoc } from '../config/types.js';
 import { configuredSpaceIds } from '../spaces/space-lookup.js';
 import { POSITION_WORK_INDEXES, buildSpaceIndex, spaceIndexUnit, type SpaceIndex } from '../spaces/space-indexes.js';
-import { spaceActStands } from '../spaces/space-act-runner.js';
+import { spaceActsRegisteredOn, spaceActStands } from '../spaces/space-act-runner.js';
 import { spaceActInScope } from '../spaces/space-act-scope.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { tieThenRange } from '../util/seq-keyset.js';
 import { repairPoisonedCounter } from '../util/version-stamp.js';
 import { backfillSpaceOnce, type SpaceBackfillResult } from '../util/space-backfill-pass.js';
 import { intervalJob } from '../util/interval-job.js';
+import { keyedLock } from '../util/keyed-lock.js';
 import { log, peerText } from '../util/log.js';
 import { positionsBuildingSpaces, positionsCarryUnpositionedTotal } from '../metrics/registry.js';
 import { carryScanCursors } from '../brain/scan-cursor.js';
@@ -82,36 +83,22 @@ const counters = () => col<SpaceCounterDoc>(COUNTERS);
 
 // ── the marker ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * How often an act took the rows of each space away since the start: a restore, which puts others there, and a rename, which moves them to another id
- * and, when it fails, back. A pass over the positions that was under way found no row in a collection that was away, or did rows that are gone by now,
- * and the marker can read the same as before: only this tells the two apart. A crash ends the pass with the count.
- */
-const timesTaken = new Map<string, number>();
-
-/**
- * The rows of the space are about to be taken away: a pass over its positions that is under way does not call it ready. Told by the act once it
- * stands and before it takes the first of them, so a pass that began earlier sees the count change, and one that begins later waits for the act.
- */
-export function rowsAreTaken(spaceId: string): void {
-  timesTaken.set(spaceId, (timesTaken.get(spaceId) ?? 0) + 1);
-}
+/** What a space owes and that it is ready are written in the order they were said: a "ready" still on its way never lands behind what the space owes since. */
+const inOrder = keyedLock();
 
 /**
  * Record that the space owes `kind` of work, and that it is not ready. A space that already owes `'carry'` keeps it (a carry covers a repair's rows, and never the
- * other way round). Upserts, so a space with no counter document owes too. In-process readiness is forgotten, and what a pass under way did does not
- * count any more ({@link rowsAreTaken}).
+ * other way round). Upserts, so a space with no counter document owes too. In-process readiness is forgotten.
  */
 export async function owePositions(spaceId: string, kind: PositionsOwed): Promise<void> {
-  rowsAreTaken(spaceId);
-  await counters().updateOne(
+  await inOrder.run(spaceId, () => counters().updateOne(
     asFilter<SpaceCounterDoc>({ _id: spaceId }),
     [
       { $set: { positionsOwed: { $cond: [{ $eq: ['$positionsOwed', 'carry'] }, 'carry', kind] } } },
       { $unset: 'positionsReadyAt' },
     ] as unknown as ReturnType<typeof asUpdate<SpaceCounterDoc>>,
     { upsert: true },
-  );
+  ));
   forgetPositionsReady(spaceId);
 }
 
@@ -121,13 +108,13 @@ export async function owePositions(spaceId: string, kind: PositionsOwed): Promis
  * ran is not erased by the carry's ending. Answers whether it landed.
  */
 export async function recordPositionsReady(spaceId: string, kind?: PositionsOwed): Promise<boolean> {
-  const r = await counters().updateOne(
+  const r = await inOrder.run(spaceId, () => counters().updateOne(
     asFilter<SpaceCounterDoc>({ _id: spaceId, ...(kind ? { positionsOwed: kind } : {}) }),
     [
       { $set: { seqSeenBy6: '$seq', positionsReadyAt: new Date().toISOString() } },
       { $unset: 'positionsOwed' },
     ] as unknown as ReturnType<typeof asUpdate<SpaceCounterDoc>>,
-  );
+  ));
   forgetPositionsReady(spaceId);
   return r.modifiedCount > 0;
 }
@@ -291,7 +278,7 @@ async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise
  * that make a space owe (a restore).
  */
 export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillResult> {
-  const taken = timesTaken.get(spaceId);
+  const acts = spaceActsRegisteredOn(spaceId);
   const kind = await positionsOwed(spaceId);
   if (!kind) return { finished: true, changed: 0, stop: false };
   // The collections a rename has moved are missing under this id, and those a restore loads are not whole yet: a pass would record the space ready
@@ -304,9 +291,9 @@ export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillR
     units: unitsOf(kind),
     unit: (u) => doUnit(spaceId, kind, u),
     label: unitName,
-    // An act that began during the pass can be over by now: a unit whose collection was away found no row to carry, and a restore put rows there that no
-    // unit has seen. The space still owes then, under this id or the one it was renamed to, and the job begins again.
-    markDone: () => timesTaken.get(spaceId) === taken && recordPositionsReady(spaceId, kind),
+    // Not ready where an act began during the pass, also one that is over by now: a unit whose collection a rename had moved found no row to carry, a restore
+    // put rows there that no unit has seen, and a move to another database has copied rows that had no position yet. The space owes on, and the job begins again.
+    markDone: () => spaceActsRegisteredOn(spaceId) === acts && recordPositionsReady(spaceId, kind),
     onFinished: (changed) => log.info(`Space '${peerText(spaceId)}': ${kind === 'carry' ? 'carried' : 'repaired'} the positions of ${changed} row(s); the space takes part in sync again.`),
     when: 'next tick',
   });

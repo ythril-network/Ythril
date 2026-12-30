@@ -279,6 +279,16 @@ export { actEntryView, type ActEntryView } from './space-act-contract.js';
 
 let closed = false;
 
+/** How many acts were registered on each space since the start. */
+const registeredOn = new Map<string, number>();
+
+/**
+ * How many acts were registered on the space since the start: another number at the end of a work than at its beginning says that an act began meanwhile,
+ * also one that is over by then and has left no entry. Every act counts, because every act comes through {@link registerSpaceAct}; one that stood
+ * before the work began is {@link spaceActStands}'s to say. A crash ends the work with the count.
+ */
+export const spaceActsRegisteredOn = (localId: string): number => registeredOn.get(localId) ?? 0;
+
 /**
  * Register `req` on `cfg` — the config the caller saves in its ONE write — or join the standing entry with the same key, appending
  * `req.round` to it. THROWS {@link SpaceActsClosedError} once shutdown closed the runner.
@@ -313,6 +323,7 @@ export function registerSpaceAct(cfg: Config, req: SpaceActRequest, now: number)
     ...(shape.spoolId ? { spoolId: shape.spoolId } : {}),
   };
   list.push(entry);
+  registeredOn.set(req.localId, spaceActsRegisteredOn(req.localId) + 1);
   abortTransfersOf(req.localId);
   hooks.afterRegister?.(entry);
   return { entry, joined: false };
