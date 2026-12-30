@@ -207,6 +207,12 @@ export function literalForTemporal(s: string): LiteralTerm {
   return kind === null ? plain(s) : typed(s, xsd(kind));
 }
 
+/** Is `l` a well-formed temporal literal: is its datatype the one its text has ({@link temporalKind})? */
+export function isTemporalLiteral(l: LiteralTerm): boolean {
+  const kind = temporalKind(l.value);
+  return kind !== null && l.datatype === xsd(kind);
+}
+
 /** The decimal lexical form of a finite number: no exponent, `-0` as `0`. Throws for NaN and the infinities (no decimal exists for them). */
 export function decimalLexical(n: number): string {
   if (!Number.isFinite(n)) throw new RangeError(`${String(n)} has no decimal form`);

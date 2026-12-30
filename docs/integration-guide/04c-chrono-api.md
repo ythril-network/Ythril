@@ -204,7 +204,7 @@ A date you compare `startsAt`, `endsAt` or `recurrence.until` with may be writte
 
 #### Entries with an unclear date
 
-An entry stored before 7.0 can hold a date with no clear meaning. The date stays as it was written, and a filter and a sort
+An entry stored before 7.0 or by an RDF import can hold a date with no clear meaning. The date stays as it was written, and a filter and a sort
 compare it as text. An entry whose due moment (`endsAt`, or `startsAt` without one) is such a date is never `overdue`: it keeps
 its stored status, in the rows and in a `status` you filter on with `deriveStatus`.
 

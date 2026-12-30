@@ -261,7 +261,7 @@ export const PAGE_DECORATION_SCHEMA: Readonly<Record<string, { type: 'boolean'; 
   unclearDates: {
     type: 'boolean',
     default: false,
-    description: 'CHRONO ONLY. Only the entries that hold a date with no clear meaning, such as `03/04/2026` or a time without its zone, stored before 7.0. An entry whose due moment is one of those is never `overdue`, and a filter and a sort compare such a date as text. Every row that holds one names it in `unclearDates` (`startsAt`, `endsAt`, `recurrence.until`), also when this is not sent; send the date again in a clear form to correct it. An unresolved version of an entry is left out, since it cannot be edited. Refused on any other collection.',
+    description: 'CHRONO ONLY. Only the entries that hold a date with no clear meaning, such as `03/04/2026` or a time without its zone, stored before 7.0 or by an RDF import. An entry whose due moment is one of those is never `overdue`, and a filter and a sort compare such a date as text. Every row that holds one names it in `unclearDates` (`startsAt`, `endsAt`, `recurrence.until`), also when this is not sent; send the date again in a clear form to correct it. An unresolved version of an entry is left out, since it cannot be edited. Refused on any other collection.',
   },
   includeDiagnostics: {
     type: 'boolean',

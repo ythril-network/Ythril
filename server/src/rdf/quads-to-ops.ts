@@ -38,7 +38,7 @@ import { companionOf, type SpaceMeta } from '@ythril-network/schema';
 import { convergedProperties, distinctObjects, markOf, readMarked, readUnmarked, shapeOfValue, type MarkedEntry, type MarkedTypeSchema, type MarkReaders } from './marked-statements.js';
 import { isRefKind, type RefKind } from '../config/types-knowledge.js';
 import { IMPORT_REASONS, NOT_TAKEN, reasonOutcome, type ImportMode, type ImportReasonCode, type NotTakenCode } from './import-reasons.js';
-import { CDT_UCUM, stdIri, temporalKind, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
+import { CDT_UCUM, isTemporalLiteral, stdIri, type BlankTerm, type IriTerm, type LiteralTerm, type Quad, type Term } from './literals.js';
 import type { RecordKind, TermOwner } from './term-iri.js';
 import { namersOfProperty } from './property-home.js';
 import { recordOfAddress, termOfIri, type AddressNames } from './term-reverse.js';
@@ -49,6 +49,7 @@ import { MAX_SOURCE_ADDRESSES, OWL_SAME_AS, storedSourceAddresses, unionOfAddres
 import { readSourceAddresses } from './source-address-statements.js';
 import { declaredTypeOf, typeSchemaOf } from './literals.js';
 import { localPart } from './schema-from-rdf-drafts.js';
+import { readChronoDate } from './chrono-dates.js';
 import { RDF_TYPE, RDF_REIFIES, RDF_SUBJECT, RDF_PREDICATE, RDF_OBJECT, isEdgeObject, termKey, tripletKey } from './triplet-keys.js';
 
 // The triplet keys moved to `triplet-keys.ts` (this file is frozen by the size ratchet); the names the translator's callers know stay here.
@@ -203,7 +204,7 @@ const COMMON_FIELDS: Readonly<Record<string, FieldSpec>> = {
   [std('schema', 'description')]: { field: 'description', target: 'string' },
 };
 /** Per kind, the predicates the record form writes for a writable field, and what the field holds. */
-const FIELDS: Readonly<Record<OpKind, Readonly<Record<string, FieldSpec>>>> = Object.freeze({
+export const FIELDS: Readonly<Record<OpKind, Readonly<Record<string, FieldSpec>>>> = Object.freeze({
   entity: { ...COMMON_FIELDS, [std('rdfs', 'label')]: { field: 'name', target: 'string' } },
   fact: { ...COMMON_FIELDS, [std('schema', 'text')]: { field: 'fact', target: 'string' } },
   chrono: {
@@ -256,21 +257,15 @@ const INTEGER_TYPES = new Set([
   'integer', 'nonNegativeInteger', 'positiveInteger', 'nonPositiveInteger', 'negativeInteger', 'long', 'int', 'short', 'byte',
   'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte',
 ].map(XSD));
-const TEMPORAL_TYPES: Readonly<Record<string, 'date' | 'dateTime' | 'dateTimeStamp'>> = Object.freeze({
-  [XSD('date')]: 'date', [XSD('dateTime')]: 'dateTime', [XSD('dateTimeStamp')]: 'dateTimeStamp',
-});
 const STRING_TYPE = XSD('string');
 const BOOLEAN_TYPE = XSD('boolean');
 const DECIMAL_LEXICAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const INTEGER_LEXICAL = /^[+-]?\d+$/;
 
-type Read = { ok: true; value: PropertyValue } | { ok: false; code: ImportReasonCode; lexical?: string };
+/** `unclear`: a date that is not clear, which is taken as it is stated and named (`date-not-clear`). */
+type Read = { ok: true; value: PropertyValue; unclear?: boolean } | { ok: false; code: ImportReasonCode; lexical?: string };
 
 const isPlain = (l: LiteralTerm): boolean => l.datatype === undefined || l.datatype === STRING_TYPE;
-const temporalOf = (l: LiteralTerm): boolean => {
-  const kind = l.datatype === undefined ? undefined : TEMPORAL_TYPES[l.datatype];
-  return kind !== undefined && temporalKind(l.value) === kind;
-};
 function numberOf(l: LiteralTerm, integer: boolean): number | null {
   if (l.datatype === undefined) return null;
   const isInteger = INTEGER_TYPES.has(l.datatype);
@@ -293,7 +288,7 @@ export function literalCategory(object: Term): LiteralCategory {
   if (object.kind !== 'literal') return 'node';
   if (object.language !== undefined) return 'string';
   if (object.datatype === CDT_UCUM) return 'quantity';
-  if (temporalOf(object)) return 'date';
+  if (isTemporalLiteral(object)) return 'date';
   if (isPlain(object)) return 'string';
   if (object.datatype === BOOLEAN_TYPE) {
     const v = object.value.trim();
@@ -310,8 +305,11 @@ function readLiteral(object: Term, target: Target): Read {
   const refused: Read = { ok: false, code: 'datatype-refused', lexical: object.value };
   switch (target) {
     case 'string': return { ok: true, value: object.value };
-    case 'temporal': return isPlain(object) || temporalOf(object) ? { ok: true, value: object.value } : { ok: false, code: 'datatype-refused' };
-    case 'date': return temporalOf(object) ? { ok: true, value: object.value } : refused;
+    case 'temporal': {
+      const date = readChronoDate(object);
+      return date === null ? { ok: false, code: 'datatype-refused' } : { ok: true, value: date.text, unclear: !date.clear };
+    }
+    case 'date': return isTemporalLiteral(object) ? { ok: true, value: object.value } : refused;
     case 'number': case 'integer': {
       const n = numberOf(object, target === 'integer');
       return n === null ? refused : { ok: true, value: n };
@@ -518,7 +516,11 @@ function readValues(L: Ledger, quads: readonly Quad[], target: Target, multi: bo
   const values: PropertyValue[] = [];
   for (const q of quads) {
     const read = readLiteral(q.object, target);
-    if (read.ok) { L.take(q); values.push(read.value); continue; }
+    if (read.ok) {
+      if (read.unclear === true) L.reason('date-not-clear', [q], true); else L.take(q);
+      values.push(read.value);
+      continue;
+    }
     const kept = L.reason(read.code, [q], keepable && read.lexical !== undefined);
     if (kept && read.lexical !== undefined) values.push(read.lexical);
   }

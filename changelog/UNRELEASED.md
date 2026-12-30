@@ -150,6 +150,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** config key `sparql.maxIndexRowsRead` (default 20 times `sparql.maxRecordsRead`) bounds the index statements one query reads (`413 sparql_too_much_read`).
 - **RDF:** a personal view can be a SPARQL CONSTRUCT (`sparql: { query }`): the export, SPARQL and `/ld/@<name>/` read its statements over what you read (at most 50 000); other doors answer `409 view_is_construct`.
 - **RDF:** the statements a SPARQL Update removes and inserts become record writes by the import's rules, or are refused with a named reason (`server-owned-removed`, `edge-ends-change`, `not-writable-here`, …).
+- **RDF:** an import and a SPARQL Update store a clear date of a chrono entry in one form; of an unclear one an import keeps the text and names it, an Update is refused (`date-not-clear`). A removal finds a date in any spelling.
 - **RDF:** SPARQL 1.1 Update on one space: `POST /api/brain/spaces/:spaceId/sparql/update` and MCP `sparql_update` (`knowledge: write`), by every door's write rules, whole or not at all ([SPARQL Update](docs/integration-guide/04j-sparql-api.md#sparql-update)).
 - **RDF:** an Update names a refused statement (`422 sparql_update_refused`), refuses to delete an entity still named (`409 sparql_update_referenced`), and retries a lost race up to 3 times (`409 sparql_update_conflict`).
 - **RDF:** in an Update a removal no record holds is a no-op, and the answer's `statements` count what was taken, a no-op or not taken (`reasons` and `notTaken` name them).

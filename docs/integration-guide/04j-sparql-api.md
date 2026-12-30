@@ -257,6 +257,12 @@ names every stored edge of that relationship in the reason's `records`.
 Removing an edge's asserted triple (`<from> <label> <to>`) is refused (`edge-ends-change`): an edge is deleted by deleting its record
 (`DELETE WHERE { <edge address> ?p ?o }`).
 
+**A date of a chrono entry** (`schema:startDate`, `schema:endDate`, `ythril:recurrenceUntil`) is stored in one form: a day as `2026-12-24`, a
+time as its moment in UTC, `2026-12-24T09:00:00.000Z`. An inserted date with one clear meaning is turned into it. A removal finds the stored
+date by any literal of the same day or moment, so the literal you once inserted (`"2026-12-24T10:00:00+01:00"^^xsd:dateTimeStamp`) still
+removes it. An inserted date without one clear meaning (a time without a zone, `03/04/2026`) refuses the Update in every validation mode, with
+the rule `date-not-clear`. A `WHERE` pattern compares with the stored form.
+
 **The answer** (`200`): `inserted`, `converged` and `deleted`, each counted by kind (`entity`, `fact`, `chrono`, `edge`); `recordsChanged`;
 `attempts`; `ids`, the ids of the records it inserted, by kind; `statements`, the statements of the Update by what became of them: `taken`
 (part of a write; `removed` and `inserted` count only these), `noops` (a removal no record holds, an insert a record already holds, an insert of a type a record already has by its sub-type) and
