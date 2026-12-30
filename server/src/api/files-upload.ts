@@ -31,7 +31,7 @@ import {
 import { StoredFileUnreadable } from '../files/stored-bytes.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
-import { QuotaError, storageWarning } from '../quota/quota.js';
+import { QuotaError } from '../quota/quota.js';
 import { notePushedFile } from '../sync/waits-for-room.js';
 import type { RoomHold } from '../quota/room-ledger.js';
 import { withHeldRoom, withRoom } from '../quota/space-room.js';
@@ -448,8 +448,7 @@ export function registerUploadRoute(router: Router): void {
         const embeddingStatusForResponse = stored.embeddingStatus;
         const resolvedFormat = stored.resolvedFormat;
 
-        const response: { path: string; sha256: string; storageWarning?: boolean; embeddingStatus?: string } = { path: filePath, sha256 };
-        if (await storageWarning('files')) response.storageWarning = true;
+        const response: { path: string; sha256: string; embeddingStatus?: string } = { path: filePath, sha256 };
         if (embeddingStatusForResponse !== undefined) response.embeddingStatus = embeddingStatusForResponse;
         // Return 202 Accepted for document uploads so the HTTP client gets an
         // immediate response before the background embedding worker completes.

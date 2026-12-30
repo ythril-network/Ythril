@@ -34,24 +34,44 @@ worth querying. A space's `actPending` (here and on MCP `list_spaces`) is the ac
       "builtIn": true,
       "description": "Default workspace space.",
       "counts": { "facts": 42, "entities": 10, "edges": 5, "chrono": 3 },
-      "usageGiB": 0.05
+      "maxGiB": 2,
+      "usageGiB": 0.05,
+      "usageFilesGiB": 0.02, "usageUploadsGiB": 0, "usageRecordsGiB": 0.03, "usagePendingGiB": 0
     }
   ],
   "docExtractionCeiling": "auto",
   "storage": {
-    "usageGiB": { "files": 0.02, "brain": 0.03, "total": 0.05 },
+    "usageGiB": { "files": 0.02, "brain": 0.04, "total": 0.06 },
     "limits": { "totalLimitGiB": 200, "warnAtPercent": 80 }
   }
 }
 ```
 
-> **Note:** `counts` fields are only present when `?counts=true` is passed. **A space whose count failed in the database has no `counts` key and is named in `countsIncomplete`**, a top-level array beside `spaces` (absent when every count succeeded): it is never an empty space, the listing still answers `200` with the other spaces counted, and the failure is logged. MCP `list_spaces` answers the same, `countsIncomplete` beside `spaces` in its structured answer (its text half stays the bare array, where the failed space has no `counts` either); it used to answer zeros for such a space. `storage.usageGiB` is the instance total (files + brain), and `storage.limits` echoes the configured quota (`totalLimitGiB`, `warnAtPercent`); each space object also carries its own `usageGiB` number. Both come from one reading of the files tree, kept for up to 30 s: the spaces' figures add up to the files part of the total, a reload within that time reads nothing again, and a file written meanwhile shows at the next reading (a delete shows at once). A write's quota check never uses this reading. `docExtractionCeiling` is the instance document-extraction ceiling (`off` / `ocr` / `vlm` / `repair` / `auto`) — the highest mode any space may pick; the admin UI uses it to constrain each space's extraction dropdown. `mediaCeilings` (`{ image, audio, video, text }`, on every `200`) is the same contract per media class: the highest media-embedding level the instance's policy allows (`auto` = no policy limit); offer a space no level above it, because the runtime would cap it silently.
+> **Note:** `counts` fields are only present when `?counts=true` is passed. **A space whose count failed in the database has no `counts` key and is named in `countsIncomplete`**, a top-level array beside `spaces` (absent when every count succeeded): it is never an empty space, the listing still answers `200` with the other spaces counted, and the failure is logged. MCP `list_spaces` answers the same, `countsIncomplete` beside `spaces` in its structured answer (its text half stays the bare array, where the failed space has no `counts` either); it used to answer zeros for such a space. `storage.usageGiB` is the instance total (files + brain), and `storage.limits` echoes the configured quota (`totalLimitGiB`, `warnAtPercent`); each space object carries [its own figures](#what-a-space-holds-usagegib-and-its-parts). `docExtractionCeiling` is the instance document-extraction ceiling (`off` / `ocr` / `vlm` / `repair` / `auto`) — the highest mode any space may pick; the admin UI uses it to constrain each space's extraction dropdown. `mediaCeilings` (`{ image, audio, video, text }`, on every `200`) is the same contract per media class: the highest media-embedding level the instance's policy allows (`auto` = no policy limit); offer a space no level above it, because the runtime would cap it silently.
+
+#### What a space holds: `usageGiB` and its parts
+
+`usageGiB` is everything the space holds, which is what its `maxGiB` limits. It is the sum of four figures, so a space that is full says what
+fills it:
+
+| Field | What it counts |
+|---|---|
+| `usageFilesGiB` | the files of the space |
+| `usageUploadsGiB` | the parts of uploads that are not finished |
+| `usageRecordsGiB` | its records, with what is kept beside them: search vectors, text parts, the triples of a space with RDF |
+| `usagePendingGiB` | the vectors and text parts still to be computed for what is stored already |
+
+**Changed in 7.0**: `usageGiB` was the files alone. The instance's `storage.usageGiB.brain` counts the database's indexes too, which belong to no single
+space, so the spaces' figures add up to less than the instance's total.
+
+A reading is kept for up to 30 s: a reload within that time measures nothing again, and what was written meanwhile shows at the next reading (a
+delete shows at once). A write is never judged by this reading.
 
 #### `usageGiB` can be a FLOOR, and `usageIncomplete` is how you know
 
-A directory the instance cannot read contributes nothing to the figure. That used to be indistinguishable from
-an empty space — both report `0` — so a quota being approached could read as 0% used, and a hard limit compared
-against a floor never fires.
+A directory the instance cannot read contributes nothing to the figure, and neither do records when the database does not say how much it holds. That used
+to be indistinguishable from an empty space — both report `0` — so a quota being approached could read as 0% used, and a hard limit compared
+against a floor never fires. A list waits at most 5 s for its figures; a space that was not measured by then says so here.
 
 **`usageIncomplete` is present only when the number is a lower bound**, and it names what could not be read.
 
@@ -60,7 +80,8 @@ against a floor never fires.
 ```json
 {
   "spaces": [
-    { "id": "general", "usageGiB": 0.05, "usageIncomplete": ["3 path(s) unreadable, first: /data/files/general/x: EACCES"] }
+    { "id": "general", "usageGiB": 0.02, "usageFilesGiB": 0.02, "usageUploadsGiB": 0, "usageRecordsGiB": 0, "usagePendingGiB": 0,
+      "usageIncomplete": ["3 path(s) unreadable, first: /data/files/general/x: EACCES", "records: the database did not say how much it holds"] }
   ],
   "storage": {
     "usageGiB": { "files": 0.02, "brain": 0.0, "total": 0.02 },
@@ -79,8 +100,8 @@ against a floor never fires.
 - The instance also publishes `ythril_storage_usage_complete{area}` for alerting — see the metrics table in
   `11-setup-api.md`.
 
-**On MCP, `list_spaces` reports the same three fields** — `maxGiB`, `usageGiB` and `usageIncomplete` — from the
-same measurement. It previously returned counts only while `help()` told callers to look there for storage.
+**On MCP, `list_spaces` reports the same fields** — `maxGiB`, `usageGiB` with its four parts, and `usageIncomplete` — from the
+same measurement.
 
 ---
 
@@ -561,7 +582,7 @@ than discovering later that a setting never took effect — which is what a miss
 it created a space at the default descriptor width and reported `201`.
 
 **Round-tripping still works.** The fields a listing emits that a `PATCH` does not accept — `id`, `builtIn`,
-`folders`, `usageGiB`, `indexStatus`, `networks` — are stripped before validation, the same way
+`folders`, `usageGiB` and its parts, `indexStatus`, `networks` — are stripped before validation, the same way
 `version` / `updatedAt` / `previousVersions` / `needsReindex` already were inside `meta`. So taking a space
 out of the list, editing one field and writing the whole object back is still the supported pattern:
 

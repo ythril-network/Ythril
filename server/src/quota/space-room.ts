@@ -11,6 +11,9 @@
  * - **A price for those who set no limit.** Without one on the space and on the instance the operation runs at once: nothing is measured, and how much
  *   it would bring is not even worked out when it is handed in as a function.
  *
+ * - **A limit nobody hears of before it refuses.** Whoever asks here is told by the answer when little is left, and the log says it once
+ *   (`quota/room-level.ts`). Both read the figure that is kept for the question, so neither measures.
+ *
  * What is measured when, and how promises are counted, is `quota/room-ledger.ts`; what a space holds is `spaces/space-figure.ts`, and what a record
  * write brings is `quota/record-growth.ts`.
  *
@@ -31,12 +34,14 @@ import { trackInBackground } from '../util/background-work.js';
 import { log, peerText } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { measureUsage, QuotaError } from './quota.js';
-import { RoomLedger, type Amount, type Growth, type RoomHold, type RoomLimit } from './room-ledger.js';
+import { RoomLedger, type Amount, type Growth, type LimitName, type RoomHold, type RoomLimit, type RoomShort } from './room-ledger.js';
+import { LimitWatch, shareOf } from './room-level.js';
+import { collectingRoomNotes, noteRoom } from './room-notes.js';
 
 const GiB = 1024 ** 3;
 
-/** What a space holds, and how much of its records' part is still to be computed. */
-export interface MeasuredSpace extends Amount { readonly pending: number }
+/** What a space holds. Of its files, how much are uploads that are not finished; of its records' part, what is stored and what is still to be computed. */
+export interface MeasuredSpace extends Amount { readonly uploads: number; readonly records: number; readonly pending: number }
 
 /** What this module needs to know of a space and cannot import (see above). */
 export interface RoomSources {
@@ -63,32 +68,54 @@ const outsideEveryRequest = AsyncLocalStorage.snapshot();
 const measured = <T>(of: string | null, measure: () => Promise<T>): Promise<T> => (
   trackInBackground('storage-measurement', of, outsideEveryRequest(measure)));
 
+/** What is known of a space or of the instance: its figure with what was promised, who says how near its limits are, and how it refuses. */
+interface Bounded<F extends Amount = Amount> {
+  readonly ledger: RoomLedger<F>;
+  readonly watch: LimitWatch;
+  readonly refusal: (short: RoomShort) => QuotaError;
+}
 /** One per space with a limit, and one for the instance while it has any. Dropped with the limit: what is written meanwhile is held by nobody. */
-const spaces = new Map<string, RoomLedger<MeasuredSpace>>();
-let instance: RoomLedger | undefined;
+const spaces = new Map<string, Bounded<MeasuredSpace>>();
+let instance: Bounded | undefined;
+
+/** How often each limit refused since this process began. */
+const refusals: Record<LimitName, number> = { space: 0, total: 0, files: 0, brain: 0 };
+export const storageRefusals = (): Readonly<Record<LimitName, number>> => refusals;
 
 const unmeasuredSaid = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 const unmeasured = (what: string) => (why: unknown): void => {
   unmeasuredSaid(what, () => log.warn(`What ${what} holds could not be measured, so its storage limit refuses nothing until it can be: ${peerText(why)}`));
 };
 
-function ledgerOf(spaceId: string): RoomLedger<MeasuredSpace> {
-  let ledger = spaces.get(spaceId);
-  if (!ledger) {
+function boundedSpace(spaceId: string): Bounded<MeasuredSpace> {
+  let known = spaces.get(spaceId);
+  if (!known) {
     const configured = new Set(getConfig().spaces.map(s => s.id));
     for (const id of spaces.keys()) if (!configured.has(id)) spaces.delete(id);
     const { measureSpace } = roomSources();
-    ledger = new RoomLedger({
+    const ledger = new RoomLedger({
       measure: () => measured(spaceId, () => measureSpace(spaceId)),
       unmeasured: unmeasured(`space '${peerText(spaceId)}'`),
     });
-    spaces.set(spaceId, ledger);
+    known = {
+      ledger,
+      watch: new LimitWatch(`Space '${peerText(spaceId)}'`, (limit) => ledger.used(limit)),
+      refusal: ({ limit, wouldTake }) => new QuotaError(limit.name, wouldTake / GiB, limit.bytes / GiB, { id: spaceId, pendingGiB: (ledger.figure?.pending ?? 0) / GiB }),
+    };
+    spaces.set(spaceId, known);
   }
-  return ledger;
+  return known;
 }
 
-function ledgerOfInstance(): RoomLedger {
-  instance ??= new RoomLedger({ measure: () => measured(null, measureInstance), unmeasured: unmeasured('this instance') });
+function boundedInstance(): Bounded {
+  if (!instance) {
+    const ledger = new RoomLedger({ measure: () => measured(null, measureInstance), unmeasured: unmeasured('this instance') });
+    instance = {
+      ledger,
+      watch: new LimitWatch('This instance', (limit) => ledger.used(limit)),
+      refusal: ({ limit, wouldTake }) => new QuotaError(limit.name, wouldTake / GiB, limit.bytes / GiB),
+    };
+  }
   return instance;
 }
 
@@ -103,16 +130,37 @@ function limitsOfSpace(spaceId: string): RoomLimit[] {
   return maxGiB === undefined ? [] : [{ name: 'space', bytes: maxGiB * GiB }];
 }
 
-function limitsOfInstance(): RoomLimit[] {
+/** The instance's limits of one kind: a hard one refuses, a soft one is only said. */
+function limitsOfInstance(kind: 'hardLimitGiB' | 'softLimitGiB'): RoomLimit[] {
   const storage = getStorageConfig();
   return STORAGE_AREAS.flatMap((name) => {
-    const gib = storage?.[name]?.hardLimitGiB;
+    const gib = storage?.[name]?.[kind];
     return gib === undefined ? [] : [{ name, bytes: gib * GiB }];
   });
 }
 
+/** One of the two that a write into a space is held to, with its limits. */
+interface Bound<F extends Amount = Amount> { readonly of: Bounded<F>; readonly limits: readonly RoomLimit[]; readonly soft: readonly RoomLimit[] }
+
+function boundOfSpace(spaceId: string): Bound<MeasuredSpace> | undefined {
+  const limits = limitsOfSpace(spaceId);
+  if (limits.length > 0) return { of: boundedSpace(spaceId), limits, soft: [] };
+  spaces.delete(spaceId);
+  return undefined;
+}
+
+/** A soft limit alone is a bound too: what is written is counted then, so that a save can say it is passed without a measurement of its own. */
+function boundOfInstance(): Bound | undefined {
+  const limits = limitsOfInstance('hardLimitGiB'), soft = limitsOfInstance('softLimitGiB');
+  if (limits.length + soft.length > 0) return { of: boundedInstance(), limits, soft };
+  instance = undefined;
+  return undefined;
+}
+
+const boundsOf = (spaceId: string): readonly Bound[] => [boundOfSpace(spaceId), boundOfInstance()].filter(bound => bound !== undefined);
+
 /** Is there a limit that a write into the space could meet? For a caller that has to add up what it brings while it does something else. */
-export const isLimited = (spaceId: string): boolean => limitsOfSpace(spaceId).length > 0 || limitsOfInstance().length > 0;
+export const isLimited = (spaceId: string): boolean => boundsOf(spaceId).length > 0;
 
 /** What an operation brings, or how to work it out: a function is called only where there is a limit. */
 export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
@@ -127,10 +175,8 @@ export interface RoomOptions { readonly arriving?: boolean }
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
 export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving }: RoomOptions = {}): Promise<RoomHold> {
-  const ofSpace = limitsOfSpace(spaceId), ofInstance = limitsOfInstance();
-  if (ofSpace.length === 0) spaces.delete(spaceId);
-  if (ofInstance.length === 0) instance = undefined;
-  if (ofSpace.length === 0 && ofInstance.length === 0) return NOTHING_HELD;
+  const bounds = boundsOf(spaceId);
+  if (bounds.length === 0) return NOTHING_HELD;
   const { dropIdleUploads } = roomSources();
   const grows = typeof growth === 'function' ? await growth() : growth;
   // Both may need to know what is replaced; it is read once.
@@ -146,23 +192,69 @@ export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving 
     cancel: () => { for (const hold of holds) hold.cancel(); },
   };
   try {
-    if (ofSpace.length > 0) {
-      const ledger = ledgerOf(spaceId);
-      const { held, short } = await ledger.ask(asked, ofSpace, { arriving, makeRoom });
-      if (short) throw new QuotaError('space', short.wouldTake / GiB, short.limit.bytes / GiB, { id: spaceId, pendingGiB: (ledger.figure?.pending ?? 0) / GiB });
-      holds.push(held);
-    }
-    if (ofInstance.length > 0) {
+    for (const { of: { ledger, watch, refusal }, limits } of bounds) {
       // An upload's parts are files: they give no room to a limit on records alone.
-      const { held, short } = await ledgerOfInstance().ask(asked, ofInstance, { arriving, makeRoom: ofInstance.some(l => l.name !== 'brain') ? makeRoom : undefined });
-      if (short) throw new QuotaError(short.limit.name, short.wouldTake / GiB, short.limit.bytes / GiB);
+      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom: limits.some(l => l.name !== 'brain') ? makeRoom : undefined });
+      if (short) {
+        const refused = refusal(short);
+        refusals[refused.area]++;
+        watch.log(limits, refused);
+        throw refused;
+      }
       holds.push(held);
+      watch.log(limits);
     }
+    await noteUse(bounds, { files: asked.files ?? 0, brain: asked.brain ?? 0 });
   } catch (err) {
     all.cancel();
     throw err;
   }
   return all;
+}
+
+const EVERY_PART: Amount = { files: 1, brain: 1 };
+
+/** Tell the answer that is being made, if one is, of each limit in `bounds` on a part that `grew` which is nearly used up or, soft, passed. */
+async function noteUse(bounds: readonly Bound[], grew: Amount): Promise<void> {
+  if (!collectingRoomNotes() || (grew.files <= 0 && grew.brain <= 0)) return;
+  for (const { of: { ledger, watch }, limits, soft } of bounds) {
+    await ledger.known();
+    watch.note(limits, soft, grew);
+  }
+}
+
+/** The space's own limit was set: tell the answer, and the log, when it leaves little room or none. */
+export async function noteLimitOfSpace(spaceId: string): Promise<void> {
+  const bound = boundOfSpace(spaceId);
+  if (!bound) return;
+  await noteUse([bound], EVERY_PART);
+  bound.of.watch.log(bound.limits);
+}
+
+/** The space's records are given an index of their own now, which is built after the answer: tell it, where there is a limit, that this takes room. */
+export function noteRdfIndex(spaceId: string): void {
+  if (isLimited(spaceId)) noteRoom(`rdf ${spaceId}`, `The RDF index of space '${peerText(spaceId)}' is built in the background, and what it takes counts towards the storage limit.`);
+}
+
+/** What the space holds of its own limit, for the lines at the start; undefined without a limit, or when it could not be measured. The first write finds the figure. */
+export async function holdingOfSpace(spaceId: string): Promise<{ readonly figure: MeasuredSpace; readonly limit: number } | undefined> {
+  const bound = boundOfSpace(spaceId);
+  if (!bound) return undefined;
+  const { of: { ledger, watch }, limits } = bound;
+  await ledger.known();
+  watch.log(limits);
+  return ledger.used('space') === undefined || !ledger.figure || !limits[0] ? undefined : { figure: ledger.figure, limit: limits[0].bytes };
+}
+
+/** The used share of each space's own limit, for every space that was written to or measured since the start. It measures nothing. */
+export function usedShares(): ReadonlyMap<string, number> {
+  const shares = new Map<string, number>();
+  for (const [spaceId, { ledger }] of spaces) {
+    const [limit] = limitsOfSpace(spaceId);
+    const used = ledger.used('space');
+    if (limit && used !== undefined) shares.set(spaceId, shareOf(used, limit.bytes));
+  }
+  return shares;
 }
 
 /** Run `run` as an operation of `spaceId` that has its room already: what it calls for that space asks nothing. */
@@ -190,7 +282,9 @@ export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () 
 }
 
 /** Run the last step of an operation whose room was held with {@link holdRoom}, which takes the hold as its proof. It does not end the hold. */
-export function withHeldRoom<T>(spaceId: string, _held: RoomHold, run: () => Promise<T>): Promise<T> {
+export async function withHeldRoom<T>(spaceId: string, _held: RoomHold, run: () => Promise<T>): Promise<T> {
+  // Its answer is another one than the one its room was asked in.
+  await noteUse(boundsOf(spaceId), EVERY_PART);
   return inOperation(spaceId, run);
 }
 
@@ -204,6 +298,6 @@ export function withoutAskingForRoom<T>(spaceId: string, run: () => Promise<T>):
 
 /** Something large was stored in `spaceId` without asking (a restore, an import by the administrator): the next question waits for a new figure. */
 export function storedWithoutAsking(spaceId: string): void {
-  spaces.get(spaceId)?.outdate();
-  instance?.outdate();
+  spaces.get(spaceId)?.ledger.outdate();
+  instance?.ledger.outdate();
 }

@@ -13,7 +13,6 @@ import { readEditAudit } from '../../brain/edit-audit.js';
 // The API layer's write gate, imported rather than reimplemented: `update_chrono` once shipped without
 // the allowlist `save_chrono` enforced, and two copies of a validation rule is how that happens.
 import { getConfig } from '../../config/loader.js';
-import { storageWarning } from '../../quota/quota.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js';
@@ -181,9 +180,7 @@ export const save_factTool: ToolHandler = {
     // Schema warnings (reuse violations from pre-write check)
     const schemaWarnings = schemaWarningAnswer(remMeta, remCheck as UpdateValidation | undefined, connected.warnings);
     warnings.push(...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines);
-    const storage = await storageWarning('brain');
     const remText = `Stored fact (seq ${mem.seq}, ID ${mem._id}).`
-      + (storage ? `\n⚠️ Storage warning: ${storage}` : '')
       + (warnings.length > 0 ? `\n${warnings.join('\n')}` : '');
     return {
       content: [{ type: 'text' as const, text: remText }],

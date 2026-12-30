@@ -28,7 +28,6 @@ const WHAT_A_PASSED_DATE_MEANS =
   + 'run, an alert episode — a past date is the normal condition and does not mean late. `filter` without '
   + '`deriveStatus`, and sync, always see the stored value, whatever the setting.';
 import { getConfig } from '../../config/loader.js';
-import { storageWarning } from '../../quota/quota.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { getAllowedChronoTypes, getSpaceMeta, resolveMetaRefs } from '../../spaces/schema-validation.js';
@@ -194,9 +193,7 @@ export const save_chronoTool: ToolHandler = {
       return { entry, connected: await applyConnections(callSpace, entry._id, 'chrono', a, entry.author, ctx.actor) };
     });
 
-    const storage = await storageWarning('brain');
-    let text = `Chrono entry '${entry.title}' (${entry.type}) created (ID ${entry._id}, seq ${entry.seq}).`
-      + (storage ? `\n⚠️ Storage warning: ${storage}` : '');
+    let text = `Chrono entry '${entry.title}' (${entry.type}) created (ID ${entry._id}, seq ${entry.seq}).`;
     if (entry.similar && entry.similar.length > 0) {
       text += `\n⚠️ Possible duplicate — ${entry.similar.length} existing entr${entry.similar.length === 1 ? 'y is' : 'ies are'} highly similar: ${entry.similar.map(s => `"${s.summary}" (ID ${s._id}, ${s.score.toFixed(2)})`).join('; ')}. This entry was still stored; pass checkDuplicates:false to skip this check, or update the existing one instead.`;
     }

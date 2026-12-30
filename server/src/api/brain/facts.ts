@@ -14,7 +14,6 @@ import { answerUnknownWriteFields, atLeastOneFieldRefusal, carriesAnyAcceptedFie
 import { globalRateLimit } from '../../rate-limit/middleware.js';
 import { listFacts, deleteFact, saveFact, updateFact } from '../../brain/fact.js';
 import { validateDeleteFields } from '../../brain/delete-fields.js';
-import { storageWarning } from '../../quota/quota.js';
 import { writeSpaceOf, answeredUnknownSpace } from '../write-target-answer.js';
 import {
   UUID_V4_RE,
@@ -149,7 +148,6 @@ memoriesRouter.post('/spaces/:spaceId/facts', globalRateLimit, requireSpaceAuth,
   // `connected`: what the inline edges that landed beside the record say, their warnings and which were normalised (Q-767).
   const { doc, connected } = saved;
   const body: Record<string, unknown> = { ...doc };
-  if (await storageWarning('brain')) body['storageWarning'] = true;
   // The schema warnings a `warn` space produces; the unknown-field rows are put in front of them by the answer's decoration.
   const warnings = [...(createCheck?.warnings ?? []), ...connected.warnings];
   Object.assign(body, inlineNormalisedFields(connected.normalised), writeWarningFields(warnings));

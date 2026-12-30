@@ -24,7 +24,7 @@ There are two kinds of storage limit. Either refuses a write there is no room fo
 | Condition | Behaviour |
 |---|---|
 | Below soft limit | Normal operation |
-| Above soft limit | The write succeeds; the answer to a new fact and to an upload includes `storageWarning: true` |
+| Above a soft limit, or from 90 % of a hard limit or of the space's `maxGiB` on | The write succeeds, and its answer says so: [the storage warning](#the-storage-warning-on-a-write-that-succeeded) |
 | A write that would pass a hard limit or the space's `maxGiB` | Refused with `507`, `code: "storage_exceeded"` and `storageExceeded: true` |
 
 ```json
@@ -47,6 +47,24 @@ with the refused write. An MCP tool answers the same fields in the `structuredCo
   next write is judged with what they stored.
 - **A measurement that fails or takes over five seconds refuses nobody.** The server log says so.
 - **Without a limit nothing is measured** for a write.
+
+### The storage warning on a write that succeeded
+
+A write that made something bigger while a limit is nearly used up carries two more fields, on every REST route and MCP tool that stores something:
+
+```json
+{ "storageWarning": true,
+  "storageWarningText": "Space 'research' has used 92 % of its storage limit: 1.84 of 2 GiB." }
+```
+
+`storageWarningText` has a sentence for each such limit. On MCP the two stand in `structuredContent`, and the text of the result ends with the same
+sentences after `⚠️ Storage warning:`. A write that makes nothing bigger carries neither field, and neither does the answer to a peer's token. Setting a space's `maxGiB` answers with them when the
+space holds as much already, and turning on RDF for a space with a limit answers that its index takes room. **Changed in 7.0**: only a new fact and an
+upload carried `storageWarning`, only for a soft limit, and `write_file` named the sentence `warning`.
+
+**What an operator sees besides:** the list of spaces with [what each one holds, by part](06-spaces-api.md#what-a-space-holds-usagegib-and-its-parts); one log
+line at each start for every space with a limit, one when a limit is 90 % used, one at the first refusal and one when there is room again; and the metrics
+`ythril_space_storage_used_ratio` and `ythril_storage_refused_total` ([metrics](11-setup-api.md)).
 
 ### Pinning the limits from the environment
 

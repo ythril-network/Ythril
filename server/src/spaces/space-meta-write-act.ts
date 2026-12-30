@@ -41,6 +41,7 @@ import type { SpaceMeta } from '../config/types.js';
 import { schemaConvertPrice, unitStampPrice } from './schema-convert-acts.js';
 import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { schemaRoomRefusal } from './schema-room.js';
+import { noteLimitOfSpace, noteRdfIndex } from '../quota/space-room.js';
 
 /** The code a networked space is refused with when the door may not open a vote round. */
 export const SPACE_META_WRITE_NETWORKED = 'space_networked';
@@ -155,6 +156,9 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
     return { kind: 'refused', status: closed.status, body: closed.body, held: err as Error };
   }
   if (outcome.outcome === 'not_found') return { kind: 'lost' };
+  // What the setting leaves of the room is said by its own answer, not by the first save that meets it (Q-982). The index is built only once RDF is on.
+  if (plan.data.maxGiB != null) await noteLimitOfSpace(spaceId);
+  if (plan.rdfSwitch?.after && outcome.outcome === 'applied') noteRdfIndex(spaceId);
   // Q-1069: a write that moved the RDF switch is never refused for what the space uses of RDF: it answers a warning row, beside the others, on
   // every door (applied or proposed), counted once here where the store is asked; the count is named only to a caller who may read records.
   // What the space RUNS after the write (a layer's declaration included): the stored effective meta with what the write names merged in.

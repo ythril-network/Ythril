@@ -14,7 +14,7 @@ import { deleteSpaceData, wipeToolResult } from '../../spaces/delete-space-data.
 import { spacePurpose, unknownWriteFieldsToReport, spaceActPendingField } from '../../spaces/spaces.js';
 import { SPACE_PURPOSE_MAX } from '../../spaces/_shared.js';
 import { IRI_MAX, RDF_BASE_EPOCH_MAX } from '@ythril-network/schema';
-import { measureSpaceUsage } from '../../spaces/space-usage.js';
+import { measureSpaceUsage, spaceUsageFields } from '../../spaces/space-usage.js';
 import { countRecordsOfSpaces } from '../../spaces/space-counts.js';
 import { spaceForWire } from '../../spaces/space-for-wire.js';
 import { renameSpaceAct } from '../../spaces/rename.js';
@@ -33,7 +33,7 @@ export const list_spacesTool: ToolHandler = {
   description: 'List every space this token can reach, with ids, labels, purposes and entry counts. CALL THIS FIRST in an unfamiliar instance: every other tool takes a space id, and the ids are not guessable from the labels.\n\n'
     + 'READ THE `purpose`. It is the space owner telling you what belongs there and how to behave in it — conventions, what to write, what not to. A space with a purpose has one because somebody needed you to follow it.\n\n'
     + 'The counts are what make this a planning tool rather than a directory: an empty space is not worth a recall, and a space with 40 000 records needs a filter rather than a broad query. A space whose count failed has NO `counts` and its id is in `countsIncomplete`, beside `spaces` in the structured answer (absent when every count succeeded): it is not an empty space, so ask `space_stats` for it before leaving it alone. Your personal views are listed by `view_list`, not here: a view is not a space.\n\n'
-    + 'STORAGE: `maxGiB` is the space\'s quota and `usageGiB` what its files occupy, the same figures `GET /api/spaces` reports and from the same measurement. `usageGiB` is a FLOOR whenever `usageIncomplete` is present — a directory the instance could not read contributes nothing, and an unreadable space would otherwise be indistinguishable from an empty one. A space with no `maxGiB` has no quota rather than a quota of zero.\n\n'
+    + 'STORAGE: `maxGiB` is the most the space may hold, and `usageGiB` what it holds: a write that would pass the limit is refused with `storage_exceeded`. The figure is the sum of `usageFilesGiB`, `usageUploadsGiB` (uploads that are not finished), `usageRecordsGiB` and `usagePendingGiB` (vectors and text parts still to be computed). It can be 30 seconds old. `usageGiB` is a FLOOR whenever `usageIncomplete` is present: what could not be read is left out and named there. A space with no `maxGiB` has no limit of its own rather than a limit of zero.\n\n'
     + 'Accessibility is per TOKEN. A space absent here is not a space that does not exist; it is one this token holds no rung in.',
   inputSchema: (_s: ToolSchemas) => ({ type: 'object', properties: {}, required: [], additionalProperties: false }),
   async handle(ctx: ToolContext): Promise<ToolResult> {
@@ -69,11 +69,8 @@ export const list_spacesTool: ToolHandler = {
       // `null` rather than an omission: a space with no quota is a FACT about that space, and a missing key
       // reads as "this tool does not report quotas" — which is the misunderstanding this whole change fixes.
       maxGiB: s.maxGiB ?? null,
-      usageGiB: usageBySpaceId.get(s.id)?.usageGiB ?? 0,
-      // Present only when the figure is a floor, exactly as on REST. An absent field means it is a total.
-      ...((usageBySpaceId.get(s.id)?.incomplete.length ?? 0) > 0
-        ? { usageIncomplete: usageBySpaceId.get(s.id)!.incomplete }
-        : {}),
+      // Under the names `GET /api/spaces` gives them, `usageIncomplete` only when the figure is a floor.
+      ...spaceUsageFields(usageBySpaceId.get(s.id)),
       ...(unknownWriteFields ? { unknownWriteFields } : {}),
       };
     });

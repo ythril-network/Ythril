@@ -67,6 +67,15 @@ describe('OverviewTabComponent', () => {
     expect(setup({ space: space({ usageGiB: 2 }) }).c.usagePct()).toBeNull();            // no maxGiB
   });
 
+  it('the storage bar says what the figure is made of, and at the limit that saves are refused', () => {
+    // What stands there is `space-storage-detail.component.spec.ts`'s subject; that it stands beneath this bar is this one's.
+    const { fixture } = setup({ stats: STATS, space: space({ maxGiB: 10, usageGiB: 10, usageRecordsGiB: 10 }) });
+    fixture.detectChanges();
+    const store = (fixture.nativeElement as HTMLElement).querySelector('.store')?.textContent ?? '';
+    expect(store).toContain('storageDetail.records');
+    expect(store).toContain('storageDetail.full');
+  });
+
   it('maps indexStatus to a pill variant (missing → off/none)', () => {
     expect(setup({ space: space({ indexStatus: 'ready' }) }).c.indexVariant()).toBe('ok');
     expect(setup({ space: space({ indexStatus: 'building' }) }).c.indexVariant()).toBe('warn');

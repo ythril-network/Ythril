@@ -157,6 +157,13 @@ describe('SpacesComponent — storageInfo / fmtGiB', () => {
     expect(c.fmtGiB(0.0005)).toBe('1 MB');
     expect(c.fmtGiB(1.5)).toBe('1.50 GiB');
   });
+
+  it('the row says what the figure is made of, and at the limit that saves are refused', () => {
+    // What stands there is `space-storage-detail.component.spec.ts`'s subject; that it stands in the row is this one's.
+    const row = (create([space({ maxGiB: 10, usageGiB: 10, usageRecordsGiB: 10 })]).nativeElement as HTMLElement).querySelector('tbody tr')?.textContent ?? '';
+    expect(row).toContain('storageDetail.records');
+    expect(row).toContain('storageDetail.full');
+  });
 });
 
 describe('SpacesComponent — summary strip (U9 pt2)', () => {

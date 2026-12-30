@@ -100,7 +100,8 @@ if (statsAnswer.entities !== Math.round(N * 0.6)) throw new Error(`stats did not
 
 invalidateUsageCache();
 const cold = await timed(() => measureSpaceUsage(FILE_SPACES));
-const seenGiB = FILE_SPACES.reduce((n, id) => n + (cold.v.get(id)?.usageGiB ?? 0), 0);
+// The files' part alone; a build before 7.0 has only `usageGiB`, which was the files.
+const seenGiB = FILE_SPACES.reduce((n, id) => n + (cold.v.get(id)?.usageFilesGiB ?? cold.v.get(id)?.usageGiB ?? 0), 0);
 if (!(seenGiB > 0)) throw new Error('the usage read saw no files');
 const repeat = [];
 for (let i = 0; i < 5; i++) repeat.push((await timed(() => measureSpaceUsage(FILE_SPACES))).ms);

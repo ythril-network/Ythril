@@ -1,0 +1,28 @@
+/**
+ * Put what the question for room noted (`quota/room-notes.ts`) on the answer of a writing request: `storageWarning: true` and `storageWarningText` (Q-982).
+ *
+ * One middleware for every route, so a new one cannot forget it. Only a success carries them: a refusal says its own limit, and a write that failed
+ * took no room. Another member of a network gets neither, whichever route it writes through: how much this instance holds is not its business, and its
+ * answers are read by a machine that takes no fields it does not know.
+ *
+ * It stands below the body parsers, which lose the async context the notes are collected in.
+ */
+import type express from 'express';
+import { peerBoundTo } from '../auth/peer-bound.js';
+import { collectRoomNotes, storageWarningFields } from '../quota/room-notes.js';
+import { decorateJsonAnswer } from './decorate-json-answer.js';
+
+const READING_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
+/** The first status that is no success. */
+const REDIRECTS = 300;
+
+/** Mounted at `/api`, so the path begins behind it. */
+export function sayRoomLeft(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (READING_METHODS.has(req.method) || req.path.startsWith('/sync/')) { next(); return; }
+  collectRoomNotes((notes) => {
+    // Whose token it is stands on the request once its route has checked it, so it is asked when the answer goes out.
+    decorateJsonAnswer(res, 'storage-warning', (status, body) => (
+      status < REDIRECTS && peerBoundTo(req.authToken) === undefined ? { ...body, ...storageWarningFields(notes()) } : body));
+    next();
+  });
+}
