@@ -13,7 +13,8 @@
  * ## What is held
  *
  *  - the accumulator, per exit class: any one class alone records nothing; none records; a leg whose manifest was never read records
- *    nothing; the record says whether the peer's manifest carried `unreadable` at all (an older peer's does not), and what it named;
+ *    nothing; the record says whether the peer's manifest carried `unreadable` at all (an older peer's does not), and what it named; a leg says
+ *    that every file of the member is here only when it would be recorded and the manifest names no path it could not read;
  *  - the source of `syncFiles` feeds every class of `LEG_EXITS` (a new class nobody feeds is a gap, an exit that forgot to feed the class
  *    it belongs to is the defect), and closes the leg in a `finally`, so an exit by `return` or by a throw cannot skip the close.
  *
@@ -27,7 +28,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO_ROOT } from './_sources.mjs';
 import { blankComments } from './_strip-comments.mjs';
+import { importOrFail } from '../_shared/import-or-fail.mjs';
 
+const { UnreadablePaths } = await importOrFail('server/dist/files/unreadable-paths.js', 'what a member could not read of its files');
 let mod;
 try { mod = await import('../../server/dist/sync/file-legs.js'); } catch (err) { mod = { importFailure: err }; }
 const need = () => assert.equal(typeof mod.FileLegAccumulator, 'function',
@@ -81,6 +84,23 @@ describe('the file leg record: evidence only when nothing was left undone', () =
       assert.equal(leg.end(), false, `a leg that left something undone (${exit}) was recorded as evidence`);
       assert.equal(mod.lastCompleteFileLeg('s1', 'm1')?.manifestReadAt, 10, `${exit}: the incomplete leg replaced the last complete one`);
     }
+  });
+
+  it('a leg has every file its member holds only when it left nothing undone and the list says that it has no hole (Q-982)', () => {
+    need();
+    const listOf = (paths, truncated = false) => ({ paths: new UnreadablePaths(paths), truncated });
+    const has = (more, answer = { unreadable: [] }, unreadable = listOf([])) => {
+      const leg = new mod.FileLegAccumulator('s1', 'm1');
+      leg.manifestRead(1, answer, unreadable);
+      more?.(leg);
+      return leg.hasEveryFile;
+    };
+    assert.equal(has(), true);
+    assert.equal(new mod.FileLegAccumulator('s1', 'm1').hasEveryFile, false, 'its list was never read');
+    for (const exit of mod.LEG_EXITS) assert.equal(has((leg) => leg.refused(exit)), false, exit);
+    assert.equal(has(undefined, {}), false, 'an older member leaves out in silence what it cannot read');
+    assert.equal(has(undefined, undefined, listOf(['cannot-be-read.txt'])), false, 'it names a file it could not read');
+    assert.equal(has(undefined, undefined, listOf([], true)), false, 'the list of what it could not read was cut');
   });
 
   it('a record is per space and member', () => {

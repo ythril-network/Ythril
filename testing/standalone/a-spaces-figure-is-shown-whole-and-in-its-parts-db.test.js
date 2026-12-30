@@ -12,7 +12,7 @@
  *     words of ours why it is a floor, and no text of the driver is passed on. A size that cannot be right is such a reason too. What failed is not kept:
  *     the next list asks again.
  *  5. A store that hangs holds the list for 5 s and no longer, holds the next list not at all, however many spaces there are, and is asked again once a
- *     minute has passed.
+ *     minute has passed. Until it answers, what is known of the other spaces stands in the list, however old it is by then.
  *
  * What counts as a part, and how it is measured, is `a-write-that-does-not-fit-its-space-never-starts-db.test.js`'s.
  *
@@ -164,16 +164,45 @@ describe('what a space holds, in the list of spaces', { skip, timeout: 120_000 }
       const late = (row) => assert.match(row.usageIncomplete?.join() ?? '', /not measured in time/);
       late(await listed('rest'));
       const askedFirst = asked;
-      const second = listed('rest');
-      // clock-limit: that the second list does not wait the 5 s of the first is what the case is about; it asks nothing of the store.
-      const inTime = await Promise.race([second.then(() => true), new Promise((resolve) => { setTimeout(resolve, 4_000, false).unref(); })]);
-      assert.equal(inTime, true, 'every list waits anew for a measurement that hangs');
-      late(await second);
-      assert.equal(asked, askedFirst, 'a measurement that runs is begun once more');
+      const isAnsweredAtOnce = async (when) => {
+        const list = listed('rest');
+        // clock-limit: that such a list does not wait the 5 s of the first is what the case is about; it asks nothing of the store.
+        const inTime = await Promise.race([list.then(() => true), new Promise((resolve) => { setTimeout(resolve, 4_000, false).unref(); })]);
+        assert.equal(inTime, true, `${when} a list waits anew for a measurement that hangs`);
+        late(await list);
+        assert.equal(asked, askedFirst, `${when} a store that hangs is asked once more`);
+      };
+      await isAnsweredAtOnce('the second time');
+      quota.invalidateUsageCache();
+      await isAnsweredAtOnce('after a file was deleted');
       const real = Date.now;
       t.mock.method(Date, 'now', () => real() + 61_000);
       late(await listed('rest'));
       assert.ok(asked > askedFirst, 'a measurement that hangs is shared for ever, so the list never shows the records again');
+    } finally { goOn(); }
+    await backgroundSettled({ kind: 'storage-measurement' }, { what: 'the measurements that hung' });
+  });
+
+  it('while the store hangs over one space, what is known of the others stays in the list, however old it is', async (t) => {
+    let goOn;
+    const hangs = new Promise((resolve) => { goOn = resolve; });
+    answers = (collection, said) => (collection.includes(`.${EMPTY}_`) ? hangs.then(() => said) : said);
+    try {
+      assert.match((await listed('rest', EMPTY)).usageIncomplete?.join() ?? '', /not measured in time/, 'fixture: the store answers for every space');
+      const askedFirst = asked, real = Date.now;
+      let later = quota.LISTING_USAGE_MAX_AGE_MS + 5_000;
+      t.mock.method(Date, 'now', () => real() + later);
+      const isKnown = async (when) => {
+        const { usageIncomplete, usageRecordsGiB } = await listed('rest');
+        assert.deepEqual([usageIncomplete, bytes(usageRecordsGiB) > 50 * 1000], [undefined, true], `${when} the records of a space that was measured are gone from the list`);
+      };
+      await isKnown('while one space hangs');
+      assert.equal(asked, askedFirst, 'a store that hangs is asked for more');
+      // It goes on for so long that the store is asked again, and by now it hangs over every space.
+      answers = (_, said) => hangs.then(() => said);
+      later = 61_000;
+      await isKnown('when the store is asked again');
+      assert.ok(asked > askedFirst, 'fixture: the store is not asked again');
     } finally { goOn(); }
     await backgroundSettled({ kind: 'storage-measurement' }, { what: 'the measurements that hung' });
   });

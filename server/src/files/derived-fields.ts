@@ -502,8 +502,12 @@ function stampedWith(claim: JobClaim, doc: FileMetaDoc): FileMetaDoc {
  * a delete that never touched the lease (an operator's own write, a peer's tombstone applied) is invisible to the claim and decisive
  * here. Both are read in the one transaction.
  *
- * The delete-then-insert of a slice is the writer's own replacement of its previous run's rows, inside its claim: it is a holder of the
+ * The delete before the insert is the writer's own replacement of its previous run's rows, inside its claim: it is a holder of the
  * claim, not a remover of the file's rows.
+ *
+ * **What goes, what comes and what the file's own row says of it (`parts`) are one transaction** (Q-982). Whatever fails, the file has all that an earlier run
+ * made of it or all that this one did, and its row never names parts that are not there. `insteadOf`: the rows of the earlier run that go even when no row of
+ * their id is stored now.
  *
  * Every row it stores carries the claim's `sourceSha256` ({@link stampedWith}), stamped here and not by the caller.
  */
@@ -512,18 +516,24 @@ export async function replaceDerivedFileRows(
   claim: JobClaim,
   parentFileId: string,
   docs: readonly FileMetaDoc[],
-  opts: { batch: number },
+  { batch, insteadOf = [], parts }: {
+    batch: number;
+    insteadOf?: readonly string[];
+    parts?: Pick<FileProcessingState, 'chunkCount' | 'convertedFileId'>;
+  },
 ): Promise<DerivedWriteOutcome> {
   // Refused before the rows are written. NOT counted by the fence, for the reason `upsertDerivedFileRow` gives: the run's claim is the fence.
   assertSpaceTakesWrites(spaceId, 'files');
   return writeUnderClaim(spaceId, claim, async (session): Promise<DerivedWriteOutcome> => {
-    if (docs.length === 0) return 'written';
     if (!await parentIsLive(spaceId, parentFileId, session)) return 'gone';
     const files = col<FileMetaDoc>(spaceCollection(spaceId, 'files'));
-    for (const slice of inChunks(docs, opts.batch)) {
-      await files.deleteMany(asFilter<FileMetaDoc>({ _id: { $in: slice.map(d => d._id) } }), { session });
+    for (const ids of inChunks([...new Set([...insteadOf, ...docs.map(d => d._id)])], READ_CHUNK)) {
+      await files.deleteMany(asFilter<FileMetaDoc>({ _id: { $in: ids } }), { session });
+    }
+    for (const slice of inChunks(docs, batch)) {
       await files.insertMany(slice.map(d => asDoc<FileMetaDoc>(stampedWith(claim, d))), { session });
     }
+    if (parts) await setFileProcessingState(spaceId, parentFileId, parts, { session });
     return 'written';
   });
 }

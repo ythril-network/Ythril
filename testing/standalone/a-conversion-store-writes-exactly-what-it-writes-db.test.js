@@ -11,6 +11,9 @@
  * deal beside the rows: sidecar bytes, queued image jobs, a cleanup of its own sidecars when the commit is refused. A move that keeps the
  * rows and drops the fence's cleanup, or the job enqueue, passes every type check. Each case below holds one of those to what it does.
  *
+ * Changed on purpose with Q-982: the same commit says on the file's own row which parts it has (`chunkCount`, `convertedFileId`) and touches nothing else of
+ * it, and a run whose claim is gone writes no sidecar bytes either.
+ *
  * ## What is NOT pinned
  *
  * A conversion that finishes for a file flagged `deletedAt` (bundle-89 makes the commit refuse for a flagged parent).
@@ -24,6 +27,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -64,6 +68,18 @@ async function seedParent(id, over = {}, space = OPEN) {
 /** The claim a conversion commits under: a real `processing` job with a token (`_media-claim.mjs`), as a text job holds it. */
 const SOURCE = 'b'.repeat(64);
 const claimFor = (space, fileId) => seedClaim(space, fileId, { mimeType: 'text/plain', mediaType: 'text', resolvedFormat: 'txt', sha256: SOURCE });
+const takeClaim = (fileId) => jobs().updateOne({ _id: fileId }, { $set: { claimToken: 'someone-else' } });
+/** Run `work`; as soon as the converted copy of `fileId` is in its place, the claim is somebody else's. */
+async function takenWhileItWrites(fileId, work) {
+  const real = fsp.rename;
+  let taken = false;
+  fsp.rename = async (from, to) => {
+    await real.call(fsp, from, to);
+    if (String(to).endsWith(path.join('_converted', `${fileId}.md`))) { await takeClaim(fileId); taken = true; }
+  };
+  try { await work(); } finally { fsp.rename = real; }
+  assert.ok(taken, 'fixture: no converted copy was put in its place, so the claim was never taken');
+}
 
 const chunk = (chunkIndex, content, headingText = '') => ({ chunkIndex, content, headingText });
 const store = (space, id, chunks, converted = null, images = [], opts) => pipeline.storeConversionResults(space, id, chunks, converted, images, opts);
@@ -119,7 +135,7 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
     seen = [];
   });
 
-  it('text chunks: one row each with exactly these keys, embedded from heading and body, in the one result shape; the parent row is untouched', async () => {
+  it('text chunks: one row each with exactly these keys, embedded from heading and body, in the one result shape; of the parent row only the number of its parts is written', async () => {
     const parent = await seedParent('docs/report.txt');
     const claim = await claimFor(OPEN, 'docs/report.txt');
 
@@ -145,7 +161,7 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
     assert.equal(rows[0].sizeBytes, Buffer.byteLength('revenue grew in every region', 'utf8'));
     assert.equal(rows[1].headingText, '');
     assert.deepEqual([...seen].sort(), [rows[0].matchedText, rows[1].matchedText].sort(), 'each chunk\'s text was embedded once, and nothing else');
-    assert.deepEqual(await files().findOne({ _id: 'docs/report.txt' }), parent, 'the parent row was written to');
+    assert.deepEqual(await files().findOne({ _id: 'docs/report.txt' }), { ...parent, chunkCount: 2 }, 'the parent row says something else than how many parts it has');
   });
 
   it('a chunk\'s id comes from its own chunkIndex, not from its position', async () => {
@@ -157,10 +173,11 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
   });
 
   it('a converted copy is a sidecar file AND a bare row (no content, no vector) that hangs from the original; its id is returned', async () => {
-    await seedParent('docs/report.pdf');
+    const parent = await seedParent('docs/report.pdf');
     const claim = await claimFor(OPEN, 'docs/report.pdf');
 
     const result = await store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# The whole document\n\nbody\n', [], { claim });
+    assert.deepEqual(await files().findOne({ _id: 'docs/report.pdf' }), { ...parent, chunkCount: 1, convertedFileId: result.convertedFileId }, 'the parent row does not name what it was made into');
 
     assert.equal(result.chunkCount, 1);
     assert.equal(result.convertedFileId, '_converted/docs/report.pdf.md');
@@ -272,13 +289,20 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
   });
 
   describe('the claim fence', () => {
-    it('a claim taken away before the commit: it throws a lease-lost error and NO row is written', async () => {
-      await seedParent('docs/report.txt');
-      const claim = await claimFor(OPEN, 'docs/report.txt');
-      await jobs().updateOne({ _id: 'docs/report.txt' }, { $set: { claimToken: 'someone-else' } });
+    const originalIsThere = (rel) => {
+      fs.mkdirSync(path.dirname(abs(OPEN, rel)), { recursive: true });
+      fs.writeFileSync(abs(OPEN, rel), 'pdf-bytes');
+    };
 
-      await assert.rejects(() => store(OPEN, 'docs/report.txt', [chunk(0, 'body')], null, [], { claim }), (err) => lease.isLeaseLost(err));
-      assert.equal(await files().countDocuments({ parentFileId: 'docs/report.txt' }), 0);
+    it('a claim taken away before it writes: it throws a lease-lost error, and NO row and NO sidecar bytes are written', async () => {
+      await seedParent('docs/report.pdf');
+      originalIsThere('docs/report.pdf');
+      const claim = await claimFor(OPEN, 'docs/report.pdf');
+      await takeClaim('docs/report.pdf');
+
+      await assert.rejects(() => store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# converted\n', [], { claim }), (err) => lease.isLeaseLost(err));
+      assert.equal(await files().countDocuments({ parentFileId: 'docs/report.pdf' }), 0);
+      assert.equal(fs.existsSync(abs(OPEN, '_converted/docs/report.pdf.md')), false, 'the converted copy was written over that of the run that has the file now');
     });
 
     it('a refused commit for a file whose bytes are GONE removes the sidecar bytes this run wrote', async () => {
@@ -286,10 +310,10 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
       // before the commit would otherwise be advertised to peers for ever.
       await seedParent('docs/report.pdf');
       const claim = await claimFor(OPEN, 'docs/report.pdf');
-      await jobs().updateOne({ _id: 'docs/report.pdf' }, { $set: { claimToken: 'someone-else' } });
 
-      await assert.rejects(() => store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# converted\n', [{ index: 0, ext: 'png', base64: Buffer.from('p').toString('base64') }], { claim }),
-        (err) => lease.isLeaseLost(err));
+      await takenWhileItWrites('docs/report.pdf', () => assert.rejects(
+        () => store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# converted\n', [{ index: 0, ext: 'png', base64: Buffer.from('p').toString('base64') }], { claim }),
+        (err) => lease.isLeaseLost(err)));
 
       assert.equal(fs.existsSync(abs(OPEN, '_converted/docs/report.pdf.md')), false, 'the converted copy was left behind');
       assert.equal(fs.existsSync(abs(OPEN, '_extracted/docs/report.pdf/image-0.png')), false, 'the extracted image was left behind');
@@ -298,12 +322,11 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
 
     it('a refused commit for a file whose bytes are STILL THERE keeps the sidecar bytes (they now belong to the run that took the claim)', async () => {
       await seedParent('docs/report.pdf');
-      fs.mkdirSync(path.dirname(abs(OPEN, 'docs/report.pdf')), { recursive: true });
-      fs.writeFileSync(abs(OPEN, 'docs/report.pdf'), 'pdf-bytes');
+      originalIsThere('docs/report.pdf');
       const claim = await claimFor(OPEN, 'docs/report.pdf');
-      await jobs().updateOne({ _id: 'docs/report.pdf' }, { $set: { claimToken: 'someone-else' } });
 
-      await assert.rejects(() => store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# converted\n', [], { claim }), (err) => lease.isLeaseLost(err));
+      await takenWhileItWrites('docs/report.pdf', () => assert.rejects(
+        () => store(OPEN, 'docs/report.pdf', [chunk(0, 'body')], '# converted\n', [], { claim }), (err) => lease.isLeaseLost(err)));
 
       assert.equal(fs.existsSync(abs(OPEN, '_converted/docs/report.pdf.md')), true);
       assert.equal(await files().countDocuments({ parentFileId: 'docs/report.pdf' }), 0, 'and still no row');

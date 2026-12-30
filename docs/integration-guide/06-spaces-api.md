@@ -72,7 +72,7 @@ A deleted file, the end of an upload in parts, a wipe and a rename show at once.
 A directory the instance cannot read contributes nothing to the figure, and neither do records when the database does not say how much it holds. That used
 to be indistinguishable from an empty space — both report `0` — so a quota being approached could read as 0% used, and a hard limit compared
 against a floor never fires. A list waits at most 5 s for what the records and unfinished uploads of its spaces take; a space that was not measured by then
-says so here, and the lists after it do not wait for that measurement again.
+shows its last figure, or says so here when it has none, and the lists after it do not wait for that measurement again.
 
 **`usageIncomplete` is present only when the number is a lower bound**, and it names what could not be read.
 

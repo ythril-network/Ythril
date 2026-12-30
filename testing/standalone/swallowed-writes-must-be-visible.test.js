@@ -26,7 +26,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { statementUpTo } from './_structural-window.mjs';
+import { enclosingBlockAround } from './_structural-window.mjs';
 
 const FILE = 'server/src/files/media/worker.ts';
 const src = readFileSync(FILE, 'utf8');
@@ -65,12 +65,14 @@ describe('the media worker never loses a write in silence', () => {
       + 'lost — or write down why the loss does not matter.');
   });
 
-  it('the two sites this was written for name what is lost, not just that something failed', () => {
-    // "Write failed" is a log nobody can act on. The describe write loses a description and an excerpt; the
+  /** Where what the describe call made is written. How many parts a document has is no such write: it is stored with the parts (`replaceDerivedFileRows`). */
+  const DESCRIBE_WRITES = ['failed to write excerpt to file meta', 'failed to write description to file meta'];
+
+  it('the sites this was written for name what is lost, not just that something failed', () => {
+    // "Write failed" is a log nobody can act on. The describe writes lose a description or an excerpt; the
     // permanent-failure write strands a record in `processing` while the counter says it failed. An operator
     // reading either line should know which of those they are looking at.
-    assert.match(src, /described but the metadata write failed/,
-      'the describe write must say the description and excerpt from that run are gone');
+    for (const line of DESCRIBE_WRITES) assert.ok(src.includes(line), `the describe write must say what is gone: '${line}'`);
     assert.match(src, /the record will read 'processing' while the failure counter has already moved/,
       'the status write must name the disagreement it leaves between the metric and the record');
   });
@@ -79,15 +81,18 @@ describe('the media worker never loses a write in silence', () => {
     // Failing the job would retry a document whose analysis already succeeded and re-pay for the model. The
     // fix was visibility, not severity, and a later "tidy-up" that promotes these to throws would be a
     // regression dressed as rigour.
-    const describeAt = src.indexOf('described but the metadata write failed');
-    assert.ok(describeAt > -1, 'the log line is gone — re-anchor this gate');
-    /*
-     * The statement the log line is IN, bounded by where that statement begins. This is the shape where a backwards
-     * count is at its most dangerous: the assertion is that a rethrow is ABSENT, so a window starting too late reads
-     * less text and passes. Here it would pass on exactly the regression it exists to catch.
-     */
-    const window = statementUpTo(src, describeAt, 'the describe-write handler');
-    assert.doesNotMatch(window, /\.catch\(\s*\(\s*err[^)]*\)\s*=>\s*\{\s*throw/,
-      'the describe write must not rethrow — that re-pays for a model call that already succeeded');
+    for (const line of DESCRIBE_WRITES) {
+      const describeAt = src.indexOf(line);
+      assert.ok(describeAt > -1, 'the log line is gone — re-anchor this gate');
+      /*
+       * The handler the log line is IN, with the line that opens it. This is the shape where a backwards count is at its most dangerous: the assertion is
+       * that a rethrow is ABSENT, so a window starting too late reads less text and passes. Here it would pass on exactly the regression it exists to catch.
+       */
+      const handler = enclosingBlockAround(src, describeAt, 'the describe-write handler');
+      assert.match(handler, /\.catch\(/, `the window of '${line}' does not reach its handler`);
+      // A run that is not to go on (its claim is another run's, or it is shutting down) is no failed write: that one goes up.
+      assert.doesNotMatch(handler.replace('if (isAbandonment(err)) throw err;', ''), /\bthrow\b/,
+        'the describe write must not rethrow — that re-pays for a model call that already succeeded');
+    }
   });
 });

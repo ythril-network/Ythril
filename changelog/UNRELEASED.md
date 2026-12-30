@@ -438,7 +438,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** an upload over 10 MB in the web client shows as done only when the server has stored the file. Where it could not, the file is sent once more, and then the row says that it was not stored and offers Retry.
 - **Files:** deleting a file `a` no longer removes the links of passages of a file named `a#b.txt`.
 - **Files:** when the database stores a file's generated description or excerpt but its answer is lost, search finds the file by that text all the same; a file record moved off an old spelling of its path keeps its links then.
-- **Files:** a document that is processed again keeps its passages, converted text and images until the new ones are ready to be stored. A run while the reading service was away left it without them, and one while the embedder was away without their vectors.
+- **Files:** a document that is processed again keeps its passages, converted text and images until the new ones are stored. A run while the reading service was away left it without them, and one while the embedder was away without their vectors.
 - **Files:** no part of an upload is stored while another request puts the file together: it waits up to 60 seconds, eight at the most, and is then answered `409` `write_race_lost`, to be sent again. Two senders of one path and length still share their parts.
 - **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.

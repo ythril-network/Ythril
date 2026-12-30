@@ -18,8 +18,12 @@
  *
  * ## What it does not count
  *
- * Documents whose text is not their bytes (PDF, Word, EPUB) while they wait: how much text they hold is known only once they are read. A waiting job for
- * a record that already has a vector counts one vector too many until it ran.
+ * Documents whose text is not their bytes (PDF, Word, EPUB) while they wait: how much text they hold is known only once they are read.
+ *
+ * ## What it counts too large
+ *
+ * A waiting job counts as one vector until it ran, also for a record that has its vector already or, by its own word or its type's or space's, takes none:
+ * only the record tells, and it is not read here.
  *
  * It throws when the store does not answer: a caller that decides by it (`quota/space-room.ts`) then refuses nobody.
  */

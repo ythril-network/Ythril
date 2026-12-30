@@ -12,12 +12,13 @@
  * - **A refusal by an old figure.** Somebody deletes to make room and is refused all the same. So a refusal rests on a measurement that began after
  *   the question. A pass does not need one: the kept figure with the promises is never below what is stored. What arrives from another member is the
  *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once. Behind that refusal room is made and the figure
- *   renewed for the next time. While the store gives no newer figure, the kept one turns nothing away, and what arrives waits for no other.
+ *   renewed for the next time.
  * - **A store that is measured to death.** All who wait at one moment share one measurement; the figure behind a pass is renewed after
  *   {@link RENEW_AFTER_MS} at the earliest and never sooner than {@link REST_PER_MEASURED} times what the last one took. The second holds behind a
  *   refused arrival too: a member may offer hundreds of files that do not fit.
  * - **An outage made of a missing figure.** A measurement that fails, or that a question has waited {@link ROOM_WAIT_MS} for, refuses nobody. While one
- *   hangs, nobody waits for it a second time.
+ *   hangs, nobody waits for it a second time. While one hangs, and for {@link RENEW_AFTER_MS} after one failed, however long that took, the store gives no
+ *   figure: what arrives then passes at once, also where a kept figure has no room for it.
  * - **A replacement that is told as growth.** Until the next measurement a promise counts whole, so a large file sent again would show as twice its size.
  *   Where that could be told (`near`), what is replaced is read first and only the difference is promised.
  *
@@ -51,11 +52,6 @@ export interface RoomHold {
    * question, for the bytes are stored already; said just before the first of them go, so that a measurement in between does not miss them.
    */
   comesAgain(part: Partial<Amount>): void;
-  /**
-   * What the operation replaces is removed now, before what takes its place is written: from here on the whole of it is promised, where it was only the
-   * difference, so that nobody else is given the room between the two. Said just before the removal; a second time it does nothing.
-   */
-  replacedGoes(): void;
   /** The operation is over, and what was promised may be written. */
   end(): void;
   /** The operation is over and wrote nothing of what is still open. */
@@ -67,7 +63,7 @@ export interface RoomShort { readonly limit: RoomLimit; readonly wouldTake: numb
 export type RoomAnswer = { readonly held: RoomHold; readonly short?: undefined } | { readonly short: RoomShort; readonly held?: undefined };
 
 export interface AskOptions {
-  /** It comes again by itself when it is refused: the kept figure decides, however old, unless the store gives no newer one. Only a first one is waited for. */
+  /** It comes again by itself when it is refused: the kept figure decides, however old, unless the store gives none now. Only a first one is waited for. */
   readonly arriving?: boolean | undefined;
   /** Free what can be freed; true when something was. Asked once, before a refusal, or behind one that the kept figure decided. */
   readonly makeRoom?: (() => Promise<boolean>) | undefined;
@@ -86,7 +82,7 @@ export interface LedgerDeps<F extends Amount> {
 
 /** The longest a question waits for a figure, and the age at which a running measurement counts as one that does not come back. */
 export const ROOM_WAIT_MS = 5_000;
-/** The youngest age at which a kept figure is renewed behind a pass. */
+/** The youngest age at which a kept figure is renewed behind a pass, and how long a store whose measurement failed counts as one that gives no figure. */
 export const RENEW_AFTER_MS = 10_000;
 /** How many times its own length the store is left alone after a measurement. */
 export const REST_PER_MEASURED = 10;
@@ -161,11 +157,11 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /**
    * For who only says how full it is: wait until there is a figure of at most `noOlderThanMs`, and no longer than a question does. Behind one that stands
-   * a newer begins when it is due. False when there is none: the measurement failed or hangs, or one failed a moment ago and is not asked for again.
+   * a newer begins when it is due. False when there is none: the measurement failed, or the store gives none now and is not waited for.
    */
   async known(noOlderThanMs = Number.POSITIVE_INFINITY): Promise<boolean> {
     if (this.isYoungerThan(noOlderThanMs)) { this.renewWhenDue(); return true; }
-    if (this.failed && this.now() - this.endedAt < RENEW_AFTER_MS) return false;
+    if (this.noFigureNow) return false;
     const outcome = await this.cameWithin(() => this.running?.done ?? this.begin(), this.now() + ROOM_WAIT_MS);
     if (!outcome.measured) this.deps.unmeasured(outcome.why);
     return outcome.measured;
@@ -176,21 +172,23 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
   async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom, near = [] }: AskOptions = {}): Promise<RoomAnswer> {
-    const brings = whole(growth);
-    let asked = brings;
-    if (this.fits(asked, limits) && (!growth.replaced || this.fits(asked, near))) return this.passed(asked, brings);
+    let asked = whole(growth);
+    if (this.fits(asked, limits) && (!growth.replaced || this.fits(asked, near))) return this.passed(asked);
     if (growth.replaced) {
       asked = minus(asked, whole(await growth.replaced()));
-      if (this.fits(asked, limits)) return this.passed(asked, brings);
+      if (this.fits(asked, limits)) return this.passed(asked);
     }
-    const turnedAway = arriving && this.current ? this.shortOf(asked, limits) : undefined;
-    if (turnedAway) {
-      if (this.failed || this.hangs) {
-        this.deps.unmeasured(this.failed ? this.failed.why : notInTime());
-        return this.passed(asked, brings);
+    if (arriving) {
+      const none = this.noFigureNow;
+      if (none) {
+        this.deps.unmeasured(none.why);
+        return this.passed(asked);
       }
-      this.renewBehindRefusal(makeRoom);
-      return { short: turnedAway };
+      const short = this.current ? this.shortOf(asked, limits) : undefined;
+      if (short) {
+        this.renewBehindRefusal(makeRoom);
+        return { short };
+      }
     }
     let until = this.now() + ROOM_WAIT_MS;
     let again = 0;
@@ -199,10 +197,10 @@ export class RoomLedger<F extends Amount = Amount> {
       const outcome = await this.measuredFromNow(until);
       if (!outcome.measured) {
         this.deps.unmeasured(outcome.why);
-        return { held: this.hold(asked, brings) };
+        return { held: this.hold(asked) };
       }
       const short = this.shortOf(asked, limits);
-      if (!short) return { held: this.hold(asked, brings) };
+      if (!short) return { held: this.hold(asked) };
       // An operation that ended while this was measured may stand in the figure and in the promises: only a newer figure can tell.
       if (again < MEASURED_AGAIN_MAX && !this.shortOf(asked, limits, this.open)) { again++; continue; }
       if (mayMakeRoom) {
@@ -213,9 +211,9 @@ export class RoomLedger<F extends Amount = Amount> {
     }
   }
 
-  private passed(asked: Amount, brings: Amount): RoomAnswer {
+  private passed(asked: Amount): RoomAnswer {
     this.renewWhenDue();
-    return { held: this.hold(asked, brings) };
+    return { held: this.hold(asked) };
   }
 
   /** Does it fit by what is known now? Without a figure only what makes nothing bigger does. */
@@ -233,20 +231,10 @@ export class RoomLedger<F extends Amount = Amount> {
     return undefined;
   }
 
-  /**
-   * Promise `asked`, of an operation that `brings` so much without what it replaces. What it takes away in one part is not promised as room in the other:
-   * it is still there until it is written.
-   */
-  private hold(asked: Amount, brings: Amount): RoomHold {
-    const atLeastNothing = ({ files, brain }: Amount): Amount => ({ files: Math.max(0, files), brain: Math.max(0, brain) });
-    let mine = atLeastNothing(asked);
-    /** What was not promised because something goes for it. */
-    let inPlaceOfReplaced = atLeastNothing(minus(brings, mine));
+  /** Promise `asked`. What the operation takes away in one part is not promised as room in the other: it is still there until it is written. */
+  private hold(asked: Amount): RoomHold {
+    let mine: Amount = { files: Math.max(0, asked.files), brain: Math.max(0, asked.brain) };
     this.open = plus(this.open, mine);
-    const promiseMore = (part: Amount): void => {
-      mine = plus(mine, part);
-      this.open = plus(this.open, part);
-    };
     /** Take `part` out of what is still promised here, never more than that. */
     const take = (part: Amount): Amount => {
       const taken = { files: Math.min(mine.files, part.files), brain: Math.min(mine.brain, part.brain) };
@@ -257,11 +245,10 @@ export class RoomLedger<F extends Amount = Amount> {
     let isOver = false;
     return {
       landed: (part) => { this.endedSince = plus(this.endedSince, take(whole(part))); },
-      comesAgain: (part) => { if (!isOver) promiseMore(whole(part)); },
-      replacedGoes: () => {
+      comesAgain: (part) => {
         if (isOver) return;
-        promiseMore(inPlaceOfReplaced);
-        inPlaceOfReplaced = NOTHING;
+        mine = plus(mine, whole(part));
+        this.open = plus(this.open, whole(part));
       },
       end: () => { isOver = true; this.endedSince = plus(this.endedSince, take(mine)); },
       cancel: () => { isOver = true; take(mine); },
@@ -273,6 +260,12 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** A measurement runs that was waited for in vain already, or could have been. */
   private get hangs(): boolean { return this.running !== undefined && this.now() - this.running.since >= ROOM_WAIT_MS; }
+
+  /** Why the store gives no figure now: a measurement hangs, or the last one failed a moment ago. Undefined when nothing says that it gives none. */
+  private get noFigureNow(): { readonly why: unknown } | undefined {
+    if (this.hangs) return { why: notInTime() };
+    return this.now() - this.endedAt < RENEW_AFTER_MS ? this.failed : undefined;
+  }
 
   /** Wait for `measurement` until `until` at the longest, and not at all while one hangs. */
   private async cameWithin(measurement: () => Promise<Outcome>, until: number): Promise<Outcome> {
@@ -310,9 +303,13 @@ export class RoomLedger<F extends Amount = Amount> {
     void makeRoom().then(measure, measure);
   }
 
-  /** A measurement runs, or the last one ended less than `atLeast` ms or {@link REST_PER_MEASURED} times its own length ago. */
+  /**
+   * A measurement runs, or the store has its rest: `atLeast` ms and {@link REST_PER_MEASURED} times what the last one took. After one that failed it is
+   * {@link RENEW_AFTER_MS}, for as long as that failure stands for a store that gives no figure.
+   */
   private isMeasuredOrRests(atLeast: number): boolean {
-    return this.running !== undefined || this.next !== undefined || this.now() - this.endedAt < Math.max(atLeast, REST_PER_MEASURED * this.took);
+    const rest = this.failed ? RENEW_AFTER_MS : Math.max(atLeast, REST_PER_MEASURED * this.took);
+    return this.running !== undefined || this.next !== undefined || this.now() - this.endedAt < rest;
   }
 
   /** Start a measurement; none runs. It never rejects. */

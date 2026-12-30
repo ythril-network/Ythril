@@ -5,8 +5,8 @@
  *
  * - **One request at a time works on an upload,** from storing its range to the end of the request that got the last one and puts the file together.
  *   The turn is taken when the body of the range is here, so a slow sender holds up nobody.
- * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room once, before its first range is staged, and
- *   again for the rest when another limit stands than then; when nothing of it is staged it is promised nothing.
+ * - **What is staged of an upload and what it is promised are together the whole file.** It asks for room once, before its first range is staged. A limit
+ *   that is set later is asked for the rest, and what it is promised under the others stands meanwhile. When nothing of it is staged it is promised nothing.
  *
  * ## What they prevent
  *
@@ -32,6 +32,7 @@
  */
 import { QuotaError } from '../quota/quota.js';
 import type { Growth, RoomHold } from '../quota/room-ledger.js';
+import type { HeldRoom } from '../quota/space-room.js';
 import { RecordWriteRaceLost } from '../util/errors.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { settledWithin } from '../util/time-bound.js';
@@ -67,18 +68,14 @@ export interface CompleteUpload extends RoomHold {
 export type StoredRange = { received: number; complete: false } | { received: number; complete: true; room: CompleteUpload };
 
 export interface UploadRoomDeps {
-  readonly hold: (spaceId: string, growth: () => Growth | Promise<Growth>) => Promise<RoomHold>;
-  /** What a hold in the space counts in now (`countedIn`, `quota/space-room.ts`). */
-  readonly countedIn: (spaceId: string) => readonly object[];
+  readonly hold: (spaceId: string, growth: () => Growth | Promise<Growth>) => Promise<HeldRoom>;
   /** The bytes staged of an upload now: 0 where it has no folder. */
   readonly stagedBytes: (upload: UploadName) => Promise<number>;
   readonly removeStaged: (upload: UploadName) => Promise<void>;
 }
 
-/** An upload that is promised room, and what that counts in. `staged`: the bytes of its ranges that are taken out of the hold. */
-interface PromisedUpload extends UploadName { readonly hold: RoomHold; readonly countsIn: readonly object[]; staged: number }
-
-const areSame = (a: readonly object[], b: readonly object[]): boolean => a.length === b.length && a.every((one, i) => one === b[i]);
+/** An upload that is promised room. `staged`: the bytes of its ranges that are taken out of the hold. */
+interface PromisedUpload extends UploadName { readonly hold: HeldRoom; staged: number }
 
 export class UploadRooms {
   private readonly uploads = new Map<string, PromisedUpload>();
@@ -188,19 +185,13 @@ export class UploadRooms {
   }
 
   private async promise({ id, spaceId, growth }: UploadToStage, staged: number): Promise<PromisedUpload> {
-    const countsIn = this.deps.countedIn(spaceId);
+    const rest = async (): Promise<Growth> => {
+      const whole = await growth();
+      return { ...whole, files: (whole.files ?? 0) - staged };
+    };
     const known = this.uploads.get(id);
-    if (!known || !areSame(known.countsIn, countsIn)) {
-      const rest = async (): Promise<Growth> => {
-        const whole = await growth();
-        return { ...whole, files: (whole.files ?? 0) - staged };
-      };
-      // A limit that was set since would never hear of it. What it lacks is worked out before its room goes, or a save beside it could take that.
-      const lacks = known && await rest();
-      known?.hold.cancel();
-      this.uploads.delete(id);
-      const hold = await this.deps.hold(spaceId, () => lacks ?? rest());
-      const upload: PromisedUpload = { id, spaceId, hold, countsIn, staged };
+    if (!known) {
+      const upload: PromisedUpload = { id, spaceId, hold: await this.deps.hold(spaceId, rest), staged };
       this.uploads.set(id, upload);
       return upload;
     }
@@ -214,6 +205,8 @@ export class UploadRooms {
       known.hold.landed({ files: staged - known.staged });
     }
     known.staged = staged;
+    // A limit that was set since has not heard of it.
+    await known.hold.coverNewLimits(rest);
     return known;
   }
 

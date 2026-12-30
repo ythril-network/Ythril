@@ -22,7 +22,7 @@ import { sectionChunk } from './section-chunker.js';
 import { paragraphChunk } from './paragraph-chunker.js';
 import type { Chunk } from './types.js';
 import { ConversionUnavailableError } from './types.js';
-import { writeFile, writeFileBytes } from '../files.js';
+import { listDir, writeFile, writeFileBytes } from '../files.js';
 import { resolveSafePathChecked } from '../sandbox.js';
 import { col, asFilter } from '../../db/mongo.js';
 import { chunkVectorsFor } from '../chunk-vectors.js';
@@ -35,9 +35,9 @@ import type { FileMetaDoc, DocExtractionMode, TextLevel } from '../../config/typ
 import type { StepProgress } from './types.js';
 import { log, peerText } from '../../util/log.js';
 import { enqueueMediaJob, cancelJobsOwnedBy } from '../media/job-queue.js';
-import { convertedFileOf, extractedTreeOf, movedRoot, sidecarsOf, type PathKind, type Sidecar } from '../moved-paths.js';
+import { convertedFileOf, extractedTreeOf, isAtOrUnder, movedRoot, sidecarsOf, type PathKind, type Sidecar } from '../moved-paths.js';
 import { sidecarsOwnedBy } from '../sidecar-disk.js';
-import { deleteRowsDerivedFrom, rootsOfDirectoryPages, rowsOfFiles } from '../derived-rows.js';
+import { deleteRowsDerivedFrom, rootsOfDirectoryPages, rowsOfFiles, type FileRowSet } from '../derived-rows.js';
 import { retireFileMetaMany } from '../file-meta.js';
 import { READ_CHUNK, readStoredById } from '../../db/read-by-id.js';
 import { NOT_A_FLAGGED_ROW } from '../live-file-row.js';
@@ -46,7 +46,7 @@ import { embedderLooksDead, newEmbedTally, tallyEmbed } from '../media/embedder-
 import { isLeaseLost, shouldHeartbeat, stopIfLeaseLost, fenceOnClaim, writeUnderClaim, type JobClaim } from '../media/lease.js';
 import { embedChunksTotal, conversionChunksUnembeddedTotal } from '../../metrics/registry.js';
 import { spaceCollection } from '../../db/space-collection.js';
-import { replaceDerivedFileRows, type DerivedWriteOutcome } from '../derived-fields.js';
+import { markFileProcessing, replaceDerivedFileRows, type DerivedWriteOutcome } from '../derived-fields.js';
 import { mapLimit } from '../../util/map-limit.js';
 import { inChunks } from '../../util/chunks.js';
 import { assertSpaceTakesWrites } from '../../spaces/space-write-gate.js';
@@ -375,6 +375,11 @@ export interface ConversionStoreResult {
  * to be inserted as they were produced, unconditionally — so a conversion that finished after its file was moved
  * wrote its chunk records under the path the file had just left, where nothing would ever delete them. A claim
  * taken away before the commit now means nothing is written; after it, the records are there for whoever took it.
+ *
+ * **What it replaces goes in that same commit** (`opts.replaces`, Q-982), and so does what the file's own row says of its parts. A run that fails on the way (the
+ * model, the disk, the commit) leaves the earlier records whole, and a search never finds the file without its text. Its sidecar files lie at the same paths
+ * as those of the earlier run, which was made of the same bytes, so they are written over them before the commit, and what is no longer among them goes after
+ * it ({@link removeWhatWasNotStoredAgain}).
  */
 export async function storeConversionResults(
   spaceId: string,
@@ -400,10 +405,10 @@ export async function storeConversionResults(
     /** Checked between chunks; true means the claim is gone and this run throws `JobLeaseLostError`. */
     shouldStop?: () => boolean;
     /**
-     * Takes away what was made of these same bytes before. Called when the new passages are ready and not at all when none of them got a vector or the run
-     * was cut short: then nothing is stored, and what was there stays.
+     * What is there was made of these same bytes. It stays until all that this run made can be stored, and goes in the commit that stores it. When no passage
+     * got a vector or the run was cut short nothing is stored, and what was there stays.
      */
-    replaces?: () => Promise<void>;
+    replaces?: boolean;
   },
 ): Promise<ConversionStoreResult> {
   const originalId = toDocId(originalFilePath);
@@ -421,9 +426,16 @@ export async function storeConversionResults(
   const derivedDocs: FileMetaDoc[] = [];
   const imageJobs: Array<{ path: string; mimeType: string }> = [];
 
-  // Asked before a model is, and again before the write. A run that replaces something asks only then: until that is gone it may be what holds the path.
+  // Asked before a model is, and again before the write. A run that replaces something writes over what stands at the file's own sidecar, also over a copy that
+  // a member sent: it goes with the rest of what is replaced.
   const convertedPath = convertedFileOf(originalId);
-  if (convertedMarkdown !== null && !opts.replaces) await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
+  const ownSidecars = async (): Promise<readonly Sidecar[]> => {
+    const owned = await sidecarsOwnedBy(spaceId, originalId, 'file');
+    const goesToo = opts.replaces === true && owned.some(s => s.path === convertedPath);
+    if (convertedMarkdown !== null && !goesToo) await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
+    return owned;
+  };
+  await ownSidecars();
 
   // 1. Embed the chunks, before anything is written or replaced: it takes the longest, and it can fail.
   //
@@ -495,9 +507,7 @@ export async function storeConversionResults(
         // Per passage, and isolated: one busy answer for one passage of a long document stores the others and ends the file `partial`. The
         // tally counts apart a failure whose embedder was unavailable, so the run waits for it only when that was the case for every passage.
         tallyEmbed(tally, err);
-        // Counted, because a passage stored without a vector surfaces nowhere unless EVERY passage failed; and the message is the
-        // embedder's (an HTTP body can echo the document's own text), so it is peer text.
-        conversionChunksUnembeddedTotal.inc();
+        // The message is the embedder's (an HTTP body can echo the document's own text), so it is peer text.
         log.warn(`Chunk embed failed for ${peerText(spaceId)}/${peerText(chunkId)}: ${peerText(err)}`);
       }
     }
@@ -540,18 +550,20 @@ export async function storeConversionResults(
   }
   const unavailableFailures = tally.unavailable + skippedCalls;
 
-  if (opts.replaces) {
-    // Parts that a search finds do not go for parts that it cannot find: the job runs again, or fails and says so.
-    if (skippedCalls > 0 || (chunks.length > 0 && embedFailures === chunks.length)) {
-      return { chunkCount: chunks.length, convertedFileId: null, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
-    }
-    await opts.replaces();
+  // Parts that a search finds do not go for parts that it cannot find: the job runs again, or fails and says so.
+  if (opts.replaces && (skippedCalls > 0 || (chunks.length > 0 && embedFailures === chunks.length))) {
+    return { chunkCount: chunks.length, convertedFileId: null, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
   }
+
+  const owned = await ownSidecars();
+  // The bytes below are written before the commit, so a run that lost its claim stops here: the run that has the file now writes at the same paths.
+  await fenceOnClaim(spaceId, opts.claim);
+  const before = opts.replaces ? await rowsLeftBy(spaceId, [originalId], owned) : undefined;
+  const stoodBefore = new Set(before?.derived);
 
   // 2. Write the full converted Markdown to disk (binary formats only)
   let convertedFileId: string | null = null;
   if (convertedMarkdown !== null) {
-    await refuseConvertedPathHeldByOthers(spaceId, originalId, convertedPath);
     await writeFile(spaceId, convertedPath, convertedMarkdown);
     convertedFileId = toDocId(convertedPath);
 
@@ -601,6 +613,8 @@ export async function storeConversionResults(
         // record the fence then refused would retry against metadata that was never written.
         imageJobs.push({ path: imgPath, mimeType: `image/${img.ext === 'jpg' ? 'jpeg' : img.ext}` });
       } catch (err) {
+        // A picture the document has is not given up for a fault of the storage: the run ends, and what is there stays.
+        if (stoodBefore.has(imgId)) throw err;
         // Non-fatal: log and continue; other images and chunks still processed
         log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
       }
@@ -615,7 +629,9 @@ export async function storeConversionResults(
   // gone. The claim is the earlier, cheaper stop; the row's flag is the authoritative one (see that module).
   let stored: DerivedWriteOutcome;
   try {
-    stored = await replaceDerivedFileRows(spaceId, opts.claim, originalId, derivedDocs, { batch: INSERT_BATCH });
+    stored = await replaceDerivedFileRows(spaceId, opts.claim, originalId, derivedDocs, {
+      batch: INSERT_BATCH, insteadOf: before?.derived ?? [], parts: { chunkCount: chunks.length, convertedFileId: convertedFileId ?? undefined },
+    });
   } catch (err) {
     // The sidecar FILES were written before the commit, so a refused commit can leave them at a path whose file has
     // gone — moved or deleted mid-run — where sync would advertise them for ever. Only when the file is gone: under a
@@ -654,6 +670,11 @@ export async function storeConversionResults(
     }
     return { chunkCount: 0, convertedFileId: null, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
   }
+
+  // Counted once they are stored, because a passage without a vector surfaces nowhere unless EVERY passage failed. Those that were not sent are not counted: the
+  // run is handed back, and its rows do not last.
+  conversionChunksUnembeddedTotal.inc(embedFailures - skippedCalls);
+  if (before) await removeWhatWasNotStoredAgain(spaceId, opts.claim, originalId, owned, before, new Set(derivedDocs.map(d => d._id)));
 
   for (const job of imageJobs) {
     await enqueueMediaJob(spaceId, job.path, job.mimeType, 'image').catch(err =>
@@ -731,6 +752,8 @@ export async function deleteConversionArtifacts(
  * byte removal) are each preceded by the fence's write (`fenceOnClaim`): a run that lost its claim does none of them. The window that remains
  * is one step long, and a new run reaches those bytes and jobs only after its own clear and a whole conversion.
  *
+ * What the file's own row says of its parts goes before them, so it never names any that are not there.
+ *
  * `deleteConversionArtifacts` stays for the callers that hold no claim and own no run: a delete, a remove, a peer's tombstone, a
  * declined replacement. The file's OWN job is never cancelled here (`cancelJobsOwnedBy`): it is the claim this run holds.
  */
@@ -742,10 +765,38 @@ export async function deleteConversionArtifactsUnderClaim(spaceId: string, claim
   // The jobs go first, so none starts over what is being removed — after the fence, so a run that lost its claim cancels none.
   await fenceOnClaim(spaceId, claim);
   await cancelJobsOwnedBy(spaceId, originalId, 'file');
+  await markFileProcessing(spaceId, claim, { chunkCount: undefined, convertedFileId: undefined });
   // The rows and the bytes by the same step every remover takes: the claim is the fence INSIDE it, so no step of it runs unfenced.
   await removeWhatSidecarsLeft(spaceId, [originalId], owned, claim);
 
   log.info(`Cleared the conversion artifacts of ${peerText(spaceId)}/${peerText(originalId)} under its run's claim`);
+}
+
+/**
+ * What an earlier run of the same bytes left and this one did not store again, once the new rows are in (the old ones went with that commit: `before`).
+ *
+ * The jobs of its pictures go first, so none of them makes more. Then the rows that such a job stored since `before` was read, and those that an arrival made.
+ * Then the bytes: the converted copy when there is none now, and each picture that is not among the new ones. `stored`: the ids of the new rows.
+ *
+ * Each step stands behind the fence, as in {@link deleteConversionArtifactsUnderClaim}. A run that fails here is tried again and finds what is left.
+ */
+async function removeWhatWasNotStoredAgain(
+  spaceId: string, claim: JobClaim, fileId: string, owned: readonly Sidecar[], before: RowsLeft, stored: ReadonlySet<string>,
+): Promise<void> {
+  await fenceOnClaim(spaceId, claim);
+  await cancelJobsOwnedBy(spaceId, fileId, 'file');
+  await removeSidecarRows(spaceId, [fileId], owned, claim, stored);
+  // Of every row that went, also where one of the same id is stored now: what its job waited for, or failed at, was the old text.
+  await retireEmbedWorkOfRemovedRows(spaceId, { ids: [...before.derived, ...before.arrived] });
+  await fenceOnClaim(spaceId, claim);
+  const isStored = (at: string): boolean => stored.has(toDocId(at));
+  for (const { path: at, shape } of owned) {
+    const inside = shape === 'tree' && [...stored].some(id => isAtOrUnder(id, toDocId(at)))
+      ? (await listDir(spaceId, at)).map(({ name }) => `${at}/${name}`)
+      : [at];
+    for (const p of inside) if (!isStored(p)) await rmArtifactPath(spaceId, p);
+  }
+  await forgetSidecarCache(spaceId, owned);
 }
 
 /**
@@ -771,6 +822,18 @@ async function removeWhatSidecarsLeft(spaceId: string, roots: readonly string[],
   await removeSidecarBytesAndCache(spaceId, owned);
 }
 
+/** What stands of some files and of their sidecars, the files' own rows aside: the rows derived from them, at every level, and those that an arrival made. */
+interface RowsLeft extends FileRowSet { readonly derived: readonly string[]; readonly arrived: readonly string[] }
+
+async function rowsLeftBy(spaceId: string, roots: readonly string[], owned: readonly Sidecar[]): Promise<RowsLeft> {
+  // The selection a move carries as well (`rowsOfFiles`): what the roots and the sidecars' rows leave, at every level.
+  const rows = await rowsOfFiles(spaceId, roots, owned);
+  const arrived = rows.atSidecars.filter(r => r.parentFileId === undefined).map(r => r._id);
+  // Not the roots: a root is the caller's (a re-conversion keeps its file).
+  const others = new Set([...roots, ...arrived]);
+  return { ...rows, arrived, derived: [...rows.ids].filter(id => !others.has(id)) };
+}
+
 /**
  * The ROW half of {@link removeWhatSidecarsLeft}: steps 1 to 4, for `roots` and `owned`, which a directory's delete runs once per page of roots.
  *
@@ -779,20 +842,16 @@ async function removeWhatSidecarsLeft(spaceId: string, roots: readonly string[],
  * command whose size is the file's, so the derived rows are taken BY ID here and by parent, a command per level, without a claim), the steps
  * that cannot join a transaction (the retire of an arrival's row, of the embed work) each after a fence. A run that lost its claim stops at the
  * next step and what the run that replaced it wrote stays. The fence is inside, so a caller that passes a claim cannot drop it; without one
- * the removal is the unfenced delete of a caller that owns no run.
+ * the removal is the unfenced delete of a caller that owns no run. A run that stored its new rows already keeps them (`keep`, read with a claim only).
  */
-async function removeSidecarRows(spaceId: string, roots: readonly string[], owned: readonly Sidecar[], claim?: JobClaim): Promise<void> {
+async function removeSidecarRows(
+  spaceId: string, roots: readonly string[], owned: readonly Sidecar[], claim?: JobClaim, keep: ReadonlySet<string> = new Set(),
+): Promise<void> {
   assertSpaceTakesWrites(spaceId, 'files');
   const files = col<FileMetaDoc>(spaceCollection(spaceId, 'files'));
-  // The selection a move carries as well (`rowsOfFiles`): what the roots and the sidecars' rows leave, at every level.
-  const { atSidecars, ids, parents } = await rowsOfFiles(spaceId, roots, owned);
-  const arrived = atSidecars.filter(r => r.parentFileId === undefined).map(r => r._id);
-  // Not the roots: a root is the caller's (a re-conversion keeps its file).
-  const rootSet = new Set(roots);
-  const taken = [...ids].filter(id => !rootSet.has(id));
+  const { atSidecars, parents, ...left } = await rowsLeftBy(spaceId, roots, owned);
+  const arrived = left.arrived.filter(id => !keep.has(id)), derived = left.derived.filter(id => !keep.has(id));
   if (claim) {
-    const arrivedSet = new Set(arrived);
-    const derived = taken.filter(id => !arrivedSet.has(id));
     for (const part of inChunks(derived, READ_CHUNK)) {
       await writeUnderClaim(spaceId, claim, session => files.deleteMany(asFilter<FileMetaDoc>({ _id: { $in: part } }), { session }));
       await retireEmbedWorkOfRemovedRows(spaceId, { ids: part });
@@ -806,13 +865,19 @@ async function removeSidecarRows(spaceId: string, roots: readonly string[], owne
   if (claim && arrived.length > 0) await fenceOnClaim(spaceId, claim);
   await retireFileMetaMany(spaceId, arrived);
   // The embed jobs of every row taken, read from the rows and never by an id prefix: with a claim the derived rows' went with their chunks above.
-  await retireEmbedWorkOfRemovedRows(spaceId, { ids: claim ? arrived : taken });
+  await retireEmbedWorkOfRemovedRows(spaceId, { ids: claim ? arrived : [...derived, ...arrived] });
 }
 
 /** The BYTES and cache half of {@link removeWhatSidecarsLeft} (step 5), run once after the last row page. */
 async function removeSidecarBytesAndCache(spaceId: string, owned: readonly Sidecar[]): Promise<void> {
   await removeSidecarBytes(spaceId, owned);
-  await forgetPathKeyedCache(spaceId, { ids: owned.filter(s => s.shape === 'file').map(s => s.path), under: owned.filter(s => s.shape === 'tree').map(s => s.path) });
+  await forgetSidecarCache(spaceId, owned);
+}
+
+async function forgetSidecarCache(spaceId: string, owned: readonly Sidecar[]): Promise<void> {
+  await forgetPathKeyedCache(spaceId, {
+    ids: owned.filter(s => s.shape === 'file').map(s => s.path), under: owned.filter(s => s.shape === 'tree').map(s => s.path),
+  });
 }
 
 /**

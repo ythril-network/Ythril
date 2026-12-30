@@ -176,16 +176,18 @@ const boundsOf = (spaceId: string): readonly Bound[] => [boundOfSpace(spaceId), 
 /** Is there a limit that a write into the space could meet? For a caller that has to add up what it brings while it does something else. */
 export const isLimited = (spaceId: string): boolean => boundsOf(spaceId).length > 0;
 
-/**
- * What a hold in the space counts in now. The answer has the same members as long as the same limits stand, however much they allow; one that was taken out
- * and set again is another. For an operation that is not one call: its room was asked of the limits that stood at its first part.
- */
-export const countedIn = (spaceId: string): readonly object[] => boundsOf(spaceId).map(bound => bound.of);
-
 /** What an operation brings, or how to work it out: a function is called only where there is a limit. */
 export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 
-const NOTHING_HELD: RoomHold = { landed: () => {}, comesAgain: () => {}, replacedGoes: () => {}, end: () => {}, cancel: () => {} };
+/** The room of an operation under every limit that was asked for it: the space's own and the instance's. */
+export interface HeldRoom extends RoomHold {
+  /**
+   * For an operation that is not one call: have `rest`, which is what it still lacks, promised under each limit that was set since the last question too, or
+   * throw the {@link QuotaError} of the one that has no room. What is promised under the others stands meanwhile and afterwards, whatever the answer is. A
+   * limit that was only changed is not asked again; one that was taken out and set again is a new one.
+   */
+  coverNewLimits(rest: AskedGrowth): Promise<void>;
+}
 
 export interface RoomOptions {
   /** It comes from another member, which offers it again (`AskOptions`, `quota/room-ledger.ts`). */
@@ -200,11 +202,27 @@ export interface RoomOptions {
  * Promise room for `growth` in `spaceId`, or throw the {@link QuotaError} of the limit that has none. For an operation that is not one call (an upload
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
-export async function holdRoom(
-  spaceId: string, growth: AskedGrowth, { arriving = false, fromAnotherSpace = false, onlyTried = false }: RoomOptions = {},
-): Promise<RoomHold> {
-  const bounds = boundsOf(spaceId).filter(({ holder }) => holder !== null || !fromAnotherSpace);
-  if (bounds.length === 0) return NOTHING_HELD;
+export async function holdRoom(spaceId: string, growth: AskedGrowth, { fromAnotherSpace = false, ...how }: RoomOptions = {}): Promise<HeldRoom> {
+  const holds = new Map<Bounded, RoomHold>();
+  const coverNewLimits = async (asked: AskedGrowth): Promise<void> => {
+    const bounds = boundsOf(spaceId).filter(({ of, holder }) => !holds.has(of) && (holder !== null || !fromAnotherSpace));
+    if (bounds.length === 0) return;
+    for (const [of, hold] of await promisedBy(bounds, asked, how)) holds.set(of, hold);
+  };
+  await coverNewLimits(growth);
+  return {
+    landed: (part) => { for (const hold of holds.values()) hold.landed(part); },
+    comesAgain: (part) => { for (const hold of holds.values()) hold.comesAgain(part); },
+    end: () => { for (const hold of holds.values()) hold.end(); },
+    cancel: () => { for (const hold of holds.values()) hold.cancel(); },
+    coverNewLimits,
+  };
+}
+
+/** Have `growth` promised by all of `bounds`, or by none: then the {@link QuotaError} of the first that has no room is thrown. */
+async function promisedBy(
+  bounds: readonly Bound[], growth: AskedGrowth, { arriving = false, onlyTried = false }: Pick<RoomOptions, 'arriving' | 'onlyTried'>,
+): Promise<ReadonlyMap<Bounded, RoomHold>> {
   const { dropIdleUploads } = roomSources();
   const grows = typeof growth === 'function' ? await growth() : growth;
   // Both may need to know what is replaced; it is read once.
@@ -212,16 +230,11 @@ export async function holdRoom(
   const read = grows.replaced;
   const asked: Growth = { ...grows, replaced: read && (() => (replaced ??= read())) };
 
-  const holds: RoomHold[] = [];
-  const all: RoomHold = {
-    landed: (part) => { for (const hold of holds) hold.landed(part); },
-    comesAgain: (part) => { for (const hold of holds) hold.comesAgain(part); },
-    replacedGoes: () => { for (const hold of holds) hold.replacedGoes(); },
-    end: () => { for (const hold of holds) hold.end(); },
-    cancel: () => { for (const hold of holds) hold.cancel(); },
-  };
+  const holds = new Map<Bounded, RoomHold>();
+  const giveBack = (): void => { for (const hold of holds.values()) hold.cancel(); };
   try {
-    for (const { of: { ledger, watch, refusal }, limits, soft, holder } of bounds) {
+    for (const { of, limits, soft, holder } of bounds) {
+      const { ledger, watch, refusal } = of;
       // An upload's parts are files: they give no room to a limit on records alone. What arrives may be answered before they are gone.
       const makeRoom = limits.some(l => l.name !== 'brain') ? () => measured(holder, () => dropIdleUploads(holder)) : undefined;
       const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom, near: toldFrom(limits, soft) });
@@ -233,18 +246,15 @@ export async function holdRoom(
         }
         throw refused;
       }
-      holds.push(held);
+      holds.set(of, held);
     }
-    if (onlyTried) {
-      all.cancel();
-      return NOTHING_HELD;
-    }
-    await sayUse(bounds, { files: asked.files ?? 0, brain: asked.brain ?? 0 }, !arriving);
+    if (!onlyTried) await sayUse(bounds, { files: asked.files ?? 0, brain: asked.brain ?? 0 }, !arriving);
   } catch (err) {
-    all.cancel();
+    giveBack();
     throw err;
   }
-  return all;
+  if (onlyTried) giveBack();
+  return holds;
 }
 
 const EVERY_PART: Amount = { files: 1, brain: 1 };
@@ -316,13 +326,13 @@ async function inOperation<T>(spaceId: string, run: () => Promise<T>): Promise<T
 
 /**
  * Run `run`, which makes `spaceId` bigger by at most `growth`, when there is room for it; else throw the {@link QuotaError} before it starts. The room
- * is held while it runs and given back however it ends. `run` gets the hold for what only it can know (`replacedGoes`), and never ends it.
+ * is held while it runs and given back however it ends.
  */
-export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: (room: RoomHold) => Promise<T>, options?: RoomOptions): Promise<T> {
-  if (operations.getStore()?.some(o => o.open && o.spaceId === spaceId)) return run(NOTHING_HELD);
+export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () => Promise<T>, options?: RoomOptions): Promise<T> {
+  if (operations.getStore()?.some(o => o.open && o.spaceId === spaceId)) return run();
   const room = await holdRoom(spaceId, growth, options);
   try {
-    return await inOperation(spaceId, () => run(room));
+    return await inOperation(spaceId, run);
   } finally {
     room.end();
   }
