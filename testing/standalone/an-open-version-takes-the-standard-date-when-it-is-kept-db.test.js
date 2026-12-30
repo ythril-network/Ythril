@@ -15,7 +15,8 @@
  * afterwards like any other with an unclear one.
  *
  * What was settled is told by what a version says, too: an open version of the same content in another text goes with the one that is settled, and an
- * entry that another member wrote when it kept a version is shown as that version, whose text the entry no longer has.
+ * entry that another member wrote when it kept a version is shown as that version, whose text the entry no longer has. A redacted version goes with
+ * no other one: what it said is not known.
  *
  * Both of Review's transports are asked, for each of the three dates of an entry.
  *
@@ -81,11 +82,12 @@ describe('an open version of a chrono entry and the standard form of its dates',
     }
   });
 
-  /** The record `id` on 24 December and an open version of it for each of `dates`; the versions. */
+  /** The record `id` on 24 December and an open version of it for each of `dates`, which differs from it in its dates alone; the versions. */
   async function seeded(id, ...dates) {
-    await rows().insertOne(build.chrono(SPACE, id, SEQ, { startsAt: '2026-12-24', pos: SEQ, posAtSeq: SEQ }));
+    const title = 'one title';
+    await rows().insertOne(build.chrono(SPACE, id, SEQ, { title, startsAt: '2026-12-24', pos: SEQ, posAtSeq: SEQ }));
     const open = [];
-    for (const text of dates) open.push(await seedFork(door, SPACE, 'chrono', id, SEQ, text));
+    for (const text of dates) open.push(await seedFork(door, SPACE, 'chrono', id, SEQ, { title, ...text }));
     return open;
   }
 
@@ -114,6 +116,19 @@ describe('an open version of a chrono entry and the standard form of its dates',
         assert.deepEqual((await rows().find({ forkOf: 'repeated' }).toArray()).map(r => r._id), [other._id]);
       });
     }
+
+    it(`${transport}: a redacted open version stays when another one that reads alike is settled`, async () => {
+      const redacted = { contentRedacted: true, contentRedactedAt: '2026-09-02T00:00:00.000Z' };
+      const madeFrom = await seeded('redacted', { startsAt: '2026-12-31', description: 'one' }, { startsAt: '2026-12-31', description: 'two' }, { startsAt: '2026-12-31' });
+      await rows().updateMany({ _id: { $in: madeFrom.slice(0, 2).map(v => v._id) } }, { $set: redacted, $unset: { description: '' } });
+      const [first, second, whole] = madeFrom;
+      for (const [settled, left] of [[whole, [first, second]], [first, [second]]]) {
+        const { ok, sentence, body } = await review.resolve[transport]('chrono', settled._id, 'parent');
+        assert.equal(ok, true, sentence);
+        assert.deepEqual(body.siblingsRemoved, []);
+        assert.deepEqual((await rows().find({ forkOf: 'redacted' }).toArray()).map(r => r._id).sort(), left.map(v => v._id).sort());
+      }
+    });
 
     it(`${transport}: the list says which side another member kept, by what the versions say`, async () => {
       const kept = { 'this version': '2026-12-31', original: '2026-12-24' };
