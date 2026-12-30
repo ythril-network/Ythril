@@ -88,6 +88,10 @@ const ALLOWED = new Map([
   ['server/src/brain/forks.ts:forksOfSpace',
     'Review\'s page: the fork rows and their parents by `$in` with a projection of the version fields, inside the list\'s read bound; the parents'
     + ' may be absent (an orphan) and the answer says so per row, which the reader\'s map would equally say, but the read is the list\'s own page.'],
+  // bundle-471 (Q-1141): a transaction names one row it wrote, as the mark that it landed.
+  ['server/src/brain/relink-references.ts:witnessOfRelinks',
+    'ANY ONE of the rows a relink wrote, with its position (`findOne`, projected to `_id` and `pos`): one is enough to say later whether the transaction'
+    + ' landed. A merge can relink thousands of edges, and the reader would fetch every one of them.'],
   // bundle-72: lifted out of `predicate-recall.ts:indexIsBehind`, which now asks it, as do recall and the face gallery.
   ['server/src/brain/index-should-serve.ts:whetherIndexShouldServe',
     'an existence PROBE (`findOne`, one row or none) over the ids a vector batch did not return, ANDed with a vector-'
