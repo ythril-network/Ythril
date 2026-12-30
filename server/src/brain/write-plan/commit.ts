@@ -70,26 +70,35 @@ import type { RefKind } from '../../config/types-knowledge.js';
 import type { DesiredLinks } from '../links.js';
 import { COMMIT_ORDER, PLAN_KINDS, dependencyFailed, type CommitOutcome, type PlanKind, type WritePlan } from './types.js';
 import { admitSpaceWrite, admitSpaceWriteUnit, assertSpaceTakesWrites, isSpaceNotWritable } from '../../spaces/space-write-gate.js';
+import { plansGrowth } from '../../quota/record-growth.js';
+import { withRoom } from '../../quota/space-room.js';
 
 /**
  * Write `plans` (all for `spaceId`) and say what happened to each, in the order given.
  *
  * `somethingLanded`: an EARLIER commit of the same request already stored something (a batch writing the edges that waited on a
  * re-planned record), so this commit is held to the promise above from its first stage: a failure is an outcome, never a throw.
+ *
+ * Nothing is written where the storage limit has no room for all of them (`withRoom`, the `QuotaError` every door answers 507). A request of several
+ * commits asked for the whole of it, so its later commits are not asked again.
  */
 export async function commitPlans(
   spaceId: string, plans: readonly WritePlan[], opts: { somethingLanded?: boolean } = {},
 ): Promise<CommitOutcome[]> {
+  for (const p of plans) {
+    if (p.spaceId !== spaceId) {
+      throw new Error(`commitPlans: a plan decided for space '${p.spaceId}' was handed to a commit for '${spaceId}'`);
+    }
+    if (p.op === 'delete') throw new Error(`commitPlans: the ${p.kind} '${p.id}' is planned as a delete, which only a write group commits`);
+  }
+  return withRoom(spaceId, () => plansGrowth(spaceId, plans), () => landPlans(spaceId, plans, opts));
+}
+
+async function landPlans(spaceId: string, plans: readonly WritePlan[], opts: { somethingLanded?: boolean }): Promise<CommitOutcome[]> {
   // The triple index follows each stage's write while the work after it (link rows, embedding jobs) runs, and the commit returns only once
   // both are done (`SettlesOwed`, joined in the `finally`, bundle-378 Q-976 S3): every record door and kind saves through here.
   const settles = new SettlesOwed();
   try {
-    for (const p of plans) {
-      if (p.spaceId !== spaceId) {
-        throw new Error(`commitPlans: a plan decided for space '${p.spaceId}' was handed to a commit for '${spaceId}'`);
-      }
-      if (p.op === 'delete') throw new Error(`commitPlans: the ${p.kind} '${p.id}' is planned as a delete, which only a write group commits`);
-    }
     const outcomes = new Array<CommitOutcome | undefined>(plans.length);
     const landed: number[] = [];
     const landedBefore = opts.somethingLanded === true;

@@ -16,10 +16,10 @@
  *   space had room for. What can break is the schema's SIZE. A schema past the bound would be written to the config and then fail its snapshot
  *   write or its sync detached, with the caller told it was saved; it is refused here instead, with the limit named in bytes, before anything is
  *   written.
- * - **A schema that grows past the storage quota.** The snapshot rows are brain data (`dbStats` counts them in `measureUsage`), so a write
- *   that grows the schema asks the quota for the GROWTH (the new text less the stored one), as a fact write asks for its own bytes, and is
- *   refused `507` (`storageExceeded`) with the quota's sentence in figures a reader can compare ({@link quotaSentence}). Asking for the whole
- *   next schema refused a small addition to a large schema while the quota had room for it.
+ * - **A schema that grows past a storage limit.** The snapshot rows are records of the space, so a write that grows the schema asks for the GROWTH
+ *   (the new text less the stored one), as a fact write asks for its own bytes, and is refused with the answer of every write there is no room for
+ *   (`quota/quota-answer.ts`). Asking for the whole next schema refused a small addition to a large schema while there was room for it. A space
+ *   that is only being created has no limit of its own yet: the instance's are asked.
  * - **A space locked out of its own settings.** A write that does not grow the schema is never refused: it returns before the size test, so a
  *   space whose stored schema is already over the bound (it grew past it before, or the bound was lowered) still takes a settings change and a
  *   shrink, and at the storage limit an owner can still remove types to make room.
@@ -31,21 +31,18 @@
  */
 import type { SpaceMeta } from '../config/types.js';
 import { MAX_BSON_OBJECT_SIZE } from '../db/one-command.js';
-import { checkQuota, comparedSizes, QuotaError } from '../quota/quota.js';
+import { quotaAnswer, type NO_ROOM_STATUS, type NoRoomBody } from '../quota/quota-answer.js';
+import { holdRoom } from '../quota/space-room.js';
 import { schemaTextOf } from './schema-stamp.js';
 import { SCHEMA_SNAPSHOT_MAX_BYTES } from './schema-snapshot.js';
 
 /** The code of a schema past the size bound. */
 export const SCHEMA_TOO_LARGE = 'schema_too_large';
-/** The code of a schema write the storage quota refuses: the RDF import's and the bulk door's word for the same refusal. */
-export const SCHEMA_STORAGE_EXCEEDED = 'storage_exceeded';
 const TOO_LARGE = 413;
-const INSUFFICIENT_STORAGE = 507;
 
-export interface SchemaRoomRefusal {
-  status: typeof TOO_LARGE | typeof INSUFFICIENT_STORAGE;
-  body: { error: string; code: string; storageExceeded?: true };
-}
+export type SchemaRoomRefusal =
+  | { status: typeof TOO_LARGE; body: { error: string; code: typeof SCHEMA_TOO_LARGE } }
+  | { status: typeof NO_ROOM_STATUS; body: NoRoomBody };
 
 const MiB = 1024 * 1024;
 /** The digits the size of a schema is shown with. */
@@ -54,17 +51,8 @@ const SHOWN_DIGITS = 2;
 // One snapshot row must hold the bound and what it holds beside the text: the bound that binds first is the peer's, never the document's.
 if (SCHEMA_SNAPSHOT_MAX_BYTES >= MAX_BSON_OBJECT_SIZE) throw new Error('SCHEMA_SNAPSHOT_MAX_BYTES is no longer below one stored document: a schema inside it would not fit its snapshot row');
 
-/** The quota's refusal in figures that compare (`comparedSizes`). */
-export function quotaSentence(area: string, usedGiB: number, limitGiB: number): string {
-  const { unit, used, limit } = comparedSizes(usedGiB, limitGiB);
-  return `Storage ${area} hard limit exceeded: ${used} ${unit} used of ${limit} ${unit} allowed`;
-}
-
-/**
- * The refusal of a write that would store `next` as the schema of a space now holding `current`, or null when there is room. Asked before
- * anything is written; the quota is measured exactly (no reused measurement), as a person's single write is.
- */
-export async function schemaRoomRefusal(current: SpaceMeta | undefined, next: SpaceMeta): Promise<SchemaRoomRefusal | null> {
+/** The refusal of a write that would store `next` as the schema of `spaceId`, which now holds `current`, or null when there is room. Asked before anything is written. */
+export async function schemaRoomRefusal(spaceId: string, current: SpaceMeta | undefined, next: SpaceMeta): Promise<SchemaRoomRefusal | null> {
   const nextText = schemaTextOf(next);
   const nextBytes = Buffer.byteLength(nextText, 'utf8');
   const growth = nextBytes - Buffer.byteLength(schemaTextOf(current), 'utf8');
@@ -76,10 +64,12 @@ export async function schemaRoomRefusal(current: SpaceMeta | undefined, next: Sp
       + 'a schema may take: peers refuse to fetch a larger one, so it could never sync. Nothing was written; remove or shorten types to fit.' } };
   }
   try {
-    await checkQuota('brain', growth);
+    // The caller writes after this answer, or is refused for something else: either way the bytes count until the next measurement.
+    (await holdRoom(spaceId, { brain: growth })).end();
+    return null;
   } catch (err) {
-    if (!(err instanceof QuotaError)) throw err;
-    return { status: INSUFFICIENT_STORAGE, body: { error: quotaSentence(err.area, err.usedGiB, err.limitGiB), code: SCHEMA_STORAGE_EXCEEDED, storageExceeded: true } };
+    const noRoom = quotaAnswer(err);
+    if (!noRoom) throw err;
+    return noRoom;
   }
-  return null;
 }

@@ -12,7 +12,8 @@
  * ## What is asserted
  *
  *  - A space directory that cannot be listed is reported once, by name, and the space directories AFTER it are cleaned
- *    (the faulty one sorts first, because a walk that stops at the first failure leaves exactly those unswept).
+ *    (the faulty one sorts first, because a walk that stops at the first failure leaves exactly those unswept). So is one that
+ *    never answers: it held the pass, and with it the hourly job, for as long as its mount hung.
  *  - An upload that cannot be examined is that upload's failure: the others of the SAME space are still cleaned.
  *  - A missing `.chunks` root is not a failure: nothing is said. Any other failure of the root is thrown to the caller
  *    (the boot call and the interval job both say it), never answered as "nothing to clean".
@@ -38,6 +39,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { logLinesDuring } from './_log-lines.mjs';
 import { stripComments } from './_strip-comments.mjs';
+import { settle } from './_virtual-time.mjs';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-chunk-cleanup-'));
 process.env['DATA_ROOT'] = tmpDir;
@@ -102,6 +104,53 @@ describe('a bad chunk directory does not stop the cleanup of the others', () => 
     assert.equal(said.length, 1, `the faulty directory is reported exactly once: ${JSON.stringify(lines)}`);
     assert.match(said[0], /EACCES/, 'the line carries the reason');
     assert.ok(!lines.some((l) => l.includes(STEP) && l.includes(good)), 'the healthy space is not reported');
+  });
+
+  it('a space directory that never answers, as on a hung mount, is given up and reported, and the spaces after it are cleaned', async (t) => {
+    const { chunksDir } = freshRoot();
+    const hung = uniq('a-hung');
+    const good = uniq('b-healthy');
+    seedUpload(chunksDir, hung, 'u1', 48 * HOUR);
+    const goodUpload = seedUpload(chunksDir, good, 'u1', 48 * HOUR);
+
+    let asked;
+    const isAsked = new Promise((resolve) => { asked = resolve; });
+    const real = fsp.readdir;
+    fsp.readdir = (target, ...rest) => {
+      if (String(target) !== path.join(chunksDir, hung)) return real.call(fsp, target, ...rest);
+      asked();
+      return new Promise(() => {});
+    };
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let lines, cleaned;
+    try {
+      ({ lines, result: cleaned } = await logLinesDuring(async () => {
+        const pass = chunks.cleanupStaleChunks();
+        await isAsked;
+        await settle();
+        t.mock.timers.tick(60_000);
+        return pass;
+      }));
+    } finally { fsp.readdir = real; }
+
+    assert.equal(fs.existsSync(goodUpload), false, 'the healthy space AFTER the hung one still had its stale upload cleaned');
+    assert.equal(cleaned, 1);
+    const said = lines.filter((l) => l.includes(STEP) && l.includes(hung));
+    assert.equal(said.length, 1, `the hung directory is reported exactly once: ${JSON.stringify(lines)}`);
+  });
+
+  it('a write that looks for room hears that nothing was freed when the uploads cannot be listed, so its answer is "no room" and not that failure', async () => {
+    const { chunksDir } = freshRoot();
+    const space = uniq('no-room');
+    seedUpload(chunksDir, space, 'u1', 48 * HOUR);
+
+    const { lines, result: freed } = await logLinesDuring(() =>
+      withFailing('readdir', (p) => p === path.join(chunksDir, space), () => chunks.dropIdleUploads(space)));
+
+    assert.equal(freed, false);
+    const said = lines.filter((l) => l.includes(STEP) && l.includes(space));
+    assert.equal(said.length, 1, `the failure is reported once: ${JSON.stringify(lines)}`);
+    assert.match(said[0], /EACCES/);
   });
 
   it('an upload that cannot be examined is that upload\'s failure: the others of the same space are cleaned', async () => {
@@ -208,10 +257,13 @@ describe('the cleanup is walked, and its hourly timer is an interval job', () =>
 
   it('cleanupStaleChunks walks through eachSpace and carries no catch that reads every failure as "not there yet"', () => {
     const src = read('server/src/files/chunks.ts');
-    const start = src.indexOf('export async function cleanupStaleChunks');
-    assert.ok(start > 0, 'the function is found');
+    // From the step's name on: the helpers of the cleanup stand between it and the exported walk, and one of them removes the uploads.
+    const start = src.indexOf('const CLEANUP_STEP');
+    const walk = src.indexOf('export async function cleanupStaleChunks');
+    assert.ok(start > 0 && walk > start, 'the cleanup is found');
     const body = src.slice(start);
-    assert.match(body, /eachSpace\(/, 'each space directory is a walked subject');
+    assert.match(src.slice(walk), /eachSpace\(/, 'each space directory is a walked subject');
+    assert.match(body, /eachUnitOfSpace\(/, 'each upload in it is a unit of its space');
     assert.ok(!/catch\s*(\([^)]*\))?\s*\{\s*\}/.test(body), 'no empty catch in the cleanup');
     assert.ok(!/\.catch\(\s*\(\)\s*=>\s*\{\s*\}\s*\)/.test(body), 'no swallow-everything .catch in the cleanup');
     assert.match(body, /isMissingPath\(/, '"not there" is decided by the one predicate for it');

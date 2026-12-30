@@ -48,6 +48,7 @@ import { createSpacesRefusal } from '../auth/create-spaces.js';
 import type { TokenRights } from '../config/rights-shape.js';
 import { storeFailureAnswer, type StoreFailureAnswer } from '../brain/store-failure.js';
 import { SchemaViolationError, writeRefusalAnswer, schemaRefusalStatus, countSchemaRefusal } from '../brain/write-validation.js';
+import { QuotaError } from '../quota/quota.js';
 import { edgeIdentityTakenAnswer } from '../brain/edge-rekey.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
@@ -538,9 +539,10 @@ async function dispatchTool(req: ToolCallRequest, admitted: (() => void)[], fact
     // not read): the status and body REST answers (`writeRefusalAnswer`), carried as `structuredContent` beside the same sentence.
     // (A seed the store could not read is the store's failure and falls through to it below: `writeRefusalAnswer` answers null for that one.)
     // And a fork row named by an ordinary edit, or a re-key or merge past the fork cap (Q-624): the REST door's 409, `fork_row_read_only` or `fork_cap`.
+    // And a write there is no room for (Q-982): the REST door's 507, `storage_exceeded`.
     const stampRefusal = err instanceof RecordVersionAtCeiling || err instanceof PositionClockUnusable || err instanceof PositionsSeedUnavailable
       || err instanceof ForkRowReadOnly || err instanceof ForkCapRefusal || err instanceof EndpointRemoved || err instanceof LinkTargetRemoved
-      || err instanceof RecordWriteRaceLost
+      || err instanceof RecordWriteRaceLost || err instanceof QuotaError
       ? writeRefusalAnswer(err, 'update') : null;
     if (stampRefusal) {
       return { result: { ...toolErrorResult(message), structuredContent: { ...stampRefusal.body } }, status: stampRefusal.status, callSpace };

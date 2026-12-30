@@ -132,7 +132,7 @@ export async function writeSpaceMeta(input: SpaceMetaWriteInput): Promise<SpaceM
   // Room for the schema the write would store (Q-981): the size bound and the storage quota, before anything is written. Asked of the
   // merged meta. A networked proposal is asked here, when it is proposed, and nowhere else: nothing checks again when its round lands.
   // It comes before the price: the allowance is spent last, after every refusal of the call (final review, N8).
-  const room = plan.mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, plan.mergedMeta);
+  const room = plan.mergedMeta === undefined ? null : await schemaRoomRefusal(spaceId, space?.meta, plan.mergedMeta);
   if (room) return { kind: 'refused', status: room.status, body: room.body };
   const priced = plan.unitStamps !== undefined ? await unitStampPrice({ rights: caller.rights, rateKey: input.rateKey }, plan)
     : plan.convertRecords === undefined ? null : schemaConvertPrice(spaceId, { rights: caller.rights, rateKey: input.rateKey });

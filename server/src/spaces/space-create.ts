@@ -143,7 +143,7 @@ export async function planSpaceCreate(body: unknown, caller?: { rights?: TokenRi
 
   // Room for the schema the new space starts with (Q-981), as every schema write door asks it: its text within the size bound and its bytes
   // within the storage quota. After every other refusal and before the plan, so a refused create leaves no space behind.
-  const room = await schemaRoomRefusal(undefined, minted.meta);
+  const room = await schemaRoomRefusal(id, undefined, minted.meta);
   if (room) return { ok: false, refusal: room };
 
   return {

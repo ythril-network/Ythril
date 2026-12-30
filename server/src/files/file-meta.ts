@@ -62,6 +62,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { LIVE_FILE_ROW, NOT_A_FLAGGED_ROW } from './live-file-row.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
 import { isLocalFileField, stripDerivedStages, replacedBytesStages } from './derived-fields.js';
+import { updateGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 // `resolveEntityNames` lived here, used only to build embedding text. That job moved to `buildEmbedText`,
 // which resolves the names itself from the STORED record — so keeping a second resolver here would be a
@@ -508,44 +510,47 @@ export async function updateFileMeta(
   const authored = linksGiven
     || [...Object.keys($set), ...Object.keys($unset)].some(k => k !== 'updatedAt' && !isLocalFileField(k));
   if (!authored) delete $set['updatedAt'];
-  /** The one update, `landing` the stamp of an authored write (and its read version, which the filter names) or absent for a local-fields write. */
-  const write = async (landing?: { patch: LocalLanding; readSeq: number | null }) => {
-    const set = landing === undefined ? $set : { ...$set, ...landing.patch };
-    const update = {
-      ...(Object.keys(set).length > 0 ? { $set: set } : {}),
-      ...(Object.keys($unset).length > 0 ? { $unset } : {}),
+  // Room for what the patch and its links add, held until both are written: a link that found the space full would leave the patch without it.
+  const links = (opts.linkEntities?.length ?? 0) + (opts.linkFacts?.length ?? 0) + (opts.linkChronos?.length ?? 0);
+  await withRoom(spaceId, () => updateGrowth(spaceId, 'file', existing, $set, $unset, links), async () => {
+    /** The one update, `landing` the stamp of an authored write (and its read version, which the filter names) or absent for a local-fields write. */
+    const write = async (landing?: { patch: LocalLanding; readSeq: number | null }) => {
+      const set = landing === undefined ? $set : { ...$set, ...landing.patch };
+      const update = {
+        ...(Object.keys(set).length > 0 ? { $set: set } : {}),
+        ...(Object.keys($unset).length > 0 ? { $unset } : {}),
+      };
+      if (Object.keys(update).length === 0) return null;
+      // A local-fields write stamps nothing and so names no version; an authored one lands only on the version its stamp read.
+      const filter = landing === undefined ? { _id: normalised } : writeFilterFor(normalised, { readSeq: landing.readSeq });
+      const res = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).updateOne(asFilter<FileMetaDoc>(filter), asUpdate<FileMetaDoc>(update));
+      return res.matchedCount > 0 ? res : null;
     };
-    if (Object.keys(update).length === 0) return null;
-    // A local-fields write stamps nothing and so names no version; an authored one lands only on the version its stamp read.
-    const filter = landing === undefined ? { _id: normalised } : writeFilterFor(normalised, { readSeq: landing.readSeq });
-    const res = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).updateOne(asFilter<FileMetaDoc>(filter), asUpdate<FileMetaDoc>(update));
-    return res.matchedCount > 0 ? res : null;
-  };
-  // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  await admitSpaceWrite(spaceId, 'files', () => (authored
-    ? writeAtReadVersion(spaceId, 'files', normalised, undefined, (at) => write({ patch: at.patch, readSeq: at.readSeq }), 'file.update')
-    : write()));
+    // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
+    await admitSpaceWrite(spaceId, 'files', () => (authored
+      ? writeAtReadVersion(spaceId, 'files', normalised, undefined, (at) => write({ patch: at.patch, readSeq: at.readSeq }), 'file.update')
+      : write()));
 
-  // ONE enqueue, unconditionally, after the write. Not gated on which fields moved: any such condition
-  // could only be computed from the read above, which is the stale value this change exists to stop using.
-  await requeueEmbedWorkOfChangedRow(spaceId, normalised);
+    // ONE enqueue, unconditionally, after the write. Not gated on which fields moved: any such condition
+    // could only be computed from the read above, which is the stale value this change exists to stop using.
+    await requeueEmbedWorkOfChangedRow(spaceId, normalised);
 
-  /*
-   * A file's THREE classes — the only record kind with all of them, and the only one whose `_id` is a path.
-   *
-   * Reconciled from the merged values this function computed, and only for the classes the caller named:
-   * omitting `chronoIds` on a patch means "leave the chrono links", not "remove them". `updateFileMeta` is
-   * also the ONLY writer of these three fields, so this one call covers every door - REST, MCP and the face
-   * labeller, which appends through here rather than writing the array itself.
-   */
-  if (opts.linkEntities !== undefined || opts.linkFacts !== undefined || opts.linkChronos !== undefined) {
+    /*
+     * A file's THREE classes — the only record kind with all of them, and the only one whose `_id` is a path.
+     *
+     * Reconciled from the merged values this function computed, and only for the classes the caller named:
+     * omitting `chronoIds` on a patch means "leave the chrono links", not "remove them". `updateFileMeta` is
+     * also the ONLY writer of these three fields, so this one call covers every door - REST, MCP and the face
+     * labeller, which appends through here rather than writing the array itself.
+     */
+    if (!linksGiven) return;
     const { takenBack } = await reconcileLinks(spaceId, normalised, 'file', {
       ...(opts.linkEntities !== undefined ? { entity: opts.linkEntities } : {}),
       ...(opts.linkFacts !== undefined ? { fact: opts.linkFacts } : {}),
       ...(opts.linkChronos !== undefined ? { chrono: opts.linkChronos } : {}),
     }, existing.author ?? authorRef());
     if (takenBack.length > 0) onLinksTakenBack?.(takenBack);
-  }
+  });
 
   // Face recognition side-effects when entity links change.
   //

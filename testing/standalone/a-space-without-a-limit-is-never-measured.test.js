@@ -23,9 +23,12 @@ const dir = tempInstanceDir('ythril-room-no-store-');
 const GiB = 1024 ** 3;
 
 describe('without a store', () => {
-  before(() => bootInstance(dir, { instanceId: 'room-test', spaces: [
-    { id: 'free', label: 'free', folders: [] }, { id: 'bound', label: 'bound', folders: [], maxGiB: 1 },
-  ] }));
+  before(async () => {
+    await bootInstance(dir, { instanceId: 'room-test', spaces: [
+      { id: 'free', label: 'free', folders: [] }, { id: 'bound', label: 'bound', folders: [], maxGiB: 1 },
+    ] });
+    await importOrFail('server/dist/spaces/room-sources.js', 'what measures a space for its limit');
+  });
   after(() => removeInstanceDir(dir));
   const write = async (id) => {
     const { withRoom } = await importOrFail('server/dist/quota/space-room.js', 'the question a write asks for room');

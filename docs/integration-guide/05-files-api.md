@@ -134,7 +134,7 @@ The final chunk (where `end === total - 1`) returns **201** with the full file h
 
 **Chunks that leave a gap or overlap are answered `409` with `code: "upload_parts_do_not_fit"`.** Nothing is stored, the staged chunks are dropped, and a file at the path stays as it is. It says nothing about the file: send it again from the first chunk. It happens when an earlier try of the same path and length was cut into chunks of another size, or when two senders upload it at the same time.
 
-Duplicate ranges are silently accepted (idempotent). The `maxUploadBodyBytes` config limit applies per-chunk; the declared `Content-Range` total is bounded by `maxChunkedUploadBytes` (default 10 GiB → **413** when exceeded). Every chunk is also checked against the storage quota — the first chunk projects the full declared total — and returns **507** when the files hard limit would be exceeded. Bytes staged under `.chunks` count toward measured file usage.
+Duplicate ranges are silently accepted (idempotent). The `maxUploadBodyBytes` config limit applies per-chunk; the declared `Content-Range` total is bounded by `maxChunkedUploadBytes` (default 10 GiB → **413** when exceeded). The first chunk is asked whether there is room for the whole declared file under the [storage limits](17-quotas-pagination-oidc.md#storage-quotas), and answers **507** with nothing staged when there is none. The room stays promised to the upload until it ends, so a later chunk is not refused for what others store meanwhile. Staged chunks count as used storage. When a write finds no room, uploads that nobody has continued for an hour are removed to make some.
 
 ### Check Upload Progress
 

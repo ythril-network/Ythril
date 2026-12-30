@@ -60,6 +60,7 @@ import { WriteConflict } from './write-plan/types.js';
 import { RecordVersionAtCeiling } from './write-precondition.js';
 import { PositionClockUnusable, PositionsSeedUnavailable, ForkRowReadOnly, ForkCapRefusal, EndpointRemoved, LinkTargetRemoved, RecordWriteRaceLost, RequestRefusal } from '../util/errors.js';
 import { classifyReadFailure } from './store-failure.js';
+import { quotaAnswer } from '../quota/quota-answer.js';
 import { tallySchemaRefusal, type SchemaRefusalDoor, type SchemaRefusalOutcome } from './schema-refusal-tally.js';
 
 /**
@@ -463,7 +464,7 @@ export function connectionRefusalAnswer(
  * What a write that did not land answers when the cause is a refusal OR a conflict — the status, from ONE place.
  *
  * `connectionRefusalAnswer`'s two refusals, a {@link WriteConflict} (another write kept moving the record; nothing was
- * written; retry) as `409`, `{ error }`, and the three refusals of a local write's STAMP (bundle-81): a record whose version is at the
+ * written; retry) as `409`, `{ error }`, a write there is no room for as `507` (`quotaAnswer`), and the three refusals of a local write's STAMP (bundle-81): a record whose version is at the
  * ceiling (`409`, `{ error, code: 'record_version_at_ceiling', id }`: this instance can no longer change or delete it), a system clock
  * before the first usable position instant and a position seed the store could not read (`503`, `{ error, code, retryable: true }`).
  * The app's error handler, `callTool`'s catch, `sendCaughtFailure` and `connectionsNotWrittenAnswer`
@@ -474,6 +475,9 @@ export function writeRefusalAnswer(
   err: unknown, verb: 'create' | 'update',
 ): { status: number; body: Record<string, unknown> } | null {
   if (err instanceof WriteConflict) return { status: 409, body: { error: err.message } };
+  // No room for it, in the space or on the instance (Q-982): 507, the code and the figures, the same on every door.
+  const noRoom = quotaAnswer(err);
+  if (noRoom) return { status: noRoom.status, body: { ...noRoom.body } };
   // One sentence and one code for both doors: REST answers this body, MCP carries it as `structuredContent` beside the same text.
   if (err instanceof RecordVersionAtCeiling) return { status: 409, body: { error: err.message, code: err.code, id: err.id } };
   if (err instanceof PositionClockUnusable) return { status: 503, body: { error: err.message, code: err.code, retryable: true } };

@@ -35,6 +35,8 @@ import { spaceCollection } from '../db/space-collection.js';
 import { planFact, factWant, type FactInput } from './write-plan/plan-fact.js';
 import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-commit.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+import { updateGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 /** Store a new fact with semantic embedding */
 export async function saveFact(
@@ -229,8 +231,8 @@ export async function updateFact(
   // succeeded, so the counter records and the write lands. With an `If-Match` the same operation ALSO
   // enforces it, because `seq` goes in this filter — see `write-precondition.ts` for why the check has to
   // live here rather than in a comparison made before the embed call above.
-  // ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
-  const before = await admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (at) => {
+  // ONE admitted and counted unit, from its own check (`admitSpaceWrite`), once the space has room for what the patch adds.
+  const before = await withRoom(spaceId, () => updateGrowth(spaceId, 'fact', existing, $set, $unset, updates.linkEntities?.length), () => admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);
@@ -247,7 +249,7 @@ export async function updateFact(
       asUpdate<FactDoc>(updateOp),
       { returnDocument: 'before' },
     );
-  }, 'fact.update', aboveVersion)) as FactDoc | null;
+  }, 'fact.update', aboveVersion))) as FactDoc | null;
   brainWriteSeqTotal
     .labels({
       collection: 'facts',

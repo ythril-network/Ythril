@@ -1117,7 +1117,8 @@ export interface ResolvedStorageConfig {
   lockedByInfra: string[];
 }
 
-const STORAGE_AREAS = ['total', 'files', 'brain'] as const;
+/** What an instance's storage limits are on. */
+export const STORAGE_AREAS = ['total', 'files', 'brain'] as const;
 const STORAGE_TIERS = [['soft', 'softLimitGiB'], ['hard', 'hardLimitGiB']] as const;
 
 /**

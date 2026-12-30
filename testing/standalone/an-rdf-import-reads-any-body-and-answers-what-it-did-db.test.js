@@ -132,7 +132,7 @@ describe('the RDF import doors read any body and answer what happened (real rout
       assert.equal(rest.body?.storageExceeded, true);
       const mcp = await d.importMcp(writer.key, { space: QUOTA, document: goodTurtle(QUOTA), format: 'turtle' });
       assert.equal(mcp.isError, true, mcp.text.slice(0, 300));
-      assert.match(mcp.text, /hard limit/i);
+      assert.match(mcp.text, /has no room for this/);
       assert.deepEqual(await d.records(QUOTA, 'entities'), [], 'nothing was written');
       assert.deepEqual(d.actsOf(QUOTA), []);
     } finally { d.loader.mutateConfig(cfg => { delete cfg.storage; }); }

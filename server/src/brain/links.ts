@@ -56,9 +56,11 @@ import { peerText, NAME_QUOTED } from '../util/log.js';
 import type { AuthorRef, LinkDoc } from '../config/types.js';
 // `RefKind` is re-exported by `types.ts` as a type only, so it comes from the leaf that DECLARES it —
 // the same import every other `brain/` module that needs it uses.
-import type { RefKind } from '../config/types-knowledge.js';
+import type { DesiredLinks, RefKind } from '../config/types-knowledge.js';
 import { LINK_INPUT_FIELDS } from '../config/types-knowledge.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { linkGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 /*
  * The array field a link of this kind came from is `fieldFor`, IMPORTED — this file held its own copy,
@@ -94,8 +96,7 @@ export function linkClassRefusal(fromKind: RefKind, toKind: RefKind): string | n
   return null;
 }
 
-/** What a record says it concerns, by the kind of thing concerned. Absent means "leave that class alone". */
-export type DesiredLinks = Partial<Record<RefKind, readonly string[]>>;
+export type { DesiredLinks };
 
 /**
  * Refuse everything about a desired link set that can be refused, BEFORE anything is written.
@@ -409,8 +410,8 @@ export async function addLink(
   // The link's author is the SOURCE RECORD's, not the caller's — the same value the six writers pass. A
   // link belongs to the record that claims it, and a door that stamped itself instead would give one
   // connection two different authors depending on which way it happened to be created.
-  const { takenBack } = await reconcileLinks(spaceId, from, fromKind, { [toKind]: [...new Set([...existing, to])] },
-    (doc['author'] as AuthorRef) ?? NO_AUTHOR);
+  const { takenBack } = await withRoom(spaceId, () => linkGrowth(spaceId, from, fromKind, to, toKind), () => (
+    reconcileLinks(spaceId, from, fromKind, { [toKind]: [...new Set([...existing, to])] }, (doc['author'] as AuthorRef) ?? NO_AUTHOR)));
   // The entity was deleted while the row was written and the reconcile took the row back (Q-305): nothing is stored under the link's id, and the one write
   // whose whole job is this link is refused (`409 link_target_removed`) rather than answered with a record that is not there, and no `updated` goes out for a
   // record that did not change. A row that is absent without being taken back was moved by a merge's settle: the link is on the survivor, not under this id.

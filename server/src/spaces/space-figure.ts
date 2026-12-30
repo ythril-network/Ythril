@@ -31,7 +31,8 @@ import { asFilter, col, getDb } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { stagedUploadsRoot } from '../files/chunks.js';
 import { DEFAULT_MAX_BODY_LENGTH } from '../files/converters/section-chunker.js';
-import type { ResolvedFormat } from '../files/converters/pipeline.js';
+import { TEXT_FORMATS } from '../files/converters/pipeline.js';
+import { NOT_A_FLAGGED_ROW } from '../files/live-file-row.js';
 import { spaceRoot } from '../files/sandbox.js';
 import { textPartsBytes, vectorBytes } from '../quota/derived-size.js';
 import { measureDirSize, unreadPaths } from '../quota/quota.js';
@@ -98,8 +99,6 @@ async function collectionSizes(spaceId: string): Promise<CollectionSize[]> {
 
 /** A re-index replaces vectors that are counted, so its jobs bring nothing. */
 const LANES_THAT_ADD = EMBED_LANE_NAMES.filter(lane => lane !== 'rebuild');
-/** The formats whose bytes are their text. */
-const TEXT_FORMATS: readonly ResolvedFormat[] = ['md', 'txt', 'html'];
 const WAITING: readonly MediaJobDoc['status'][] = ['pending', 'processing'];
 
 async function pendingBytes(spaceId: string): Promise<number> {
@@ -114,7 +113,8 @@ async function waitingTexts(spaceId: string): Promise<{ bytes: number; parts: nu
   const size = '$file.sizeBytes';
   const [found] = await col<MediaJobDoc>(spaceCollection(spaceId, 'mediaJobs')).aggregate<{ bytes: number; parts: number }>([
     { $match: asFilter<MediaJobDoc>({ status: { $in: WAITING }, mediaType: 'text', resolvedFormat: { $in: TEXT_FORMATS } }) },
-    { $lookup: { from: spaceCollection(spaceId, 'files'), localField: '_id', foreignField: '_id', pipeline: [{ $project: { sizeBytes: 1 } }], as: 'file' } },
+    { $lookup: { from: spaceCollection(spaceId, 'files'), localField: '_id', foreignField: '_id',
+      pipeline: [{ $match: NOT_A_FLAGGED_ROW }, { $project: { sizeBytes: 1 } }], as: 'file' } },
     { $unwind: '$file' },
     { $group: { _id: null, bytes: { $sum: size }, parts: { $sum: { $ceil: { $divide: [size, DEFAULT_MAX_BODY_LENGTH] } } } } },
   ], { maxTimeMS: SIZE_READ_MS }).toArray();

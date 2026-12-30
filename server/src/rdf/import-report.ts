@@ -321,3 +321,16 @@ export function rdfImportAuditChanges(r: RdfImportReport): Array<{ field: string
     ] : []),
   ];
 }
+
+/** The completion row's counts, and the schema step's fingerprints and flag (written when nobody waits for the act; the row's allowlist keeps what it names). */
+export function rdfImportActAudit(r: RdfImportReport): { counts: Record<string, number>; auditFields: Record<string, string | boolean> } {
+  const changes = rdfImportAuditChanges(r);
+  return {
+    counts: Object.fromEntries(changes.flatMap((c): Array<[string, number]> => (typeof c.to === 'number' ? [[c.field, c.to]] : []))),
+    auditFields: Object.fromEntries(changes.flatMap((c): Array<[string, string | boolean]> => (typeof c.to !== 'number' && c.field.startsWith('schema') ? [[c.field, c.to]] : []))),
+  };
+}
+
+/** How many records of each kind were inserted, or converged: what the webhook of a landed import says. */
+export const rdfImportCounts = (r: RdfImportReport, k: 'inserted' | 'converged'): Record<string, number> => (
+  Object.fromEntries(IMPORT_OP_ORDER.map(kind => [kind, r.kinds[kind][k]])));

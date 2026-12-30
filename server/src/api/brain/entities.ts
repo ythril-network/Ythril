@@ -21,7 +21,7 @@ import { UUID_V4_RE, webhookToken, ttlDaysFromBody, ttlDaysError, dupeCheckOptsF
 import { connectionRefusalAnswer, writeWarningFields, type UpdateValidation } from '../../brain/write-validation.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
-import { assertConnections, connectionSubject, applyConnections } from '../../brain/write-connections.js';
+import { assertConnections, connectionSubject, applyConnections, saveWithConnections } from '../../brain/write-connections.js';
 import { inlineNormalisedFields } from '../../brain/normalised-answer.js';
 import { sendCaughtFailure } from '../send-failure.js';
 
@@ -125,18 +125,20 @@ entitiesRouter.post('/spaces/:spaceId/entities', globalRateLimit, requireSpaceAu
     if ('error' in dupe) { res.status(400).json({ error: dupe.error }); return; }
 
     const writeOpts = { ...dupe.opts, ...(waitForEmbedding === true ? { waitForEmbedding: true } : {}) };
-    const { entity, warning, similar, contradicts } = await upsertEntity(
-      spaceId, name.trim(), type.trim(), tags, properties, safeDesc, safeId,
-      Object.keys(writeOpts).length > 0 ? writeOpts : undefined,
-      webhookToken(req), ttlDaysFromBody(req.body), c => { check = c; });
-    /*
-     * `F-27`: the relationships this write asked for, in the same call.
-     *
-     * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
-     * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
-     * restate them and no two doors can disagree about them.
-     */
-    const connected = await applyConnections(spaceId, entity._id, 'entity', req.body, entity.author, webhookToken(req));
+    const { entity, warning, similar, contradicts, connected } = await saveWithConnections(spaceId, 'entity', safeId, req.body, async () => {
+      const upserted = await upsertEntity(
+        spaceId, name.trim(), type.trim(), tags, properties, safeDesc, safeId,
+        Object.keys(writeOpts).length > 0 ? writeOpts : undefined,
+        webhookToken(req), ttlDaysFromBody(req.body), c => { check = c; });
+      /*
+       * `F-27`: the relationships this write asked for, in the same call.
+       *
+       * AFTER the record exists, because a relationship needs both ends and the `from` is what was just minted.
+       * Links REPLACE per class and edges UPSERT — both semantics live in `applyConnections`, so no door has to
+       * restate them and no two doors can disagree about them.
+       */
+      return { ...upserted, connected: await applyConnections(spaceId, upserted.entity._id, 'entity', req.body, upserted.entity.author, webhookToken(req)) };
+    });
 
     const result: Record<string, unknown> = { ...entity };
     if (warning) result['warning'] = warning;
@@ -334,7 +336,7 @@ entitiesRouter.patch('/spaces/:spaceId/entities/:id', globalRateLimit, requireSp
      */
     // Snapshot for the audit change list, from the read above — see the note in facts.ts.
     // `properties` is deliberately not allowlisted, so handing the record over cannot publish it.
-    let updated;
+    let saved;
     let updateCheck: UpdateValidation | undefined;
     try {
       // Refused BEFORE the update lands, or a bad link id or a refused inline edge leaves every other field already
@@ -342,32 +344,36 @@ entitiesRouter.patch('/spaces/:spaceId/entities/:id', globalRateLimit, requireSp
       // the schema of the member that HOLDS it, and judged by the type this patch leaves it.
       await assertConnections(mid, 'entity',
         await connectionSubject(mid, 'entity', req.body, { stored: existing, type: updates.type }), req.body);
-      updated = await updateEntityById(mid, id, updates, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq,
-        c => { updateCheck = c; });
+      saved = await saveWithConnections(mid, 'entity', id, req.body, async () => {
+        const updated = await updateEntityById(mid, id, updates, dfPaths, webhookToken(req), ttlDaysFromBody(req.body), ifMatch.seq,
+          c => { updateCheck = c; });
+        if (!updated) return null;
+        req.auditSnapshots = { before: existing ?? {}, after: updated };
+        /*
+         * `Q-30`: the connections, on the UPDATE too.
+         *
+         * Every create door applied these and no update door did, so a record's relationships could be
+         * set once and never changed. `entityIds` was the way round on an unconverted space — and a
+         * `completeLinkage` space refuses that outright, so on a converted space there was no way at
+         * all, by either door.
+         *
+         * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
+         * and both semantics live in `applyConnections` so no door has to restate them.
+         *
+         * Keyed on `updated.spaceId` rather than a loop variable: the record says which member space it
+         * lives in, and a proxy write must land where the record is rather than where the search began.
+         */
+        return { updated, connected: await applyConnections(updated.spaceId, updated._id, 'entity', req.body, updated.author, webhookToken(req)) };
+      });
     } catch (err) {
       const refused = connectionRefusalAnswer(err, 'update');
       if (refused) { res.status(refused.status).json(refused.body); return; }
       throw err;
     }
-    if (updated) {
-      req.auditSnapshots = { before: existing ?? {}, after: updated };
+    if (saved) {
+      const { updated, connected } = saved;
       // The `warnings` array an update response did not have — see the facts route, where the
       // reasoning is written out. A warn-mode space reported on a create and said nothing on an edit.
-      /*
-       * `Q-30`: the connections, on the UPDATE too.
-       *
-       * Every create door applied these and no update door did, so a record's relationships could be
-       * set once and never changed. `entityIds` was the way round on an unconverted space — and a
-       * `completeLinkage` space refuses that outright, so on a converted space there was no way at
-       * all, by either door.
-       *
-       * AFTER the record write, exactly as the create does: links REPLACE per class and edges UPSERT,
-       * and both semantics live in `applyConnections` so no door has to restate them.
-       *
-       * Keyed on `updated.spaceId` rather than a loop variable: the record says which member space it
-       * lives in, and a proxy write must land where the record is rather than where the search began.
-       */
-      const connected = await applyConnections(updated.spaceId, updated._id, 'entity', req.body, updated.author, webhookToken(req));
       const updateWarnings = [...(updateCheck?.warnings ?? []), ...connected.warnings];
       res.json({ ...updated, ...inlineNormalisedFields(connected.normalised), ...(updateWarnings.length > 0 ? writeWarningFields(updateWarnings) : {}) });
       return;

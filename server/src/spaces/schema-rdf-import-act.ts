@@ -492,7 +492,7 @@ export async function judgeSchemaProposal(
   if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string; [k: string]: unknown }, door);
   const mergedMeta = verdict.plan.mergedMeta as SpaceMeta | undefined;
   // Where the write would be a vote (no merged meta), the proposal is asked of the round's own door, as a networked PATCH is: when proposed.
-  const room = mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, mergedMeta);
+  const room = mergedMeta === undefined ? null : await schemaRoomRefusal(spaceId, space?.meta, mergedMeta);
   if (room) return chainRefusal(room.status, room.body, door);
   const merged = (mergedMeta?.typeSchemas ?? proposal.answer.typeSchemas) as SpaceMeta['typeSchemas'];
   return { kind: 'judged', merged: structuredClone(merged), mergedMeta };

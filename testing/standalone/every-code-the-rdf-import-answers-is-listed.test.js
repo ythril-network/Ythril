@@ -37,6 +37,7 @@ const consts = (src) => Object.fromEntries([...src.matchAll(/(?:export )?const (
 const schemaDoor = code('server/src/spaces/schema-rdf-import-act.ts');
 const all = {
   ...consts(act), ...consts(code('server/src/rdf/rdf-space-state.ts')), ...consts(code('server/src/spaces/rdf-settle.ts')), ...consts(schemaDoor),
+  ...consts(code('server/src/quota/quota-answer.ts')),
 };
 
 /** What a `refusal(HTTP.X, <code>, ...)` call or a `code: <code>` of a refusal names, in `src` (the act and its front half by default). */
@@ -112,7 +113,7 @@ describe('every code the RDF import answers is listed', () => {
     assert.deepEqual([...answered].filter(c => !guide.has(c)).sort(), [], 'answered but not in the guide');
   });
 
-  it('every status the act answers with is one the tool carries, or the storage limit\'s 507, which the tool answers as the fact tool does, or 408, which no tool call meets', () => {
+  it('every status the act answers with is one the tool carries (the storage limit\'s 507 included), or 408, which no tool call meets', () => {
     const table = Object.fromEntries([...act.matchAll(/\b([A-Z_]+): (\d{3})\b/g)].map(m => [m[1], Number(m[2])]));
     const used = new Set([...act.matchAll(/\brefusal\(\s*HTTP\.([A-Z_]+)/g)].map(m => table[m[1]]).filter(Boolean));
     // The statuses of an upload's pace (408, 429) are the one builder's (`util/upload-pace-refusal.ts`, lens finding D1), not a `refusal(HTTP.X` call's.
@@ -121,6 +122,8 @@ describe('every code the RDF import answers is listed', () => {
     assert.ok(tool.size > 5 && used.size > 3, 'both sets were read');
     // 408 is an upload's pace (Q-953): the tool takes its document inline, as one chunk already in hand, so no pace refusal reaches it.
     assert.ok(used.has(408), 'the pace refusals are answered 408 (the owner\'s choice, RFC 9110 section 15.5.9)');
-    assert.deepEqual([...used].filter(s => !tool.has(s) && s !== 507 && s !== 408).sort(), [], 'a status the tool cannot carry');
+    // Named here because the act takes it from the one answer of every storage limit (`quota/quota-answer.ts`), not from a `refusal(HTTP.X` call.
+    assert.ok(tool.has(507), 'an import there is no room for loses its code and figures on MCP');
+    assert.deepEqual([...used].filter(s => !tool.has(s) && s !== 408).sort(), [], 'a status the tool cannot carry');
   });
 });

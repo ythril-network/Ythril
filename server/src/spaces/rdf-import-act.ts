@@ -57,7 +57,9 @@ import type { SpaceActEntry } from '../config/types.js';
 import { importBodyMaxBytes } from '../config/body-limits.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { isMissingPath } from '../util/path-present.js';
-import { checkQuota, QuotaError } from '../quota/quota.js';
+import { NO_ROOM_CODE, quotaAnswer } from '../quota/quota-answer.js';
+import { plansAdd } from '../quota/record-growth.js';
+import { isLimited, withoutAskingForRoom, withRoom } from '../quota/space-room.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import { planMetaFor, schemaFingerprintOf } from './schema-stamp.js';
 import { resolveMetaRefs } from './schema-validation.js';
@@ -83,7 +85,7 @@ import { addressNames, recordOfAddress, type AddressNames } from '../rdf/term-re
 import type { RecordKind } from '../rdf/term-iri.js';
 import type { Quad, Term } from '../rdf/literals.js';
 import {
-  IMPORT_OP_ORDER, ReportBuilder, emptyKinds, emptyUnchanged, rdfImportAuditChanges, type RdfImportReport,
+  IMPORT_OP_ORDER, ReportBuilder, emptyKinds, emptyUnchanged, rdfImportActAudit, rdfImportCounts, type RdfImportReport,
 } from '../rdf/import-report.js';
 import { unknownSpaceAnswer } from './unknown-space.js';
 import { spaceWriteClosedNow } from './space-write-gate.js';
@@ -124,8 +126,6 @@ const HTTP = {
   OK: 200, ACCEPTED: 202, BAD_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, GONE: 410, TOO_LARGE: 413, UNSUPPORTED_MEDIA: 415, UNPROCESSABLE: 422,
   UNAVAILABLE: 503,
 } as const;
-/** What the fact doors answer at the brain's hard storage limit; the tool, which does not carry it, answers an error result. */
-const INSUFFICIENT_STORAGE = 507;
 const OP_ORDER = IMPORT_OP_ORDER;
 
 // ── Refusal codes ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -138,7 +138,6 @@ export const RDF_IMPORT_BUSY = 'rdf_import_busy';
 export const RDF_IMPORT_SPACE_CHANGED = 'rdf_import_space_changed';
 export const RDF_IMPORT_FILES_LOST = 'rdf_import_files_lost';
 export const RDF_IMPORT_STATE_UNREADABLE = 'rdf_import_state_unreadable';
-export const RDF_IMPORT_STORAGE_EXCEEDED = 'storage_exceeded';
 /** An upload that sent nothing for the upload's idle bound (408; the connection is closed after the answer): the document reader's code. */
 export const RDF_IMPORT_UPLOAD_STALLED = RDF_UPLOAD_STALLED;
 /** The code every space-act door answers an act the closed runner interrupted with (`api/admin-space-transfer.ts`). */
@@ -147,7 +146,7 @@ export const RDF_IMPORT_SHUTTING_DOWN = 'shutting_down';
 /** Every code an import door or a status door answers: its own, the document reader's, the space state's, and the existence rule's. */
 export const RDF_IMPORT_REFUSAL_CODES: readonly string[] = Object.freeze([
   RDF_IMPORT_REFUSED, RDF_IMPORT_BAD_PARAM, RDF_IMPORT_SEVERAL_GRAPHS, RDF_IMPORT_NOT_FOUND, RDF_IMPORT_BUSY, RDF_IMPORT_SPACE_CHANGED,
-  RDF_UNSUPPORTED_ENCODING, RDF_IMPORT_FILES_LOST, RDF_IMPORT_STATE_UNREADABLE, RDF_IMPORT_STORAGE_EXCEEDED, RDF_IMPORT_SHUTTING_DOWN, RDF_UPLOAD_STALLED,
+  RDF_UNSUPPORTED_ENCODING, RDF_IMPORT_FILES_LOST, RDF_IMPORT_STATE_UNREADABLE, NO_ROOM_CODE, RDF_IMPORT_SHUTTING_DOWN, RDF_UPLOAD_STALLED,
   RDF_UPLOAD_TOO_SLOW, RDF_UPLOAD_COOLDOWN,
   'rdf_malformed', 'rdf_relative_iri', 'rdf_remote_context', 'rdf_jsonld_not_streamable', 'rdf_bound_exceeded', 'rdf_gzip_invalid',
   'rdf_unsupported_format', 'rdf_unsupported', 'rdf_source_failed',
@@ -276,6 +275,8 @@ interface Run {
   planSchema: SpaceMeta['typeSchemas'];
   /** `planMetaFor(planSchema)`, made once at the start of a run (and again after a schema step wrote the schema). */
   planMeta: object | null;
+  /** The bytes the last dry plan pass would add to the space. Counted for an act whose space or instance has a storage limit, else none. */
+  adds: number;
   /**
    * An act's schema step (Q-955): run after the dry plan passed and before `planned` is kept. Answers how the act ends when the write is refused,
    * or null when it goes on (having set `planSchema` and `planMeta` to the stored schema).
@@ -417,6 +418,8 @@ async function dryPlanOnce(run: Run, builder: ReportBuilder, seeds: ReadonlyMap<
   const kinds = emptyKinds();
   const unchanged = emptyUnchanged();
   const refused = new Set<string>();
+  const asksForRoom = run.commit && isLimited(run.spaceId);
+  run.adds = 0;
   for await (const w of opWindows(run.folder)) {
     const kind = w[0]!.kind;
     const result = await dryPlanWindow(run.spaceId, w, kind === 'edge' ? edges.forWindow(w) : importReadSet(run.spaceId), seeds, run.planMeta!);
@@ -431,6 +434,7 @@ async function dryPlanOnce(run: Run, builder: ReportBuilder, seeds: ReadonlyMap<
     for (const { index, message } of result.addressesNotKept) builder.plannedReason('source-addresses-over-bound', kind, w[index]!.correlation, message);
     for (const taken of result.unseeded) refused.add(taken.id);
     for (const plan of result.plans) if (plan) kinds[kind][plan.op === 'insert' ? 'inserted' : 'converged'] += 1;
+    if (asksForRoom) run.adds += await plansAdd(run.spaceId, result.plans.filter(plan => plan !== null));
   }
   builder.report.kinds = kinds;
   builder.report.unchanged = unchanged;
@@ -496,6 +500,11 @@ async function persist(run: Run, phase: ActState['phase']): Promise<void> {
  * Run the act's passes from where `run.state` stands (a dry run from the start, with no state), the translation having been done: the dry plan
  * (only from `translated`), then the commit. Answers the report's status; never writes a record before every operation was dry-planned without
  * a refusal. The planners judge and stamp by `run.planSchema`, the one schema of the whole run.
+ *
+ * An import asks once for room for all it would add, before its schema or a record is written (Q-982). One that is resumed after that has records in
+ * the store, so it goes on whatever the space holds by now: stopped by a limit it would stay half and hold the space.
+ *
+ * @throws QuotaError when there is no room; nothing was written.
  */
 async function planAndCommit(run: Run): Promise<'refused' | 'planned' | 'completed' | { ended: SpaceActBodyOutcome }> {
   const state = run.state;
@@ -505,17 +514,21 @@ async function planAndCommit(run: Run): Promise<'refused' | 'planned' | 'complet
   // end the import with part of it landed and its folder gone. What the second phase held fitted when it ran; a resume on a smaller instance finishes.
   const planning = !state || state.phase === 'translated';
   const minted = await mintedEndsOf(opWindows(run.folder), new ImportMemoryMeter(planning ? knobs.bounds?.memoryBytes ?? importMemoryRoom().bytes : Number.POSITIVE_INFINITY));
-  if (planning) {
-    run.builder = await dryPlanPass(run, minted);
-    if (run.builder.refused) return 'refused';
+  const commit = async (): Promise<'completed'> => {
+    if (state!.phase === 'planned') await persist(run, 'committing');
+    await commitPass(run, minted);
+    return 'completed';
+  };
+  if (!planning) return withoutAskingForRoom(run.spaceId, commit);
+  run.builder = await dryPlanPass(run, minted);
+  if (run.builder.refused) return 'refused';
+  if (!run.commit) return 'planned';
+  return withRoom(run.spaceId, { brain: run.adds }, async () => {
     const ended = run.schemaStep ? await run.schemaStep() : null;
     if (ended) return { ended };
     await persist(run, 'planned');
-  }
-  if (!run.commit) return 'planned';
-  if (state!.phase === 'planned') await persist(run, 'committing');
-  await commitPass(run, minted);
-  return 'completed';
+    return commit();
+  });
 }
 
 // ── The act's body ────────────────────────────────────────────────────────────────────────────────────────────
@@ -571,7 +584,7 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
     throw err;
   }
   const run: Run = {
-    spaceId: entry.localId, folder, builder: new ReportBuilder(state.report), state, commit: true, planSchema: state.planSchema ?? {}, planMeta: null,
+    spaceId: entry.localId, folder, builder: new ReportBuilder(state.report), state, commit: true, planSchema: state.planSchema ?? {}, planMeta: null, adds: 0,
   };
   // An import with `schema` set (Q-955) carries its proposal in its own file (`rdf-import-schema-step.ts`); a state written before had none. The file
   // is read only where the step is still used (the translation and the dry plan, then the write): past them the schema is written and the file is not needed.
@@ -627,6 +640,11 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
     outcome = await planAndCommit(run);
   } catch (err) {
     if (err instanceof RdfImportBoundExceeded) return gone(HTTP.TOO_LARGE, err.code, err.message, err.detail);
+    const noRoom = quotaAnswer(err);
+    if (noRoom) {
+      const { error, storageExceeded, limit, usedGiB, limitGiB } = noRoom.body;
+      return gone(noRoom.status, NO_ROOM_CODE, error, { storageExceeded, limit, usedGiB, limitGiB });
+    }
     throw err;
   }
   if (outcome === 'refused') return refused(run);
@@ -636,21 +654,9 @@ async function rdfImportBody({ entry }: { entry: Readonly<SpaceActEntry> }): Pro
   sayEnd(entry.localId, id, 'completed', report);
   emitWebhookEvent({
     event: 'bulk.write', spaceId: entry.localId,
-    entry: { source: 'rdf.import', importId: id, inserted: countsOf(report, 'inserted'), updated: countsOf(report, 'converged'), errorCount: 0 },
+    entry: { source: 'rdf.import', importId: id, inserted: rdfImportCounts(report, 'inserted'), updated: rdfImportCounts(report, 'converged'), errorCount: 0 },
   });
-  return { ...auditOf(report), afterCompletion: forget };
-}
-
-const countsOf = (r: RdfImportReport, k: 'inserted' | 'converged'): Record<string, number> =>
-  Object.fromEntries(OP_ORDER.map(kind => [kind, r.kinds[kind][k]]));
-
-/** The completion row's counts, and the schema step's fingerprints and flag (written when nobody waits for the act; the row's allowlist keeps what it names). */
-function auditOf(r: RdfImportReport): { counts: Record<string, number>; auditFields: Record<string, string | boolean> } {
-  const changes = rdfImportAuditChanges(r);
-  return {
-    counts: Object.fromEntries(changes.flatMap((c): Array<[string, number]> => (typeof c.to === 'number' ? [[c.field, c.to]] : []))),
-    auditFields: Object.fromEntries(changes.flatMap((c): Array<[string, string | boolean]> => (typeof c.to !== 'number' && c.field.startsWith('schema') ? [[c.field, c.to]] : []))),
-  };
+  return { ...rdfImportActAudit(report), afterCompletion: forget };
 }
 
 /** Is an RDF import standing now that names the folder `id`. */
@@ -752,13 +758,6 @@ export async function rdfImportAct(input: RdfImportInput): Promise<RdfImportAnsw
     if (err instanceof TypeError) return refusal(HTTP.BAD_REQUEST, RDF_IMPORT_BAD_PARAM, `sourceBase, sourceVocab or graphBase: ${err.message}`);
     throw err;
   }
-  // The brain's hard storage limit, asked as the fact doors ask it (a dry run writes nothing and is not asked).
-  if (p.dryRun !== true) {
-    try { await checkQuota('brain'); } catch (err) {
-      if (err instanceof QuotaError) return refusal(INSUFFICIENT_STORAGE, RDF_IMPORT_STORAGE_EXCEEDED, err.message, { storageExceeded: true });
-      throw err;
-    }
-  }
   if (doorHeld) return refusal(HTTP.CONFLICT, RDF_IMPORT_BUSY, 'Another RDF import is being read in on this instance: try again when it has been answered');
   doorHeld = true;
   knobs.hooks?.afterDoorTaken?.();
@@ -827,7 +826,7 @@ async function readAndRun(
     if (dryRun) {
       // Inline: a dry run registers no act and holds nothing, so its translation reads the store as it is when it reads it.
       if (built) report.schema = { ...built.report, written: false };
-      const run: Run = { spaceId: input.spaceId, folder, builder: new ReportBuilder(report), state: null, commit: false, planSchema: by.planSchema, planMeta: null };
+      const run: Run = { spaceId: input.spaceId, folder, builder: new ReportBuilder(report), state: null, commit: false, planSchema: by.planSchema, planMeta: null, adds: 0 };
       await translateStage({ spaceId: input.spaceId, folder, meta: by.meta, options, groups: sorted.groups, builder: run.builder, ...decidedOf(by) });
       const outcome = run.builder.refused ? 'refused' : await planAndCommit(run);
       const done = { ...run.builder.report, endedAt: new Date().toISOString() };

@@ -15,7 +15,7 @@ import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
-import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { connectionSchemas, applyConnections, assertConnections, connectionSubject, saveWithConnections } from '../../brain/write-connections.js';
 import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS } from '../../util/request-bounds.js';
 import { NotFoundError, notFoundSentence } from '../../util/errors.js';
@@ -119,18 +119,19 @@ export const save_entityTool: ToolHandler = {
     // A schema refusal is NOT caught here (`Q-315`): it reaches `callTool`, which answers every tool's refusal the one way — the
     // structured body and `Error: schema_violation: <message>`. A tool that caught its own could say something else, and the chrono
     // tool did (it dropped the message).
-    const { entity, warning, similar, contradicts } = await upsertEntity(callSpace, eName, eType, tags, props, description, rawId,
-      {
-        checkDuplicates: entDupeCheck, checkContradictions: entContraCheck, dupeThreshold: entDupeThreshold,
-        ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
-        ...(supCreate.value !== undefined ? { suppressEmbeddings: supCreate.value } : {}),
-        ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
-      },
-      ctx.actor, entTtlDays, c => { entCheck = c; });
-
-    // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`, after the record
-    // exists — a relationship needs both ends, and the `from` is what was just minted.
-    const connected = await applyConnections(callSpace, entity._id, 'entity', a, entity.author, ctx.actor);
+    const { entity, warning, similar, contradicts, connected } = await saveWithConnections(callSpace, 'entity', rawId, a, async () => {
+      const upserted = await upsertEntity(callSpace, eName, eType, tags, props, description, rawId,
+        {
+          checkDuplicates: entDupeCheck, checkContradictions: entContraCheck, dupeThreshold: entDupeThreshold,
+          ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
+          ...(supCreate.value !== undefined ? { suppressEmbeddings: supCreate.value } : {}),
+          ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
+        },
+        ctx.actor, entTtlDays, c => { entCheck = c; });
+      // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`, after the record
+      // exists — a relationship needs both ends, and the `from` is what was just minted.
+      return { ...upserted, connected: await applyConnections(callSpace, upserted.entity._id, 'entity', a, upserted.entity.author, ctx.actor) };
+    });
 
     let msg = `Entity '${entity.name}' (${entity.type}) upserted (ID ${entity._id}).${warning ? `\n⚠️ ${warning}` : ''}`;
     if (similar && similar.length > 0) {
@@ -301,14 +302,16 @@ export const update_entityTool: ToolHandler = {
         await connectionSubject(audit.home!, 'entity', a, { stored: audit.prior, type: updates.type }), a);
     }
     let updCheck: UpdateValidation | undefined;
-    const updatedEnt = await findFirstAcrossMembers([callSpace], mid => updateEntityById(mid, id, updates, dfPaths, ctx.actor, ttlDays, undefined, c => { updCheck = c; }));
-    if (updatedEnt) { const s = audit.snapshots(updatedEnt); ctx.recordChanges?.(s.before, s.after); }
-    // A record the call names and cannot find is a 404, as the PATCH route answers it (`NotFoundError`, mapped once by `callTool`).
-    if (!updatedEnt) throw new NotFoundError(notFoundSentence('Entity', id));
-    // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both
-    // semantics live in `applyConnections`, after the record write, exactly as the create does it.
-    // `updated.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
-    const connected = await applyConnections(updatedEnt.spaceId, updatedEnt._id, 'entity', a, updatedEnt.author, ctx.actor);
+    const { updatedEnt, connected } = await saveWithConnections(audit.home ?? callSpace, 'entity', id, a, async () => {
+      const updatedEnt = await findFirstAcrossMembers([callSpace], mid => updateEntityById(mid, id, updates, dfPaths, ctx.actor, ttlDays, undefined, c => { updCheck = c; }));
+      if (updatedEnt) { const s = audit.snapshots(updatedEnt); ctx.recordChanges?.(s.before, s.after); }
+      // A record the call names and cannot find is a 404, as the PATCH route answers it (`NotFoundError`, mapped once by `callTool`).
+      if (!updatedEnt) throw new NotFoundError(notFoundSentence('Entity', id));
+      // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both
+      // semantics live in `applyConnections`, after the record write, exactly as the create does it.
+      // `updated.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
+      return { updatedEnt, connected: await applyConnections(updatedEnt.spaceId, updatedEnt._id, 'entity', a, updatedEnt.author, ctx.actor) };
+    });
     // What a `warn` space says about the record as the update leaves it, and about its inline edges — from the classification the
     // writer handed back (create says the same, `schemaWarningAnswer`).
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(updatedEnt.spaceId), updCheck as UpdateValidation | undefined, connected.warnings);

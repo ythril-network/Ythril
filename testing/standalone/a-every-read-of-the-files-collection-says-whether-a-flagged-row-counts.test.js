@@ -165,6 +165,8 @@ const EXEMPT = {
   'server/src/files/move-plan.ts:anythingUnderDestination': 'a probe for ANY row under the destination, flagged or live: a flagged audit row there is removed by the move and a live one is replaced or refused',
   'server/src/files/move-plan.ts:holdsAtDestination': 'classifies what stands at the ids a move takes BY the flag: flagged rows are removed, live ones replaced or refused',
   'server/src/files/move-cascade.ts:carryBatch': 'the landed read-back of a batch: whether its first row is at the new id and no longer at the old one, whatever the row is; it surfaces nothing',
+  'server/src/files/file-growth.ts:fileGrowth': 'reads the size a stored file has at the path a new one takes, and decides ON the flag: a flagged row stands for bytes that are gone, so nothing is replaced (Q-982)',
+  'server/src/quota/record-growth.ts:replacedBytes': 'by id: how many bytes the write takes the place of; a flagged row is stored and is written over like any other, so its bytes count (Q-982)',
   'server/src/files/move-links.ts:convergeLinks': 'reads the author of the files whose links move, for the link rows written for them; it surfaces nothing',
   'server/src/files/derived-rows.ts:rowsDerivedFrom': 'by parent: lists the rows derived from some files, so a delete can remove them',
   'server/src/files/tombstone-arrivals.ts:decideMetadataByRow': 'reads the row at the path a pending delete would shadow, flagged or live: a flagged row is the deletion itself and decides the arrival as shadowed (`metaDecidedByRow`)',

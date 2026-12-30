@@ -76,6 +76,8 @@ import { tombstoneDoc, removeWithTombstones } from '../tombstones.js';
 import { forkRowsUnder } from '../forks.js';
 import { removeInSession, afterRemovalCommitted, StaleRemoval } from '../record-removal.js';
 import { deleteBlockersOfEach, type EntityDeleteBlock } from '../entity-delete-guard.js';
+import { plannedWrites, plansGrowth } from '../../quota/record-growth.js';
+import { withRoom } from '../../quota/space-room.js';
 import type { BacklinkEntry } from '../entities.js';
 
 /** The most records one group writes. A SPARQL Update's own cap (`sparql.maxRecordsChanged`) is bounded by it. */
@@ -228,17 +230,9 @@ export function writeGroupSize(plans: readonly WritePlan[], opts: { forks?: numb
   for (let l = 0; l < (opts.linkRemovals ?? 0); l++) removal(LINK_ID_SHAPE, 'link');
   for (const p of plans) {
     if (p.op === 'delete') { removal(p.id, p.kind); continue; }
-    operations += 1;
-    bytes += operationBytes(p.op === 'insert' ? p.doc : { $set: p.set ?? {}, $unset: p.unset ?? {} });
-    if (!p.links) continue;
-    for (const toKind of Object.keys(p.links.desired) as RefKind[]) {
-      for (const to of p.links.desired[toKind] ?? []) {
-        operations += 1;
-        bytes += operationBytes({
-          _id: linkIdFor(p.id, p.links.fromKind, to, toKind), spaceId: p.spaceId, from: p.id, fromKind: p.links.fromKind, to, toKind, author: p.links.author,
-        });
-      }
-    }
+    const written = plannedWrites(p);
+    operations += written.operations;
+    bytes += written.bytes;
   }
   return { records: plans.length, operations, bytes };
 }
@@ -331,9 +325,10 @@ async function guardDeletes(spaceId: string, removed: RunValue['removed'], sessi
 /**
  * Write `plans` (all for `spaceId`) as one group: all of them land, or none does — see the module docblock.
  *
- * @throws WriteGroupTooLarge (413) over a ceiling; the write gate's `SpaceNotWritableError` while an act stands for a family it writes;
- * `GroupAborted` when the transaction refused the group; `WriteGroupOutcomeUnknown` when a failed commit could not be read back; any other
- * failure of the store as it came (nothing landed: a failure before the commit aborts the transaction).
+ * @throws WriteGroupTooLarge (413) over a ceiling; `QuotaError` (507) where a storage limit has no room for what the group adds beyond what it
+ * deletes; the write gate's `SpaceNotWritableError` while an act stands for a family it writes; `GroupAborted` when the transaction refused the
+ * group; `WriteGroupOutcomeUnknown` when a failed commit could not be read back; any other failure of the store as it came (nothing landed: a
+ * failure before the commit aborts the transaction).
  */
 export async function commitWriteGroup(
   spaceId: string, given: readonly WritePlan[], opts: { actor?: WebhookActor } = {},
@@ -354,7 +349,13 @@ export async function commitWriteGroup(
     throw over;
   }
   if (plans.length === 0) return { seqs: given.map(() => 0), linksAdded: given.map(() => 0), attempts: 0, takenBack: { edges: [], links: [] }, failedEffects: [] };
+  return withRoom(spaceId, () => plansGrowth(spaceId, plans), () => landGroup(spaceId, { given, keep, plans, linkRows }, opts));
+}
 
+/** A group inside its ceilings: the plans `given`, the ones it writes (`plans[k]` is `given[keep[k]]`), and the link rows it removes. */
+interface GroupToLand { given: readonly WritePlan[]; keep: readonly number[]; plans: readonly WritePlan[]; linkRows: LinkRowsToRemove }
+
+async function landGroup(spaceId: string, { given, keep, plans, linkRows }: GroupToLand, opts: { actor?: WebhookActor }): Promise<GroupCommitted> {
   const families = familiesOf(plans);
   let leave: () => void;
   try {

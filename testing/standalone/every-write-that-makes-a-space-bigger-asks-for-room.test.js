@@ -35,8 +35,10 @@ import { SERVER_CODE_ROOTS } from './_sources.mjs';
 import { unplacedRoutes, WRITES } from './_storage-limit-writes.mjs';
 import { SPACE_COLLECTIONS } from '../../server/dist/db/space-collection.js';
 
-/** The call that asks: around an operation, or for one that is not one call. */
-const ASKS = /\b(?:withRoom|holdRoom)\s*(?:<[^>(]*>)?\s*\(/;
+/** The call that asks: around an operation, for one that is not one call, or around its last step, which hands in the room that was held for it. */
+const ASKS = /\b(?:withRoom|holdRoom|withHeldRoom|saveWithConnections)\s*(?:<[^>(]*>)?\s*\(/;
+/** The one of them that is not the question itself: it asks for a record together with what its request connects it with. */
+const ASKS_FOR_CONNECTIONS = 'brain/write-connections.ts:saveWithConnections';
 /** The methods that store nothing: they remove, or change a mode or a time. A directory holds no bytes. */
 const STORES_NOTHING = /^(?:delete|findOneAndDelete|drop|rm|unlink|chmod|utimes|truncate|mkdir|mkdtemp|harden)/;
 
@@ -75,6 +77,7 @@ const PASSES = new Map(Object.entries({
   'stands beside a stored file only while that is read, or written in its other form': [
     'files/plaintext-file.ts:openPlaintextFile', 'files/at-rest-migration.ts:runAtRestMigration',
   ],
+  'keeps a copy of the schema it replaces: a full space can still be given a smaller one, and never without the copy': ['api/spaces.ts:PUT /api/spaces/:id/schema'],
   'only tests call it': [ONLY_TESTS_CALL],
   'gives a stored row a small field of this instance, or takes one away': [
     'brain/chrono-redaction.ts:backfillTypedExpiry', 'brain/chrono-redaction.ts:redactLapsedChronoContent', 'brain/converted-sweep.ts:restampReadRows',
@@ -97,6 +100,7 @@ const PASSES = new Map(Object.entries({
 /** The operations that run what asks and are let through all the same (`withoutAskingForRoom`), each with why a refusal would do harm. */
 const LET_THROUGH = {
   'brain/schema-convert-record.ts:rewrite': 'a conversion that stops half way leaves the space with records in two forms',
+  'spaces/rdf-import-act.ts:planAndCommit': 'an import that goes on after a restart asked before its first record: stopped now it would stay half and hold the space',
 };
 
 /** Does this site store into something whose growth is asked for? A collection named by a computed part counts: the commit names its own. */
@@ -182,6 +186,10 @@ describe('every write that makes a space bigger asks for room', () => {
     assert.deepEqual([...PASSES.keys()].filter(key => !used.has(key)).map(key => key.replace('server/src/', '')).sort(), [],
       'no road to a writer ends at these functions: remove the rows, or whatever takes the name later passes unasked');
     assert.deepEqual([...(callers.get(`server/src/${ONLY_TESTS_CALL}`) ?? [])], [], `the server calls ${ONLY_TESTS_CALL} now: its caller has to ask`);
+  });
+
+  it('a door that saves a record with its connections asks through a function that asks', () => {
+    assert.match(index.bodies.get(`server/src/${ASKS_FOR_CONNECTIONS}`)?.body ?? '', /\bwithRoom\s*\(/, `${ASKS_FOR_CONNECTIONS} asks for nothing any more, and every door that uses it counts as asked`);
   });
 
   it('nobody is let through without asking but those named here', () => {

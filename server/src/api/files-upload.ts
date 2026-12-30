@@ -31,7 +31,10 @@ import {
 import { StoredFileUnreadable } from '../files/stored-bytes.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
-import { checkQuota, QuotaError, REPEATED_CHECK_USAGE_WINDOW_MS } from '../quota/quota.js';
+import { storageWarning } from '../quota/quota.js';
+import type { RoomHold } from '../quota/room-ledger.js';
+import { withHeldRoom, withRoom } from '../quota/space-room.js';
+import { fileGrowth } from '../files/file-growth.js';
 import { storeFile, recordStoredFile, peerBytesShadowed, type StoreFileMeta } from '../files/store-file.js';
 import { isMediaFormat, type InputFormat } from '../files/converters/pipeline.js';
 import { primitivePropertyError } from '../brain/property-values.js';
@@ -101,8 +104,6 @@ function expectedHashOf(req: Request): string | null | undefined {
 
 /** The status a decided peer push is answered with (a conflict copy, a skipped older version): not an error, so a sender stops resending. */
 const PEER_COPY_DECIDED_STATUS = 200;
-/** The status of a write over the storage quota, the one `storeFile`'s own refusal is answered with. */
-const OVER_QUOTA_STATUS = 507;
 /** The answer to parts that do not fit together. Never `400`: it is about the parts, and a sending peer reads `400` as a refusal of the bytes. */
 const PARTS_DO_NOT_FIT_STATUS = 409;
 
@@ -257,16 +258,10 @@ export function registerUploadRoute(router: Router): void {
           return;
         }
 
-        // Storage quota check on every chunk (mirrors the single-request path —
-        // each chunk is its own POST). The FIRST chunk projects the full declared
-        // total against an EXACT measurement for precise early rejection; later chunks
-        // project their own size and may read a cached usage (P1) — the full-total
-        // check on chunk 0 already validated the whole upload fits, so re-walking the
-        // files tree per chunk is pure overhead.
         const firstChunk = range.start === 0;
         // A peer's bytes that a tombstone erased are asked about at the FIRST range, by the path and the hash it promises, so a file
-        // the receiver would only discard at its last range is turned away before any range is staged or counted against the
-        // quota (the last range's own check, below, stays: it hashes what was actually staged and is the authoritative one).
+        // the receiver would only discard at its last range is turned away before any range is staged or room is held for it
+        // (the last range's own check, below, stays: it hashes what was actually staged and is the authoritative one).
         try {
           if (arrivedFrom && firstChunk && expectedSha256 !== undefined
             && await peerBytesShadowed(targetSpace, filePath, { sha256Of: async () => expectedSha256 })) {
@@ -277,29 +272,22 @@ export function registerUploadRoute(router: Router): void {
           if (err instanceof RequestRefusal) { res.status(400).json({ error: err.message }); return; }
           throw err;
         }
-        try {
-          await checkQuota(
-            'files',
-            firstChunk ? range.total : req.body.length,
-            firstChunk ? {} : { maxAgeMs: REPEATED_CHECK_USAGE_WINDOW_MS },
-          );
-        } catch (err) {
-          if (err instanceof QuotaError) {
-            res.status(507).json({ error: err.message, storageExceeded: true });
-            return;
-          }
-          throw err;
-        }
-
+        const contentType = req.headers['content-type'];
+        let room: RoomHold | undefined;
         try {
           // A destination a file blocks is refused at the FIRST range, before a byte is staged, and again before the assembly
           // (below): the blocker may appear between the two.
           if (firstChunk) await assertDestinationReachable(targetSpace, filePath);
-          const { received, complete } = await storeChunk(
-            targetSpace, filePath, req.body, range.start, range.total,
-          );
+          const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total,
+            () => fileGrowth(targetSpace, filePath, range.total, { ...(contentType ? { contentType } : {}) }));
 
-          if (complete) {
+          if (!stored.complete) {
+            // `maxBodyBytes`: the single-body limit this door enforces, so a peer pushing a file above it sizes its ranges under it.
+            res.status(202).json({ path: filePath, received: stored.received, maxBodyBytes: uploadBodyLimit() });
+            return;
+          }
+          room = stored.room;
+          await withHeldRoom(targetSpace, room, async () => {
             // Assemble final file (symlink-checked before writing the target).
             const absTarget = resolveSafePath(targetSpace, filePath);
             await assertNoSymlinkEscape(targetSpace, absTarget);
@@ -335,7 +323,7 @@ export function registerUploadRoute(router: Router): void {
             const { resolvedFormat: resolvedFmt, embeddingStatus: chunkedEmbeddingStatus } = await recordStoredFile(
               targetSpace, filePath, staged, {
                 meta: ttlDays !== undefined ? { ttlDays } : {},
-                ...(req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}),
+                ...(contentType ? { contentType } : {}),
                 ...uploadActor(req, arrivedFrom),
                 ...(arrivedFrom ? { arrivedFrom } : {}),
               });
@@ -346,10 +334,7 @@ export function registerUploadRoute(router: Router): void {
             const chunkedResponse: Record<string, unknown> = { path: filePath, sha256 };
             if (chunkedEmbeddingStatus !== undefined) chunkedResponse['embeddingStatus'] = chunkedEmbeddingStatus;
             res.status(chunkedStatusCode).json(chunkedResponse);
-          } else {
-            // `maxBodyBytes`: the single-body limit this door enforces, so a peer pushing a file above it sizes its ranges under it.
-            res.status(202).json({ path: filePath, received, maxBodyBytes: uploadBodyLimit() });
-          }
+          });
         } catch (err) {
           // The ranges of an upload that is refused here do not stay, or the next try would meet them: also one that cannot be read back, which every
           // later try would end at. That one (500) and a blocked path (409) are answered by `sendCaughtFailure`.
@@ -371,6 +356,8 @@ export function registerUploadRoute(router: Router): void {
           // A peer admitted before an act registered on the space meets the hold's 423, never the closure's 409 (X2).
           if (refusePeerWrite(res, err, req.authToken)) return;
           sendCaughtFailure(res, `Chunked upload error for space ${targetSpace}, path ${filePath}`, err, { error: 'Chunked upload failed' });
+        } finally {
+          room?.end();
         }
         return;
       }
@@ -427,46 +414,38 @@ export function registerUploadRoute(router: Router): void {
         const ttlDaysQ = parseTtlDaysQuery(req);
         if (ttlDaysQ !== undefined) metaOpts.ttlDays = ttlDaysQ;
         // A peer's bytes that a held file tombstone erased are stored nowhere and answered `200 { tombstoned: true }`
-        // (Q-229, `peerBytesShadowed`): checked before quota and before any write. A person's upload is never asked.
+        // (Q-229, `peerBytesShadowed`): checked before room is asked for and before any write. A person's upload is never asked.
         if (arrivedFrom && await peerBytesShadowed(targetSpace, filePath, decoded!)) {
           res.status(200).json({ tombstoned: true });
           return;
         }
         const inputFormat = typeof req.body?.inputFormat === 'string' ? req.body.inputFormat as InputFormat : 'auto';
 
-        // A destination a regular file blocks is refused before quota or bytes (`409`, the answer every door gives).
+        // A destination a regular file blocks is refused before anything else of it (`409`, the answer every door gives).
         await assertDestinationReachable(targetSpace, filePath);
         // Over a live file the peer's bytes are decided as the pull decides them (Q-410); a conflict copy's own path is asked too.
         if (arrivedFrom && await answeredPeerCopy(res, targetSpace, filePath, createHash('sha256').update(decoded!).digest('hex'), arrivedFrom,
           async (copy, abs) => {
-            // The copy is new bytes in the space: it meets the quota and is one counted write of the space, as `storeFile` is (review F3).
+            // The copy is new bytes in the space: it asks for room and is one counted write of the space, as `storeFile` is (review F3).
             await assertDestinationReachable(targetSpace, copy);
-            await checkQuota('files', decoded!.length);
-            await admitSpaceWrite(targetSpace, 'files', () => writeStored(abs, decoded!));
+            await withRoom(targetSpace, { files: decoded!.length }, () => admitSpaceWrite(targetSpace, 'files', () => writeStored(abs, decoded!)));
           }, { size: decoded!.length, networkId: senderNetworkOf(req) })) return;
-        // Quota, bytes, metadata, the processing queue and the webhook — one sequence for every door
+        // Room, bytes, metadata, the processing queue and the webhook — one sequence for every door
         // (files/store-file.ts). A metadata write that fails is no longer swallowed into a 2xx.
-        let stored;
-        try {
-          stored = await storeFile(targetSpace, filePath, decoded!, {
-            meta: metaOpts, inputFormat,
-            ...(req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}),
-            ...uploadActor(req, arrivedFrom),
-            ...(arrivedFrom ? { arrivedFrom } : {}),
-          });
-        } catch (err) {
-          if (err instanceof QuotaError) { res.status(507).json({ error: err.message, storageExceeded: true }); return; }
-          throw err;
-        }
+        const stored = await storeFile(targetSpace, filePath, decoded!, {
+          meta: metaOpts, inputFormat,
+          ...(req.headers['content-type'] ? { contentType: req.headers['content-type'] } : {}),
+          ...uploadActor(req, arrivedFrom),
+          ...(arrivedFrom ? { arrivedFrom } : {}),
+        });
         sha256 = stored.sha256;
         // Both sides now hold these bytes: the agreed version, so the peer's next change replaces it instead of conflicting.
         if (arrivedFrom) await recordSyncBase(targetSpace, fileKeyOf(targetSpace, filePath).key, arrivedFrom.instanceId, sha256);
-        const quotaResult = stored.quota;
         const embeddingStatusForResponse = stored.embeddingStatus;
         const resolvedFormat = stored.resolvedFormat;
 
         const response: { path: string; sha256: string; storageWarning?: boolean; embeddingStatus?: string } = { path: filePath, sha256 };
-        if (quotaResult.softBreached) response.storageWarning = true;
+        if (await storageWarning('files')) response.storageWarning = true;
         if (embeddingStatusForResponse !== undefined) response.embeddingStatus = embeddingStatusForResponse;
         // Return 202 Accepted for document uploads so the HTTP client gets an
         // immediate response before the background embedding worker completes.
@@ -480,8 +459,6 @@ export function registerUploadRoute(router: Router): void {
           res.status(400).json({ error: err.message });
           return;
         }
-        // A conflict copy over the quota, answered as a stored upload over it is (`storeFile`'s own catch above).
-        if (err instanceof QuotaError) { res.status(OVER_QUOTA_STATUS).json({ error: err.message, storageExceeded: true }); return; }
         if (refusePeerWrite(res, err, req.authToken)) return;
         sendCaughtFailure(res, `writeFile error for space ${targetSpace}, path ${filePath}`, err, { error: 'Failed to write file' });
       }

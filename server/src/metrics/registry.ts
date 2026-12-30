@@ -1260,9 +1260,8 @@ export const storageUsageMeasurementsTotal = new Gauge({
 /**
  * Maximum age before a scrape kicks a background re-walk. Default 5 minutes.
  *
- * Generous on purpose. Stored volume is a slow-moving quantity, and during actual activity `checkQuota()`
- * refreshes the cache for free on every write — so this only governs how fresh the number is while the instance
- * is *idle*, which is exactly when it is least likely to have changed.
+ * Generous on purpose. Stored volume is a slow-moving quantity, and where the instance has a storage limit, its writes
+ * renew the figure while they run (`quota/space-room.ts`).
  */
 const STORAGE_USAGE_MAX_AGE_MS = (() => {
   const raw = process.env['METRICS_STORAGE_USAGE_MAX_AGE_MS']?.trim();

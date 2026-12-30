@@ -32,6 +32,8 @@ import { planAndCommitOne, refuseOversizeRecord } from './write-plan/plan-and-co
 import { refuseEdgeToGoneEntity } from './gone-entity-references.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { admitSpaceWrite, assertSpaceTakesWrites } from '../spaces/space-write-gate.js';
+import { updateGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 
 /**
  * Upsert a directed edge (from → to with label).
@@ -281,6 +283,8 @@ export async function updateEdgeById(
   // The converted quantities (Q-992) of the edge the check validated, under its final label, from the same pair: in `$set` for the in-place
   // write and in what the re-key carries (`alsoSet`, which `rekeyEdges` writes onto the moved row), or in `$unset` (its `alsoUnset`).
   foldConvertedOp(convertedOpOfUpdate(write, 'edge', existing, $set, $unset, ERA_OF_PAIR), $set, $unset);
+  /** What the patch adds, asked before the edge is moved and before it is written in place. */
+  const growth = () => updateGrowth(spaceId, 'edge', existing, $set, $unset);
 
   /*
    * A LABEL CHANGE IS AN IDENTITY CHANGE, so the edge moves onto the id its identity derives. So is a new start of its period (Q-879).
@@ -322,7 +326,7 @@ export async function updateEdgeById(
     // (`brain/held-transaction.ts`): the moved edge under its new id at the seq the re-key gave it IS the commit.
     // A duplicate key on the guard (or on the identity it moves onto) is answered by `writeRelabel`, never raised raw.
     let forks = NO_FORK_IDS;   // set by the attempt that commits, the last one
-    const moved: EdgeRekey | null = await writeRelabel(spaceId, relabelTarget, guards, (stamped) => inHeldTransaction(spaceId, 'edge.relabel',
+    const moved: EdgeRekey | null = await withRoom(spaceId, growth, () => writeRelabel(spaceId, relabelTarget, guards, (stamped) => inHeldTransaction(spaceId, 'edge.relabel',
       async (session) => {
         // The schema stamp rides the re-key: the moved row is `existing` with this patch, exactly what the last classification judged.
         const relabelStamp = stampOp(write, check);
@@ -333,7 +337,7 @@ export async function updateEdgeById(
         return rekeyed;
       },
       { landed: async (r) => r === null || (await collection.countDocuments(
-        asFilter<EdgeDoc>(atReadSeq(r.edge._id, r.edge.seq)), { limit: 1 })) === 1 }), classify);
+        asFilter<EdgeDoc>(atReadSeq(r.edge._id, r.edge.seq)), { limit: 1 })) === 1 }), classify));
     if (moved) {
       await settleRemintedForks(spaceId, 'edge', forks);   // first, and it never throws: the relabel is stored, whatever the steps below answer
       if (kindChanged) await refuseEdgeToGoneEntity(spaceId, moved.edge);   // Q-305: an end changed to an entity that is gone
@@ -389,7 +393,7 @@ export async function updateEdgeById(
       { returnDocument: 'before' },
     );
   }, 'edge.update')) as Promise<EdgeDoc | null>;
-  const beforeWrite = restamp ? await writeRelabel(spaceId, relabelTarget, guards, writeInPlace, classify) : await writeInPlace();
+  const beforeWrite = await withRoom(spaceId, growth, () => (restamp ? writeRelabel(spaceId, relabelTarget, guards, writeInPlace, classify) : writeInPlace()));
   brainWriteSeqTotal.labels({
     collection: 'edges',
     outcome: writeOutcome(!!beforeWrite, ifMatchSeq !== undefined, !!beforeWrite && beforeWrite.seq !== existing.seq),

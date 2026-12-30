@@ -19,7 +19,8 @@
  * ## What it does not do
  *
  * It does not measure, does not know what a space is, and does not say what an operation writes: the caller hands in all three
- * (`quota/space-room.ts`). What a caller writes without asking is seen at the next measurement and not before.
+ * (`quota/space-room.ts`). What a caller writes without asking is seen at the next measurement and not before, which the next question waits for
+ * when somebody says that it was written (`outdate`).
  */
 import { settledWithin, type SettledWithin } from '../util/time-bound.js';
 
@@ -90,6 +91,9 @@ type Outcome = { readonly measured: true } | { readonly measured: false; readonl
 export class RoomLedger<F extends Amount = Amount> {
   /** The last figure that came back. */
   private kept: F | undefined;
+  /** How often the kept figure was declared too low ({@link outdate}), and how often it had been when its measurement began. */
+  private outdated = 0;
+  private keptSince = 0;
   /** When the last measurement ended, with or without a figure, and how long it took. */
   private endedAt = Number.NEGATIVE_INFINITY;
   private took = 0;
@@ -111,6 +115,12 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** The last figure measured; after a refusal, the one it rests on. */
   get figure(): F | undefined { return this.kept; }
+
+  /** Something was stored that nobody asked for. From now on nothing passes by the kept figure, until a measurement begun after this call came back. */
+  outdate(): void { this.outdated++; }
+
+  /** The kept figure, unless it was declared too low since its measurement began. */
+  private get current(): F | undefined { return this.keptSince === this.outdated ? this.kept : undefined; }
 
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
   async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom }: AskOptions = {}): Promise<RoomAnswer> {
@@ -145,7 +155,7 @@ export class RoomLedger<F extends Amount = Amount> {
   private askAtOnce(asked: Amount, limits: readonly RoomLimit[]): RoomAnswer {
     const short = this.kept ? this.shortOf(asked, limits) : undefined;
     // Whoever is turned away comes back, and a first question leaves a figure for the one after it.
-    if (short || !this.kept) void this.begunFromNow(); else this.renewWhenDue();
+    if (short || !this.current) void this.begunFromNow(); else this.renewWhenDue();
     return short ? { short } : { held: this.hold(asked) };
   }
 
@@ -156,7 +166,7 @@ export class RoomLedger<F extends Amount = Amount> {
 
   /** Does it fit by what is known now? Without a figure only what makes nothing bigger does. */
   private fits(asked: Amount, limits: readonly RoomLimit[]): boolean {
-    return this.kept ? !this.shortOf(asked, limits) : limits.every((limit) => TAKES[limit.name](asked) <= 0);
+    return this.current ? !this.shortOf(asked, limits) : limits.every((limit) => TAKES[limit.name](asked) <= 0);
   }
 
   /** The first limit that has no room for `asked` beside the kept figure and `promised`. A limit stops only what makes its own part bigger. */
@@ -221,6 +231,7 @@ export class RoomLedger<F extends Amount = Amount> {
     this.endedBefore = plus(this.endedBefore, this.endedSince);
     this.endedSince = NOTHING;
     const since = this.now();
+    const outdated = this.outdated;
     const over = (outcome: Outcome): Outcome => {
       this.running = undefined;
       this.endedAt = this.now();
@@ -230,6 +241,7 @@ export class RoomLedger<F extends Amount = Amount> {
     const done = this.deps.measure().then(
       (figure) => {
         this.kept = figure;
+        this.keptSince = outdated;
         this.endedBefore = NOTHING;
         return over({ measured: true });
       },

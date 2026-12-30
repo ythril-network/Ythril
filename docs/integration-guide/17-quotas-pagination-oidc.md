@@ -4,7 +4,12 @@
 
 ## Storage Quotas
 
-Configured in `config.json` under `storage`:
+There are two kinds of storage limit. Either refuses a write there is no room for, whole and before anything of it is stored.
+
+- **A space's own limit** is its `maxGiB` ([Spaces API](06-spaces-api.md)). It counts all that the space holds: records, files, the
+  parts of uploads that are not finished, and the vectors still to be computed for what is stored already.
+- **The instance's limits** stand in `config.json` under `storage`. `brain` counts the records of every space with their indexes, `files` every
+  file and staged part, `total` both:
 
 ```json
 {
@@ -19,8 +24,27 @@ Configured in `config.json` under `storage`:
 | Condition | Behaviour |
 |---|---|
 | Below soft limit | Normal operation |
-| Above soft limit | Write succeeds, response includes `storageWarning: true` |
-| Above hard limit | Write rejected with `507` and `storageExceeded: true` |
+| Above soft limit | The write succeeds; the answer to a new fact and to an upload includes `storageWarning: true` |
+| A write that would pass a hard limit or the space's `maxGiB` | Refused with `507`, `code: "storage_exceeded"` and `storageExceeded: true` |
+
+```json
+{ "error": "Space 'research' has no room for this: it would take 2.04 GiB of its 2 GiB. Delete something, or ask an instance administrator to raise the limit.",
+  "code": "storage_exceeded", "storageExceeded": true, "limit": "space", "usedGiB": 2.0412, "limitGiB": 2 }
+```
+
+`limit` names the limit that has no room: `space`, or the instance's `total`, `files` or `brain`. `usedGiB` is what would be in use
+with the refused write. An MCP tool answers the same fields in the `structuredContent` of its error result, and `POST /api/<tool>` in `data`.
+
+- **Every write that makes a space bigger is asked**, on REST and MCP alike: a new or longer record, a link, a file or its description, a
+  larger schema. A batch, an RDF import, a SPARQL Update and an ingest are asked once for all they bring, an ingest before its model is
+  called, and an upload in chunks at its first chunk for the whole file.
+- **A write that makes nothing bigger is never refused**, however full the space is: a delete, a merge, a shorter text, a smaller file. After a
+  delete the next write is judged by a new measurement, so the room is there at once.
+- **Four operations end whatever the space holds**, because half of one is worse than a space over its limit: the restore of a backup, an
+  administrator's import of a space, an RDF import that goes on after a restart, and the conversion of stored records after a schema change. The
+  next write is judged with what they stored.
+- **A measurement that fails or takes over five seconds refuses nobody.** The server log says so.
+- **Without a limit nothing is measured** for a write.
 
 ### Pinning the limits from the environment
 

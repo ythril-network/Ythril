@@ -82,7 +82,8 @@ anything is added to the exception list.
 Extended errors may include:
 
 ```json
-{ "error": "Storage files hard limit exceeded: 10.25 GiB used of 10 GiB allowed", "storageExceeded": true }
+{ "error": "This instance has no room for this: it would take 10.25 GiB of its 10 GiB for files. Delete something, or ask an instance administrator to raise the limit.",
+  "code": "storage_exceeded", "storageExceeded": true, "limit": "files", "usedGiB": 10.25, "limitGiB": 10 }
 ```
 
 **A request body that fails validation answers `400` with its failing fields named, as `{ "error", "issues" }`:**
@@ -212,7 +213,7 @@ to correct. The information is identical; only the envelope differs.
 | 500 | A server fault, in words that name no path or message of the runtime's: an error in our code answers `Internal server error` with `code: "internal"`, and every `500` here states `retryable: false`. A file delete or move whose deletion cannot be recorded is `code: "act_not_recorded"`: nothing was moved or deleted. A file act, a listing or a read the server's storage refuses is `code: "file_system_fault"`. A deletion or wipe whose vote passed but whose change here failed during the call is `code: "space_act_failed"`, with `status: "passed"` and `rounds`: **do not retry**, the vote passed and the instance retries the change itself. The same failure of an unnetworked deletion or wipe (no vote decided it) carries neither `status` nor `rounds`, and the same rule: do not retry. |
 | 502 | An upstream service did not answer: the server could not reach another host while it served the call (`an upstream service did not answer`, `retryable: false`). The host and address are in the server log, not in the body. A waited sync trigger answers `code: "sync_failed"` when no member of the network synced (the servers behind this one failed); the body names each member's outcome in `members` in our words ([Trigger Sync](09-sync-api.md#trigger-sync)). |
 | 503 | **The store could not answer. Not your request — retry it.** See below. Also a file move whose bytes moved and whose records follow on their own: `code: "move_still_owed"`, with `Retry-After`; see [Files](05-files-api.md). A store outage during a passed deletion or wipe's change is `503` with `Retry-After` and the same `status: "passed"` and `rounds` as the `500`: do not retry. A waited sync trigger answers `code: "sync_store_failed"` (this instance's own database failed during the sync; every member that was not too old failed on it, never `502`) and `code: "shutting_down"` (shutdown has begun: no cycle was started, or the one running stopped at its page; retry after the restart), each with `members` ([Trigger Sync](09-sync-api.md#trigger-sync)). |
-| 507 | Storage quota hard limit exceeded |
+| 507 | No room for the write under a storage limit, the space's own or one of the instance's: `code: "storage_exceeded"`, nothing was stored. Do not retry before something was deleted or the limit was raised; a write that makes nothing bigger still passes ([Storage Quotas](17-quotas-pagination-oidc.md#storage-quotas)) |
 
 **A client that meets a `code`, or an audit `operation`, it does not know acts on the HTTP status** (and `Retry-After`, where the answer carries one): new codes are added within a status and never change what that status asks of the caller, so an unrecognised one is handled as its status is. A client that meets a `status`, an `outcome`, a `held` reason or a `rounds[].outcome` it does not know acts on the HTTP status too.
 

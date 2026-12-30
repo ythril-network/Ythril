@@ -13,7 +13,7 @@ import { readEditAudit } from '../../brain/edit-audit.js';
 // The API layer's write gate, imported rather than reimplemented: `update_chrono` once shipped without
 // the allowlist `save_chrono` enforced, and two copies of a validation rule is how that happens.
 import { getConfig } from '../../config/loader.js';
-import { checkQuota } from '../../quota/quota.js';
+import { storageWarning } from '../../quota/quota.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
 import { entityDeleteBlockers } from '../../brain/entity-delete-guard.js';
 import { resolveMetaRefs, getSpaceMeta } from '../../spaces/schema-validation.js';
@@ -22,7 +22,7 @@ import { schemaWarningAnswer, UNDECLARED_KEY_RULE, UNKNOWN_ARGUMENT_RULE, VIOLAT
 import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { parseRecordSuppression } from '../../brain/suppress-embeddings.js';
 import { parseRecordSuperseded } from '../../brain/record-flag.js';
-import { connectionSchemas, applyConnections, assertConnections, connectionSubject } from '../../brain/write-connections.js';
+import { connectionSchemas, applyConnections, assertConnections, connectionSubject, saveWithConnections } from '../../brain/write-connections.js';
 import { inlineNormalisedFields, inlineNormalisedLines } from '../../brain/normalised-answer.js';
 import { MAX_TAGS, MAX_DELETE_FIELDS, MAX_FACT_LENGTH, MAX_FACT_LENGTH_TEXT } from '../../util/request-bounds.js';
 import { factTextOverCap } from '../../brain/record-checks.js';
@@ -112,9 +112,6 @@ export const save_factTool: ToolHandler = {
     // merges into a stored record whose required properties the payload need not restate.
     let remCheck: UpdateValidation | undefined;
 
-    // Quota check — throws QuotaError (caught below) on hard limit
-    const remQuota = await checkQuota('brain');
-
     // Entity linkage is by ID. This used to accept names and silently store the fact UNLINKED
     // when a name did not resolve — a dropped edge in a graph store, invisible until a traversal
     // that should have found it came back empty. Now: wrong shape or unknown id, the write is
@@ -147,25 +144,27 @@ export const save_factTool: ToolHandler = {
     await assertConnections(ts, 'fact',
       await connectionSubject(ts, 'fact', a, { id: typeof a['id'] === 'string' ? a['id'] : undefined }), a);
 
-    const mem = await saveFact(ts, fact, [], tags, description, props, memType,
-      {
-        checkDuplicates: remDupeCheck, checkContradictions: remContraCheck, dupeThreshold: remDupeThreshold,
-        ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
-        ...(supCreate.value !== undefined ? { suppressEmbeddings: supCreate.value } : {}),
-        ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
-        onValidation: c => { remCheck = c; },
-      }, ctx.actor, remTtlDays,
-      typeof a['id'] === 'string' ? a['id'] : undefined);
+    const suppliedId = typeof a['id'] === 'string' ? a['id'] : undefined;
+    const { mem, connected } = await saveWithConnections(ts, 'fact', suppliedId, a, async () => {
+      const mem = await saveFact(ts, fact, [], tags, description, props, memType,
+        {
+          checkDuplicates: remDupeCheck, checkContradictions: remContraCheck, dupeThreshold: remDupeThreshold,
+          ...(a['waitForEmbedding'] === true ? { waitForEmbedding: true } : {}),
+          ...(supCreate.value !== undefined ? { suppressEmbeddings: supCreate.value } : {}),
+          ...(susCreate.value !== undefined ? { superseded: susCreate.value } : {}),
+          onValidation: c => { remCheck = c; },
+        }, ctx.actor, remTtlDays, suppliedId);
 
-    /*
-     * The links asked for in the same call, through the writer that already exists.
-     *
-     * A class NAMED is replaced wholesale; a class omitted is untouched. That is `reconcileLinks`'s own
-     * rule, and it is the unlink semantics the report asked us to state — so `linkEntities: []` detaches
-     * every entity and says nothing about the facts, and links are never add-only the way tags are.
-     */
-    // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`.
-    const connected = await applyConnections(ts, mem._id, 'fact', a, mem.author, ctx.actor);
+      /*
+       * The links asked for in the same call, through the writer that already exists.
+       *
+       * A class NAMED is replaced wholesale; a class omitted is untouched. That is `reconcileLinks`'s own
+       * rule, and it is the unlink semantics the report asked us to state — so `linkEntities: []` detaches
+       * every entity and says nothing about the facts, and links are never add-only the way tags are.
+       */
+      // Links REPLACE per class, edges UPSERT. Both semantics live in `applyConnections`.
+      return { mem, connected: await applyConnections(ts, mem._id, 'fact', a, mem.author, ctx.actor) };
+    });
     const warnings: string[] = [];
     if (mem.similar && mem.similar.length > 0) {
       warnings.push(`⚠️ Possible duplicate — ${mem.similar.length} existing memor${mem.similar.length === 1 ? 'y is' : 'ies are'} highly similar: ${mem.similar.map(s => `"${s.summary}" (ID ${s._id}, ${s.score.toFixed(2)})`).join('; ')}. This fact was still stored; pass checkDuplicates:false to skip this check, or update the existing one instead.`);
@@ -182,8 +181,9 @@ export const save_factTool: ToolHandler = {
     // Schema warnings (reuse violations from pre-write check)
     const schemaWarnings = schemaWarningAnswer(remMeta, remCheck as UpdateValidation | undefined, connected.warnings);
     warnings.push(...inlineNormalisedLines(connected.normalised), ...schemaWarnings.lines);
+    const storage = await storageWarning('brain');
     const remText = `Stored fact (seq ${mem.seq}, ID ${mem._id}).`
-      + (remQuota.softBreached ? `\n⚠️ Storage warning: ${remQuota.warning}` : '')
+      + (storage ? `\n⚠️ Storage warning: ${storage}` : '')
       + (warnings.length > 0 ? `\n${warnings.join('\n')}` : '');
     return {
       content: [{ type: 'text' as const, text: remText }],
@@ -360,13 +360,15 @@ export const update_factTool: ToolHandler = {
       await assertConnections(audit.home!, 'fact', await connectionSubject(audit.home!, 'fact', a, { stored: audit.prior as { _id: string; type?: string } }), a);
     }
     let updCheck: UpdateValidation | undefined;
-    const updated = await findFirstAcrossMembers([callSpace], mid => updateFact(mid, id, updates, dfPaths, ctx.actor, ttlDays, undefined, c => { updCheck = c; }));
-    if (updated) { const s = audit.snapshots(updated); ctx.recordChanges?.(s.before, s.after); }
-    if (!updated) throw new NotFoundError(notFoundSentence('Fact', id));
-    // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both semantics
-    // live in `applyConnections`, after the record write, exactly as the create tool does it.
-    // `updated.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
-    const connected = await applyConnections(updated.spaceId, updated._id, 'fact', a, updated.author, ctx.actor);
+    const { updated, connected } = await saveWithConnections(audit.home ?? callSpace, 'fact', id, a, async () => {
+      const updated = await findFirstAcrossMembers([callSpace], mid => updateFact(mid, id, updates, dfPaths, ctx.actor, ttlDays, undefined, c => { updCheck = c; }));
+      if (updated) { const s = audit.snapshots(updated); ctx.recordChanges?.(s.before, s.after); }
+      if (!updated) throw new NotFoundError(notFoundSentence('Fact', id));
+      // `Q-30`: connections on the UPDATE too. Links REPLACE per class and edges UPSERT; both semantics
+      // live in `applyConnections`, after the record write, exactly as the create tool does it.
+      // `updated.spaceId` rather than `callSpace`: the space the record was written in, read from the record.
+      return { updated, connected: await applyConnections(updated.spaceId, updated._id, 'fact', a, updated.author, ctx.actor) };
+    });
     const schemaWarnings = schemaWarningAnswer(getSpaceMeta(updated.spaceId), updCheck, connected.warnings);
     return {
       content: [{ type: 'text' as const, text: [`Fact updated (ID ${updated._id}, seq ${updated.seq}).`,

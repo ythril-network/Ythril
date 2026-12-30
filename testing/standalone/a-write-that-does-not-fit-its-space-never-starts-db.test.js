@@ -46,6 +46,7 @@ describe('a space\'s figure, and the room a write asks for', { skip, timeout: 12
       instanceId: 'room-test', spaces: ids.map((id) => ({ id, label: id, folders: [], meta: {} })),
       extra: { embedding: { baseUrl: 'http://127.0.0.1:9', model: 'none', dimensions: DIMENSIONS } },
     });
+    await importOrFail('server/dist/spaces/room-sources.js', 'what measures a space for its limit');
   });
   after(async () => { await closeTestMongo(); removeInstanceDir(dir); });
   beforeEach(async () => {

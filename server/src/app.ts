@@ -7,6 +7,7 @@ import { spaceTransferRouter, markImportBody, skipsGlobalParsers, IMPORT_PATH } 
 import { RDF_IMPORT_PATH } from './api/brain/rdf-import.js';
 import { SPARQL_PATH } from './api/brain/sparql.js';
 import { SPARQL_UPDATE_PATH } from './api/brain/sparql-update.js';
+import './spaces/room-sources.js';
 import path from 'path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'url';

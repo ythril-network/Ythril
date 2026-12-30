@@ -247,7 +247,7 @@ Content-Type: application/json
 { "spaceId": "research-2" }
 ```
 
-Injects a `$ref` into the target space's `typeSchemas` for every library entry in `:group`, wiring the space to the shared definitions. **Response** `200` with the applied entries; `404` if the group has no entries or the space does not exist; `507` if it grows the schema while the storage hard limit is reached, `413` if the schema's stored text would pass 16 MiB (nothing is applied). Requires an admin token (and MFA when enabled).
+Injects a `$ref` into the target space's `typeSchemas` for every library entry in `:group`, wiring the space to the shared definitions. **Response** `200` with the applied entries; `404` if the group has no entries or the space does not exist; `507` if a [storage limit](17-quotas-pagination-oidc.md#storage-quotas) has no room for what it adds to the schema, `413` if the schema's stored text would pass 10 MiB (nothing is applied). Requires an admin token (and MFA when enabled).
 
 An apply that changes a type's usual unit is asked what `PUT /api/spaces/:id/schema` asks ([changing a usual unit](06g-languages-and-quantities.md#changing-a-usual-unit)): a unit of another kind is a `400` `usual_unit_not_comparable`, the rewrite is priced as the Convert act is (`429` past the allowance), and the answer carries `convert.unitStamps`.
 

@@ -210,6 +210,8 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
   const manifest = await import('../../server/dist/api/sync/manifest.js');
   const { resolveNetworkSpaceAlias } = await import('../../server/dist/api/sync/space-alias.js');
   const { initSpace } = await import('../../server/dist/spaces/lifecycle.js');
+  // What measures a space for its storage limit: the application loads it before a door opens.
+  await import('../../server/dist/spaces/room-sources.js');
   await initSpacesTogether(spaces.map(s => s.id), initSpace);
   /** Every search-index presence reconcile queued so far on the door's spaces has finished. */
   const presenceSettled = () => Promise.all(spaces.map(s => searchPresenceSettled(s.id)));

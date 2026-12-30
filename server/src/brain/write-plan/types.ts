@@ -18,10 +18,9 @@
  * A seq. Seqs are allocated by the commit immediately before the write that carries them, because everything
  * awaited between allocation and write holds every seq-paged reader of the space (`util/seq.ts`, `Q-196`).
  */
-import type { KnowledgeType, RefKind } from '../../config/types-knowledge.js';
+import type { DesiredLinks, KnowledgeType, RefKind } from '../../config/types-knowledge.js';
 import { COLLECTION_SUFFIX } from '../../config/types-knowledge.js';
 import type { AuthorRef } from '../../config/types.js';
-import type { DesiredLinks } from '../links.js';
 import type { StampedMeta } from '../converted-values.js';
 
 /** The record kinds a plan can be for — the knowledge types, derived. */

@@ -203,11 +203,11 @@ describe('every function that writes a space asks the write gate before its firs
   });
 
   it('the commit asks per STAGE and the arrival writer per CHUNK: the check is inside a loop in each, so a long write stops at its next unit', () => {
-    for (const [key, loop] of [['server/src/brain/write-plan/commit.ts:commitPlans', /for\s*\(/], ['server/src/sync/arrivals.ts:writeArrivals', /for\s*\(/]]) {
+    for (const [key, loop] of [['server/src/brain/write-plan/commit.ts:landPlans', /for\s*\(/], ['server/src/sync/arrivals.ts:writeArrivals', /for\s*\(/]]) {
       const body = INDEX.bodies.get(key)?.body;
       assert.ok(body, `${key} is gone`);
       const stage = INDEX.bodies.get('server/src/brain/write-plan/commit.ts:writeStage')?.body ?? '';
-      const asksIn = ASKS.test(body) || (key.endsWith('commitPlans') && ASKS.test(stage));
+      const asksIn = ASKS.test(body) || (key.endsWith('landPlans') && ASKS.test(stage));
       assert.ok(asksIn, `${key} (or its stage) does not ask the gate`);
       const at = (ASKS.test(body) ? body : stage).search(ASKS);
       const before = (ASKS.test(body) ? body : stage).slice(0, at);
@@ -218,8 +218,8 @@ describe('every function that writes a space asks the write gate before its firs
   it('the write group asks the gate for its families BEFORE it opens its transaction (Q-760): a group lands whole, so it is admitted whole', () => {
     // The group shares the commit's stage writer (`writeStage`), reached through it; what this adds is the order: asked before the
     // session opens, so a standing act refuses the whole group and no transaction is started for it (vet-1 S2).
-    const body = INDEX.bodies.get('server/src/brain/write-plan/write-group.ts:commitWriteGroup')?.body;
-    assert.ok(body, 'commitWriteGroup is gone: re-anchor this case');
+    const body = INDEX.bodies.get('server/src/brain/write-plan/write-group.ts:landGroup')?.body;
+    assert.ok(body, 'landGroup is gone: re-anchor this case');
     const ask = body.search(ASKS);
     const session = body.search(/\binHeldTransaction\s*\(/);
     assert.ok(ask >= 0, 'the write group does not ask the gate');
