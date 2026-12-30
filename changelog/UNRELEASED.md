@@ -450,7 +450,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a member is offered a file again when it lost it, holds another version of it by now, or refused it over chunks of an earlier try that were cut to another size. Before, its earlier answer held until the file changed here or the server restarted.
 - **Sync:** the files of a space wait while its file deletions cannot be exchanged with a member. Before, a deleted file could reach a member that had the deletion already, and stay there.
 - **Sync:** a deleted file that this server cannot remove no longer keeps the member's other deletions from being applied. Only that file stays out of the exchange until it can be removed.
-- **Sync:** a file deletion stored by a release before 6.0.0 goes out with the first exchange after a start or a restore. Before, a member could offer its copy of the file first, and the file came back.
+- **Sync:** a file deleted here no longer comes back in an earlier version from a member that did not carry the deletion out, nor from one that was not sent it yet: a deletion stored by a release before 6.0.0 goes out with the first exchange after a start or a restore.
 - **Sync:** when a member stored a file but its answer was lost, the next edit of that file reaches it. Before, the edit counted as a conflict, and a member that is only sent files kept the older version.
 - **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.

@@ -23,7 +23,7 @@ import {
 } from './tombstone-shadow.js';
 
 /** What a comparison reads of a tombstone: published or pending, the same fields (`HeldFileTombstone`, grouped by `heldByPath`). */
-const HELD_PROJECTION = { _id: 1, path: 1, deletedAt: 1, rowSeq: 1, contentHash: 1, issuer: 1, storedVia: 1, issuedHere: 1 } as const;
+const HELD_PROJECTION = { _id: 1, path: 1, deletedAt: 1, rowSeq: 1, contentHash: 1, alsoErases: 1, issuer: 1, storedVia: 1, issuedHere: 1 } as const;
 
 /**
  * THE one reader of the PUBLISHED tombstones held for a set of paths — one `$in` per chunk, by the `path` index — with what

@@ -23,7 +23,8 @@
  *
  * After a restart it is empty, and a lost answer then ends in a conflict copy, never in an overwrite. It is bounded: {@link MAX_SENT_PATHS} for each member
  * and space, {@link MAX_SENT_HASHES} for each path, the oldest out first. The notes of a space count only for the files it held then: they end with a wipe or
- * a restore of its files and with the space ({@link forgetSentOf}). They stay when a member leaves, as the agreed hash does.
+ * a restore of its files and with the space ({@link forgetSentOf}). They stay when a member leaves, as the agreed hash does, and when the file is deleted
+ * here: the deletion takes a copy along (`alsoErases`, `files/tombstone-store.ts`), which outlives a restart.
  */
 import { LruMap } from '../util/lru-map.js';
 
@@ -48,6 +49,13 @@ export function noteSent(memberId: string, spaceId: string, path: string, sha256
 /** What was sent to the member for `path` without a confirmed agreement since, the newest last. */
 export function sentTo(memberId: string, spaceId: string, path: string): readonly string[] {
   return bySpace.get(spaceId)?.get(memberId)?.peek(path) ?? [];
+}
+
+/** What was sent for `path` to any member without a confirmed agreement since: the versions a member may hold unknown to us, which a deletion here takes along. */
+export function sentToAnyMember(spaceId: string, path: string): string[] {
+  const all = new Set<string>();
+  for (const paths of bySpace.get(spaceId)?.values() ?? []) for (const sha256 of paths.peek(path) ?? []) all.add(sha256);
+  return [...all];
 }
 
 /** Whether anything of the space is noted for the member: what a cycle asks before it looks at each file. */
