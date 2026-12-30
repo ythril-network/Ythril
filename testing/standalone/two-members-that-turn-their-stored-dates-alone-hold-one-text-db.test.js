@@ -22,7 +22,11 @@
  * from a backup of 6.x, a member goes back to 6.x, writes an entry there and returns. A failing schedule is shortened, step by step, to the shortest
  * one that still fails, and the message is that list.
  *
- * Each start is one state a network can be in on the day of the upgrade; `STARTS` says which. The floors at the end keep a rule that refuses
+ * A page carries what the other member has not read yet: the entries whose position is above its mark, as the real doors serve them. An entry that was
+ * sent before the upgrade is not sent again unless its member gives it a new position.
+ *
+ * Each start is one state a network can be in on the day of the upgrade; `STARTS` says which. Two members differ in an entry only while a copy is
+ * still on its way from one to the other: a release before 7.0 settles it when that copy arrives. The floors at the end keep a rule that refuses
  * everything, or a schedule that never carries a page, from passing.
  *
  * Not here: the serving half of the doors, which answers `503` by the same question, and a backup taken by 7.0.
@@ -64,6 +68,8 @@ const ENTRIES = DATES.map((dates, i) => ({ id: `entry-${i}`, author: NAMES[i % N
 const FIRST_SEQ = 5;
 /** The version counter both members start with, above every stored version. */
 const COUNTER = 100;
+/** How far each member had read the other's stream on the day of the upgrade, and the position of an entry that is still on its way. */
+const READ_BEFORE = 10, ON_ITS_WAY = 20;
 
 const datesAs = (form, { startsAt, endsAt, until }) => ({
   startsAt: startsAt[form], ...(endsAt ? { endsAt: endsAt[form] } : {}), ...(until ? { recurrence: { freq: 'weekly', interval: 1, until: until[form] } } : {}),
@@ -74,9 +80,9 @@ const SENT = 0, KEPT = 1;
 const rowOf = (e, extra = {}) => FORK_KINDS.chrono.row(SPACE, e.id, FIRST_SEQ, {
   author: { instanceId: IDS[e.author], instanceLabel: e.author.toUpperCase() }, pos: FIRST_SEQ, posAtSeq: FIRST_SEQ, ...datesAs(SENT, e.dates), ...extra,
 });
-/** An open version of `parent` with the body of `row`: the id is made from the text as it was sent. */
+/** An open version of `parent` with the body of `row`, set aside after `parent` was stored: the id is made from the text as it was sent. */
 function versionOf(parent, row) {
-  const fork = { ...row, forkOf: parent._id, forkAt: parent.seq, seq: parent.seq + 1, pos: parent.seq + 1, posAtSeq: parent.seq + 1 };
+  const fork = { ...row, forkOf: parent._id, forkAt: parent.seq, seq: parent.seq + 1, pos: parent.pos + 1, posAtSeq: parent.seq + 1 };
   delete fork._id;
   return { _id: forkIdOfBody('chrono', parent._id, fork), ...fork };
 }
@@ -95,7 +101,7 @@ const STARTS = {
   },
   'two members changed one entry and have not met since': () => {
     const rest = ENTRIES.slice(1).map(e => rowOf(e));
-    return { a: [rowOf(FIRST), ...rest], b: [rowOf(FIRST, SECOND_CONTENT), ...rest], contents: FIRST_CONTENTS };
+    return { a: [rowOf(FIRST, { pos: ON_ITS_WAY }), ...rest], b: [rowOf(FIRST, { ...SECOND_CONTENT, pos: ON_ITS_WAY }), ...rest], contents: FIRST_CONTENTS };
   },
   'both hold one entry with the same open version': () => {
     const rows = [...ENTRIES.map(e => rowOf(e)), versionOf(rowOf(FIRST), rowOf(FIRST, SECOND_CONTENT))];
@@ -103,13 +109,13 @@ const STARTS = {
   },
   'one member holds both versions, the other has its own alone': () => {
     const rest = ENTRIES.slice(1).map(e => rowOf(e));
-    const mine = rowOf(FIRST), theirs = rowOf(FIRST, SECOND_CONTENT);
+    const mine = rowOf(FIRST, { pos: ON_ITS_WAY }), theirs = rowOf(FIRST, SECOND_CONTENT);
     return { a: [mine, versionOf(mine, theirs), ...rest], b: [theirs, ...rest], contents: FIRST_CONTENTS };
   },
   // Which content is the entry goes by the texts, and turned texts can order the other way round: the start above with the contents exchanged.
   'one member holds both versions of the contents exchanged, the other has its own alone': () => {
     const rest = ENTRIES.slice(1).map(e => rowOf(e));
-    const mine = rowOf(FIRST, SECOND_CONTENT), theirs = rowOf(FIRST);
+    const mine = rowOf(FIRST, { ...SECOND_CONTENT, pos: ON_ITS_WAY }), theirs = rowOf(FIRST);
     return { a: [mine, versionOf(mine, theirs), ...rest], b: [theirs, ...rest], contents: FIRST_CONTENTS };
   },
 };
@@ -151,7 +157,7 @@ function scheduleOf(seed, mix) {
 const say = (s) => [s.kind, s.at, s.entry, s.rows].filter(x => x !== undefined).join(' ');
 
 const inst = {};
-const seen = { carried: 0, held: 0, edited: 0, restored: 0, back: 0, passesCut: 0 };
+const seen = { carried: 0, brought: 0, held: 0, edited: 0, restored: 0, back: 0, passesCut: 0 };
 
 /** The parts of an entry both members must agree on. */
 const shared = ({ _id, seq, title, startsAt, endsAt, recurrence, updatedAt, forkOf }) => ({ _id, seq, title, startsAt, endsAt, recurrence, updatedAt, forkOf });
@@ -168,6 +174,8 @@ async function store(name, rows) {
 async function play(start, steps, count) {
   const at = STARTS[start]();
   const read = { a: false, b: false };
+  /** How far each member has read the stream of the other. */
+  const heard = { a: READ_BEFORE, b: READ_BEFORE };
   const newest = new Map();
   for (const name of NAMES) await store(name, at[name]);
 
@@ -180,10 +188,12 @@ async function play(start, steps, count) {
     // A member serves nothing before its own pass has ended.
     if (!read[from]) return null;
     const to = other(from);
-    const docs = await inst[from].call('serve', { family: 'chrono' });
+    const { docs, upTo } = await inst[from].call('serveAfter', { family: 'chrono', after: heard[to] });
     const { code } = await inst[to].call('receive', { from: inst[from].id, family: 'chrono', docs });
     count(read[to] ? 'carried' : 'held');
+    if (read[to] && docs.length > 0) count('brought');
     const expected = read[to] ? 200 : 503;
+    if (code === 200) heard[to] = upTo;
     return code === expected ? null : `a page from ${from} to ${to}, whose pass has ${read[to] ? '' : 'not '}ended, was answered ${code}`;
   };
   /** The author's copy of an entry when nobody holds a newer one, so that no two people write one version. */
@@ -196,7 +206,8 @@ async function play(start, steps, count) {
   for (const [i, step] of steps.entries()) {
     if (step.kind === 'read') await goOn(step.at, step.rows);
     if (step.kind === 'carry') { const wrong = await carry(step.at); if (wrong) return wrong; }
-    if (step.kind === 'restore') { await store(step.at, at[step.at]); read[step.at] = false; count('restored'); }
+    // A restored member reads the other's stream from its beginning; the other goes on from where it was.
+    if (step.kind === 'restore') { await store(step.at, at[step.at]); read[step.at] = false; heard[step.at] = 0; count('restored'); }
     if (step.kind === 'edit') {
       const mine = await authorsCopy(step.entry);
       if (!mine) continue;
@@ -298,8 +309,8 @@ describe('two members that turn their stored dates by themselves hold one text',
 
   it('the schedules held pages back, let pages through, cut passes short, and edited, restored and moved back', () => {
     const schedules = Object.keys(STARTS).length * Object.keys(MIXES).length * SEEDS;
-    // Three exchanges both ways end every schedule, so pages taken are counted beyond those six.
-    const floors = { carried: schedules * 7, held: schedules / 4, passesCut: schedules, edited: schedules / 2, restored: schedules / 6, back: schedules / 6 };
+    // Three exchanges both ways end every schedule, so pages taken are counted beyond those six. Three of the five starts have an entry on its way.
+    const floors = { carried: schedules * 7, brought: schedules * 3 / 5, held: schedules / 4, passesCut: schedules, edited: schedules / 2, restored: schedules / 6, back: schedules / 6 };
     for (const [what, floor] of Object.entries(floors)) assert.ok(seen[what] >= floor, `${what}: ${seen[what]} in ${schedules} schedules, expected at least ${floor}`);
   });
 });

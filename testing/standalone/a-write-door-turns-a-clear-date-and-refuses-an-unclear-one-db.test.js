@@ -8,7 +8,7 @@
  * - An unclear date refuses the write: `400` by REST, an error by a tool, that one item in a bulk write, whose other items are stored. The answer
  *   names the field and what to send. Nothing of a refused write is stored.
  * - Only a date the caller states is judged. An entry that holds an unclear date from before 7.0 takes an update of its title, and one that states
- *   a clear start keeps the unclear end it did not mention.
+ *   a clear start keeps the unclear end it did not mention. Where a change writes a stored date back, a clear one is written in the standard form.
  * - A bulk write answers counts, so it says which dates it turned, in the `normalised` list that turned edges stand in.
  *
  * ## The set of doors
@@ -177,6 +177,15 @@ describe('only a date the caller states is judged', { skip }, () => {
       assert.equal(refusal, null);
       const { title, startsAt, endsAt, recurrence } = await entries().findOne({ _id: id });
       assert.deepEqual({ title, startsAt, endsAt, recurrence }, { title: 'a new title', ...old });
+    });
+
+    it(`${at.name}: taking a part of the repeat away writes its other parts back, a clear end in the standard form and an unclear one as it is`, async () => {
+      for (const [until, kept] of [['Dec 31, 2026', '2026-12-31'], [OLD_UNCLEAR, OLD_UNCLEAR]]) {
+        const id = await stored({ recurrence: { freq: 'weekly', interval: 2, until } });
+        const { refusal } = await at.send(id, { deleteFields: ['recurrence.interval'] });
+        assert.equal(refusal, null);
+        assert.deepEqual((await entries().findOne({ _id: id })).recurrence, { freq: 'weekly', until: kept });
+      }
     });
   }
 

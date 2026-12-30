@@ -12,6 +12,12 @@
  *   they arrive, and one in a text from before 7.0 goes when its entry says the same at the same version.
  * - Everything else stays: a version of another content, of another shared version, one in the standard form that says what the entry says (the newer
  *   entry it belongs to is on its way), and a redacted one.
+ * - A copy that is set aside has the entry offered again. Which of two contents is the entry goes by their texts, and turned texts can order the other
+ *   way round: the member that sent the copy was sent the entry before that, and would keep its own for good.
+ * - An open version in a text from before 7.0 counts as the content it says: its content arriving again takes no second place, also where an entry
+ *   has as many open versions as it may have.
+ * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
+ *   in the standard form.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
  *      node --test testing/standalone/an-entry-that-arrives-says-each-date-in-one-form-db.test.js
@@ -21,7 +27,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
-import { forkIdOfBody, initForkFixtures } from './_fork-kinds.mjs';
+import { forkIdOfBody, initForkFixtures, reviewDoors } from './_fork-kinds.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -37,10 +43,12 @@ const ENTRIES = {
 const SENT = 0, KEPT = 1;
 
 describe('a chrono entry that arrives', { skip }, () => {
-  let door;
+  let door, review, maxOpenVersions;
   before(async () => {
     door = await openPushDoor({ suite: 'q631arrives', spaces: [{ id: S, label: S, folders: [], meta: { suppressEmbeddings: true } }] });
     await initForkFixtures();
+    review = await reviewDoors(door, S);
+    maxOpenVersions = (await import('../../server/dist/sync/upsert-plan.js')).MAX_FORKS_PER_RECORD;
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => { await door.wipe(S); await door.setCounter(S, 100); });
@@ -56,8 +64,9 @@ describe('a chrono entry that arrives', { skip }, () => {
   async function page(...docs) {
     const { code, body } = await door.push('/batch-upsert', { chrono: docs }, { spaceId: S });
     assert.equal(code, 200, JSON.stringify(body));
+    return body.chrono;
   }
-  const stored = (doc) => chrono().insertOne({ pos: SEQ, posAtSeq: SEQ, ...doc });
+  const stored =(doc) => chrono().insertOne({ pos: SEQ, posAtSeq: SEQ, ...doc });
   const idsOf = async () => (await rows()).filter(r => r.forkOf !== undefined).map(r => r._id);
 
   const DOORS = {
@@ -101,7 +110,46 @@ describe('a chrono entry that arrives', { skip }, () => {
   });
 
   // Which of two copies stays the entry goes by their texts, so both are tried as the stored one: one of the two is a swap.
-  for (const [held, arriving, before7] of [['2026-12-24', '2026-12-25', '25 Dec 2026'], ['2026-12-25', '2026-12-24', '24 Dec 2026']]) {
+  const PAIRS = [['2026-12-24', '2026-12-25', '25 Dec 2026'], ['2026-12-25', '2026-12-24', '24 Dec 2026']];
+  /** Those of `PAIRS` whose stored content stays the entry when the other arrives, each tried in an empty space. */
+  async function pairsThatStay() {
+    const stay = [];
+    for (const pair of PAIRS) {
+      await door.wipe(S);
+      await door.setCounter(S, 100);
+      await stored(entry('P', { startsAt: pair[0] }));
+      await page(entry('P', { startsAt: pair[1] }));
+      const { startsAt, pos } = await chrono().findOne({ _id: 'P' });
+      if (startsAt === pair[0]) stay.push({ pair, pos });
+    }
+    await door.wipe(S);
+    await door.setCounter(S, 100);
+    assert.equal(stay.length, 1, 'one of the two contents is the entry, whichever arrives');
+    return stay;
+  }
+
+  it('a copy that is set aside has the entry offered again, and the same copy once more has not', async () => {
+    const [{ pair: [held, arriving], pos }] = await pairsThatStay();
+    assert.ok(pos > SEQ, `the entry that stayed stands at ${pos}, where the sender has read past it`);
+    await stored(entry('P', { startsAt: held }));
+    await page(entry('P', { startsAt: arriving }));
+    const once = await rows();
+    await page(entry('P', { startsAt: arriving }));
+    assert.deepEqual(await rows(), once);
+  });
+
+  it('a copy whose content is held in a text from before 7.0 is not refused at the most open versions an entry may have', async () => {
+    const [{ pair: [held, arriving, before7] }] = await pairsThatStay();
+    await stored(entry('P', { startsAt: held }));
+    await stored({ ...version(before7), seq: SEQ + 1 });
+    for (let i = 1; i < maxOpenVersions; i++) await stored({ ...version('2026-12-31', { title: `title ${i}` }), seq: SEQ + 1 });
+    const before = await idsOf();
+    const { forked, forkDepthRefused } = await page(entry('P', { startsAt: arriving }));
+    assert.deepEqual({ forked, forkDepthRefused }, { forked: 1, forkDepthRefused: 0 });
+    assert.deepEqual(await idsOf(), before);
+  });
+
+  for (const [held, arriving, before7] of PAIRS) {
     it(`a copy that says ${arriving} meets an entry that says ${held} and has it as ${before7}: each content stands once`, async () => {
       await stored(entry('P', { startsAt: held }));
       await stored({ ...version(before7), seq: SEQ + 1 });
@@ -118,6 +166,24 @@ describe('a chrono entry that arrives', { skip }, () => {
     await page(version('25 Dec 2026'));
     assert.deepEqual((await rows()).map(r => r._id), ['P']);
   });
+
+  // What a member below 7.0 makes of an entry this one has turned: the two texts are two contents there, and either can be the one it sets aside.
+  const OF_OLD_MEMBER = { 'the turned text': { itsEntry: '24.12.2026', aside: '2026-12-24', open: 1 }, 'its own text': { itsEntry: '2026-12-24', aside: '24.12.2026', open: 0 } };
+  for (const [what, { itsEntry, aside, open }] of Object.entries(OF_OLD_MEMBER)) for (const keep of ['fork', 'parent']) {
+    it(`a member below 7.0 that set ${what} aside brings at most one open version, and settling it (${keep}) keeps the standard form`, async () => {
+      await stored(entry('P', { startsAt: '2026-12-24' }));
+      await page(entry('P', { startsAt: itsEntry }));
+      await page(version(aside));
+      await page(entry('P', { startsAt: itsEntry }), version(aside));
+      const versions = await idsOf();
+      assert.equal(versions.length, open);
+      for (const id of versions) {
+        const settled = await review.resolve.REST('chrono', id, keep);
+        assert.equal(settled.ok, true, settled.sentence);
+      }
+      assert.deepEqual((await rows()).map(r => [r._id, r.startsAt]), [['P', '2026-12-24']]);
+    });
+  }
 
   const STAYS = {
     'of another day': version => version('26 Dec 2026'),
