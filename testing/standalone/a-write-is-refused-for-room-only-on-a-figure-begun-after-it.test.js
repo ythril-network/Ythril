@@ -1,0 +1,255 @@
+/**
+ * What `RoomLedger` measures, when, and what it does without a measurement (Q-982).
+ *
+ * ## The rules
+ *
+ *  1. A write that fits by the kept figure is not kept waiting for a measurement; the figure is renewed behind it, 10 s after the last one at the
+ *     earliest and never sooner than ten times as long as the last one took.
+ *  2. A write that does not fit by it is refused only on a figure whose measurement began after the question. All who wait at one moment share one.
+ *  3. What a write replaces is read only when the write does not fit without it.
+ *  4. A write that makes nothing bigger passes at any figure.
+ *  5. What a writer promised counts until a measurement begun after its end has seen it, and never twice in a refusal.
+ *  6. An arriving page never waits: the kept figure decides, and with none it passes.
+ *  7. A measurement that fails, or takes over 5 s, refuses nobody, and it is said. While one hangs, nobody waits for it a second time.
+ *  8. A figure that is off lets through and refuses by what it says, and corrects itself with the next measurement.
+ *
+ * The orders these rules can meet in are the seeded checker's (`promised-room-never-passes-a-limit-in-any-order`); here each rule stands alone.
+ *
+ * Run: node --test testing/standalone/a-write-is-refused-for-room-only-on-a-figure-begun-after-it.test.js
+ * (requires a prior `npm run build` in server/)
+ */
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { createVirtualTime } from './_virtual-time.mjs';
+
+const LIMIT = [{ name: 'space', bytes: 100 }];
+const HANGS = () => new Promise(() => {});
+
+/** A ledger over virtual time whose measurement is `stored` as it stands at its begin, `takes` ms long. */
+async function ledgerOf({ brain = 0, files = 0, takes = 10, measure } = {}) {
+  const { RoomLedger } = await importOrFail('server/dist/quota/room-ledger.js', 'the decision whether there is room for a write');
+  const time = createVirtualTime();
+  /** Lets virtual time pass: no clock of the machine is waited for. */
+  const pass = time.sleep;
+  const it = { time, stored: { brain, files }, takes, measured: 0, said: [], measure };
+  it.ledger = new RoomLedger({
+    now: time.now,
+    within: (work, ms) => Promise.race([work.then((value) => ({ finished: true, value })), pass(ms).then(() => ({ finished: false }))]),
+    unmeasured: (why) => { it.said.push(why); },
+    measure: async () => {
+      it.measured++;
+      if (it.measure) return it.measure();
+      const figure = { ...it.stored };
+      await pass(it.takes);
+      return figure;
+    },
+  });
+  it.ask = (growth, opts) => time.drive(it.ledger.ask(growth, LIMIT, opts), { stepMs: 10 });
+  return it;
+}
+/** The same with a figure already kept. */
+async function measured(of) {
+  const it = await ledgerOf(of);
+  (await it.ask({ brain: 1 })).held.cancel();
+  assert.equal(it.measured, 1, 'fixture: the first question measures, nothing was known');
+  return it;
+}
+
+describe('a write that fits by the kept figure', () => {
+  it('passes at once, and the figure is renewed behind it after 10 s, not before', async () => {
+    const it_ = await measured({ brain: 50 });
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.ask({ brain: 10 }, LIMIT)), 'it waited for a measurement');
+    await it_.time.advance(9_000);
+    await it_.ask({ brain: 1 });
+    assert.equal(it_.measured, 1, 'renewed before 10 s had passed');
+    await it_.time.advance(1_500);
+    await it_.ask({ brain: 1 });
+    await it_.time.advance(50);
+    assert.equal(it_.measured, 2, 'not renewed after 10 s');
+  });
+
+  it('leaves a store that answers slowly ten times as long alone as its last measurement took', async () => {
+    const it_ = await measured({ brain: 50, takes: 3_000 });
+    await it_.time.advance(29_000);
+    await it_.ask({ brain: 1 });
+    await it_.time.advance(100);
+    assert.equal(it_.measured, 1, 'measured again after 29 s, though the last one took 3 s');
+    await it_.time.advance(1_500);
+    await it_.ask({ brain: 1 });
+    await it_.time.advance(100);
+    assert.equal(it_.measured, 2);
+  });
+});
+
+describe('a write that does not fit by the kept figure', () => {
+  it('passes at once after a delete: it is judged by a measurement begun after it asked', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.stored.brain = 10;
+    assert.ok((await it_.ask({ brain: 20 })).held, 'refused by a figure from before the delete');
+    assert.equal(it_.measured, 2);
+  });
+
+  it('is refused with the limit it met and what it would have taken', async () => {
+    const it_ = await measured({ brain: 60, files: 35 });
+    const { short } = await it_.ask({ brain: 20 });
+    assert.deepEqual(short, { limit: LIMIT[0], wouldTake: 115 });
+  });
+
+  it('shares its measurement with all who wait, and one that began before it is not enough', async () => {
+    const it_ = await measured({ brain: 95, takes: 100 });
+    const first = it_.ledger.ask({ brain: 20 }, LIMIT);
+    await it_.time.advance(50);
+    // Asked while the first one's measurement runs: that one read the store before these asked.
+    it_.stored.brain = 10;
+    const later = [it_.ledger.ask({ brain: 20 }, LIMIT), it_.ledger.ask({ brain: 20 }, LIMIT)];
+    const [a, b, c] = await it_.time.drive(Promise.all([first, ...later]), { stepMs: 10 });
+    assert.ok(a.short, 'the first was judged by what stood when it asked');
+    assert.ok(b.held && c.held, 'refused on a measurement that began before the question');
+    assert.equal(it_.measured, 3, 'the two that waited together share one measurement');
+  });
+
+  it('is asked what it replaces only then, and passes when that makes the room', async () => {
+    const it_ = await measured({ brain: 90 });
+    let read = 0;
+    const replaced = async () => { read++; return { brain: 30 }; };
+    assert.ok((await it_.ask({ brain: 5, replaced })).held);
+    assert.equal(read, 0, 'what it replaces was read although it fits');
+    assert.ok((await it_.ask({ brain: 30, replaced })).held, '30 for 30 makes nothing bigger');
+    assert.equal(read, 1);
+    assert.ok((await it_.ask({ brain: 60, replaced })).short, '60 for 30 needs 30, and there is no room for it');
+  });
+
+  it('passes when something could be freed for it, which is asked for once', async () => {
+    const it_ = await measured({ brain: 95 });
+    let freed = 0;
+    const makeRoom = async () => { freed++; if (freed > 1) return false; it_.stored.brain = 40; return true; };
+    assert.ok((await it_.ask({ brain: 20 }, { makeRoom })).held);
+    assert.equal(freed, 1);
+    it_.stored.brain = 95;
+    assert.ok((await it_.ask({ brain: 50 }, { makeRoom })).short);
+    assert.equal(freed, 2);
+  });
+});
+
+it('a write that makes nothing bigger passes far over the limit', async () => {
+  const it_ = await measured({ brain: 90 });
+  it_.stored.brain = 500;
+  await it_.time.advance(11_000); await it_.ask({ brain: 1 }); await it_.time.advance(50);
+  assert.ok((await it_.ask({ brain: 0 })).held);
+  assert.ok((await it_.ask({ files: -20, brain: 5 })).held, 'less in one part than more in the other');
+  assert.ok((await it_.ask({ brain: 1 })).short, 'and one byte more does not');
+});
+
+describe('what a writer promised', () => {
+  it('counts for the next one while it runs, and one of two is refused when there is room for one', async () => {
+    const it_ = await measured({ brain: 50 });
+    const answers = await it_.time.drive(Promise.all([it_.ledger.ask({ brain: 40 }, LIMIT), it_.ledger.ask({ brain: 40 }, LIMIT)]), { stepMs: 1 });
+    assert.deepEqual(answers.map((a) => Boolean(a.held)), [true, false]);
+  });
+
+  it('counts after its end until a measurement begun later has seen it', async () => {
+    const it_ = await measured({ brain: 50 });
+    const { held } = await it_.ask({ brain: 40 });
+    it_.stored.brain = 90; held.end();
+    it_.measure = HANGS;
+    const { held: passed } = await it_.time.drive(it_.ledger.ask({ brain: 5 }, LIMIT), { stepMs: 1 });
+    assert.ok(passed, '50 kept, 40 landed and 5 asked');
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.ask({ brain: 1 }, LIMIT)));
+    assert.equal(it_.said.length, 0, 'none of them needed a measurement');
+    void it_.ledger.ask({ brain: 20 }, LIMIT);
+    await it_.time.advance(10);
+    assert.equal(it_.measured, 2, '50 kept and 40 landed leave no room for 20, so a measurement is asked for');
+  });
+
+  it('is not counted twice when it lands while a measurement runs', async () => {
+    const it_ = await measured({ brain: 40, takes: 100 });
+    const { held } = await it_.ask({ brain: 30 });
+    // 10 deleted and the 30 written, but the operation is still open when the next one's measurement begins.
+    it_.stored.brain = 60;
+    const next = it_.ledger.ask({ brain: 25, files: 10 }, LIMIT);
+    await it_.time.advance(50);
+    held.end();
+    const answer = await it_.time.drive(next, { stepMs: 10 });
+    assert.ok(answer.held, '60 stored and 35 asked fit; 60 measured, 30 landed and 35 asked count the 30 twice');
+  });
+
+  it('lands in parts, and is gone when it is cancelled', async () => {
+    const it_ = await measured({ files: 20 });
+    const { held } = await it_.ask({ files: 60 });
+    held.landed({ files: 40 });
+    it_.stored.files = 60;
+    await it_.time.advance(11_000); await it_.ask({ files: 1 }); await it_.time.advance(50);
+    assert.ok((await it_.ask({ files: 25 })).short, '60 stored, 20 of the promise to come and 25 asked');
+    held.cancel();
+    assert.ok((await it_.ask({ files: 25 })).held);
+    const before = it_.measured;
+    held.end(); held.landed({ files: 20 });
+    assert.ok((await it_.ask({ files: 13 })).held);
+    assert.equal(it_.measured, before, 'an end after the end was counted: the question had to be measured');
+  });
+});
+
+describe('an arriving page', () => {
+  const arriving = { arriving: true };
+  it('never waits: the kept figure decides, however young, and the next page finds the renewed one', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.stored.brain = 10;
+    const page = it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
+    assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited');
+    assert.ok((await page).short);
+    await it_.time.advance(50);
+    assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, arriving)).held);
+  });
+
+  it('passes when nothing was ever measured, and starts the first measurement', async () => {
+    const it_ = await ledgerOf({ brain: 95 });
+    const page = it_.ledger.ask({ brain: 20 }, LIMIT, arriving);
+    assert.ok(await it_.time.settledWithoutWaiting(page), 'it waited');
+    assert.ok((await page).held);
+    assert.equal(it_.measured, 1);
+  });
+});
+
+describe('a measurement that gives no figure', () => {
+  it('refuses nobody when it fails, and says why', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.measure = async () => { throw new Error('the store did not answer'); };
+    assert.ok((await it_.ask({ brain: 20 })).held);
+    assert.equal(it_.said.length, 1);
+    assert.match(String(it_.said[0]), /did not answer/);
+  });
+
+  it('refuses nobody when it hangs: the first waits 5 s, those after it not at all', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.measure = HANGS;
+    const first = it_.ledger.ask({ brain: 20 }, LIMIT);
+    await it_.time.advance(4_900);
+    assert.equal(await it_.time.settledWithoutWaiting(first), false, 'it did not wait for the figure');
+    await it_.time.advance(200);
+    assert.ok((await first).held);
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.ask({ brain: 20 }, LIMIT)), 'the next one waited for a measurement known to hang');
+    assert.equal(it_.measured, 2, 'and none was started beside it');
+  });
+
+  it('is taken when it comes late', async () => {
+    const it_ = await measured({ brain: 95 });
+    it_.takes = 7_000; it_.stored.brain = 10;
+    assert.ok((await it_.ask({ brain: 20 })).held);
+    await it_.time.advance(3_000);
+    assert.ok(await it_.time.settledWithoutWaiting(it_.ledger.ask({ brain: 30 }, LIMIT)), 'the figure that came after 7 s was thrown away');
+    assert.equal(it_.said.length, 1);
+  });
+});
+
+it('a figure that is off decides by what it says, and the next right one corrects it', async () => {
+  // As after a hard stop of the database: its sizes are off by what the last minute wrote.
+  const low = await measured({ brain: 40 });
+  assert.ok((await low.ask({ brain: 50 })).held, 'too low: a write within the limit by that figure passes');
+  const high = await measured({ brain: 98 });
+  const { short } = await high.ask({ brain: 10 });
+  assert.equal(short.wouldTake, 108, 'too high: refused, and the figure is named');
+  assert.ok((await high.ask({ brain: 0 })).held, 'a delete passes');
+  high.stored.brain = 40;
+  assert.ok((await high.ask({ brain: 10 })).held, 'the same write passes once the figure is right');
+});
