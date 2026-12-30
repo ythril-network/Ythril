@@ -107,6 +107,23 @@ describe('coverBelow (T-1)', () => {
   }
 });
 
+describe('the depth fade', () => {
+  /** The opacities of the first `types` type boxes, each `apart` px behind the one before it as the viewer sees them. */
+  const opacities = (types: number, apart: number): number[] => {
+    const model = yflowsErModel(), scene = sceneModelOf({ ...model, entityTypes: model.entityTypes.slice(0, types), relationships: [] });
+    const home = new Map(cloudOf(scene).map((n, i): [string, Vec3] => [n.id, [i * BOX_W, 0, -i * apart]]));
+    return drawScene(scene, home, { ...openingView(scene, home, VIEW), turn: 0, tilt: 0 }, VIEW).boxes.filter((b) => b.node.kind !== 'kind').map((b) => b.op);
+  };
+
+  it.each([
+    ['the only type box', 1, 0, [LOOK.nearOpacity]],
+    ['type boxes that stand at one depth', 2, 0, [LOOK.nearOpacity, LOOK.nearOpacity]],
+    ['of type boxes one behind the other, the nearest one and not the farthest', 2, 400, [LOOK.nearOpacity, LOOK.farOpacity]],
+  ])('%s: at the brightest step', (_, types, apart, wanted) => {
+    expect(opacities(types, apart)).toEqual(wanted);
+  });
+});
+
 describe('nameHeightPx (Q-1120, finding 3)', () => {
   it('is the height of the name the painter writes: the font size across the width of the plane the face is painted on, not across the front glass', () => {
     const scene = sceneModelOf(yflowsErModel()), home = placeScene(scene), view = { width: 958, height: 440 }, cam = openingView(scene, home, view);
