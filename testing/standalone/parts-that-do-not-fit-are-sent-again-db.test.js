@@ -8,6 +8,8 @@
  *  2. The parts are gone after that answer, so the same file sent again from its first part is stored, whole.
  *  3. The sending member takes that answer for a failure of the moment and never for a refusal of the bytes, so it offers the file again: the sender of
  *     this release, and the one of the release line before it, which is run as it shipped.
+ *  4. A part that this server cannot read back any more (damaged on the disk, or written under another key) is no reason to refuse the file either: the
+ *     answer is the server's fault it is, every part is dropped, and the file sent again is stored.
  *
  * Parts of two sizes meet when a try ends early and the next one cuts the file differently, for example after the receiver's limit was changed.
  *
@@ -18,6 +20,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { peerToken } from './_push-door.mjs';
@@ -91,6 +94,23 @@ describe('parts of an upload that do not fit together', { skip }, () => {
       assert.equal(stored(), 'an older version');
     });
   }
+
+  it('a part that cannot be read back is dropped with the others, and the next try is stored whole', async () => {
+    const [first, second, last] = NOW;
+    for (const p of [first, second]) assert.equal((await part(USER_TOKEN, p)).code, 202, 'fixture: a part was not taken');
+    const [upload] = fs.readdirSync(path.join(process.env['DATA_ROOT'], '.chunks', S));
+    const name = path.join(process.env['DATA_ROOT'], '.chunks', S, upload, `${second[0]}-${second[1] - second[0] + 1}.bin`);
+    assert.ok(fs.existsSync(name), 'fixture: the part is not staged under this name');
+    const { encryptChunked } = await import('../../server/dist/config/secretbox.js');
+    fs.writeFileSync(name, encryptChunked(Buffer.from('cdefgh'), { key: randomBytes(32), kdf: 'raw' }));
+
+    const answer = await part(USER_TOKEN, last);
+    assert.equal(answer.code, 500, `fixture: the part was read: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual({ stored: stored(), staged: staged() }, { stored: null, staged: 0 }, 'the part that cannot be read stays, and ends every later try');
+    const again = await send(USER_TOKEN, NOW);
+    assert.equal(typeof again.body?.sha256, 'string', `the file sent again was not taken: ${again.code} ${JSON.stringify(again.body)}`);
+    assert.equal(stored(), TEXT);
+  });
 
   for (const [who, load] of [
     ['this release', async () => ({ sender: await import('../../server/dist/sync/file-push.js'), cleanup: () => {} })],

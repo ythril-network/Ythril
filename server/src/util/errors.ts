@@ -84,7 +84,7 @@ export class ValidationError extends Error {
 }
 
 /**
- * A refusal of what the CALLER sent, made by our own code: a path that leaves the space, a chunk range that does not tile the file, an
+ * A refusal of what the CALLER sent, made by our own code: a path that leaves the space, a flag that is no boolean, an
  * encoding that is not one of the two. The REST doors answer it `400` in its own sentence.
  *
  * ## Why it is not a bare `RangeError`

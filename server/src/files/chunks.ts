@@ -211,7 +211,8 @@ export async function stageAssembledChunks(
   // the stored-bytes door, so a file of any size is encrypted at rest without ever being held whole (F-43).
   const file = await stageStored(targetPath, verifiedChunks(dir, filePath, sized), { expect: { sha256: expectedSha256, size: total } });
 
-  // Clean up chunk directory
+  // Clean up chunk directory. One that cannot be removed refuses the upload: a success would leave chunks behind that the next upload of the same
+  // path and length meets, and without a promised hash nothing would tell the two apart.
   try {
     await removeTree(dir);
   } catch (err) {
@@ -293,7 +294,7 @@ export async function discardStagedChunks(spaceId: string, filePath: string, tot
     await removeTree(uploadDir(spaceId, id));
     openSessions.delete(sessionKey(spaceId, filePath));
   } catch (err) {
-    reportSpaceFailure(CLEANUP_STEP, spaceId, err, { unit: id });
+    reportSpaceFailure(CLEANUP_STEP, spaceId, err, { unit: id, when: 'once it is a day old' });
   }
 }
 

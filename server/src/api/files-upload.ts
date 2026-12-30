@@ -28,6 +28,7 @@ import { decodeContent } from '../files/content-encoding.js';
 import {
   parseContentRange, storeChunk, assembleChunks, stageAssembledChunks, hashStagedChunks, discardStagedChunks, UploadPartsDoNotFit,
 } from '../files/chunks.js';
+import { StoredFileUnreadable } from '../files/stored-bytes.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
 import { checkQuota, QuotaError, REPEATED_CHECK_USAGE_WINDOW_MS } from '../quota/quota.js';
@@ -350,8 +351,9 @@ export function registerUploadRoute(router: Router): void {
             res.status(202).json({ path: filePath, received, maxBodyBytes: uploadBodyLimit() });
           }
         } catch (err) {
-          // The ranges of an upload that is refused here do not stay, or the next try would meet them. A blocked path is answered by `sendCaughtFailure` (409).
-          if (isPathBlocked(err) || err instanceof UploadPartsDoNotFit || err instanceof StreamVerificationError) {
+          // The ranges of an upload that is refused here do not stay, or the next try would meet them: also one that cannot be read back, which every
+          // later try would end at. That one (500) and a blocked path (409) are answered by `sendCaughtFailure`.
+          if (isPathBlocked(err) || err instanceof UploadPartsDoNotFit || err instanceof StreamVerificationError || err instanceof StoredFileUnreadable) {
             await discardStagedChunks(targetSpace, filePath, range.total);
           }
           if (err instanceof UploadPartsDoNotFit) {
