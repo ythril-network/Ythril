@@ -20,9 +20,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import v8 from 'node:v8';
-import vm from 'node:vm';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { liveHeap } from '../_shared/live-heap.mjs';
 
 const memory = () => importOrFail('server/dist/rdf/import-memory.js', 'the import\'s memory room and what a holder costs (Q-983)');
 const countModule = () => importOrFail('server/dist/rdf/import-count.js', 'the door\'s count (Q-983)');
@@ -121,9 +120,6 @@ describe('the dry plan plans an edge window in a fresh read set unless the plan 
 });
 
 describe('an edge the shared read set keeps is charged what it costs on the heap', { timeout: 120_000 }, () => {
-  v8.setFlagsFromString('--expose-gc');
-  const gc = vm.runInNewContext('gc');
-  const liveHeap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
   const flat = (s) => Buffer.from(s, 'utf8').toString('utf8');
   const AT_LEAST = 0.65;
   const POWER = 2 ** 15;

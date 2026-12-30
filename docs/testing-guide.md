@@ -610,6 +610,12 @@ documents sync validates a push with, that helper is `testing/_shared/incoming-s
 instead of handing a loop an empty set. A gate that asserts something of the incoming schemas calls it; never count them in a test or in
 prose, because a hand-written list is how a gate once reported clean about a document it never checked.
 
+A test that holds the memory something takes to a charge or a bound reads the heap through `liveHeap` from `testing/_shared/live-heap.mjs`. It
+collects first and leaves out the code V8 compiles, which a busy process does at a moment of its own. Where the room to the bound is small, make
+a first pass that is not measured, and judge the middle one of three readings. A file that keeps the highest of many readings, held to a bound
+far above, may read the heap by itself; it stands with its reason on the list of
+`testing/standalone/a-test-reads-the-live-heap-through-one-helper.test.js`.
+
 ## The changelog rules
 
 The changelog and the release notes cut from it are public, so they are held by gates, not by review alone. It stands in two files:

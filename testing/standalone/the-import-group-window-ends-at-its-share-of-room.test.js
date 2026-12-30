@@ -25,15 +25,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import v8 from 'node:v8';
-import vm from 'node:vm';
 import { importOrFail } from '../_shared/import-or-fail.mjs';
+import { liveHeap } from '../_shared/live-heap.mjs';
 import { REPO_ROOT } from './_sources.mjs';
 import { stripComments } from './_strip-comments.mjs';
-
-v8.setFlagsFromString('--expose-gc');
-const gc = vm.runInNewContext('gc');
-const liveHeap = () => { gc(); gc(); return process.memoryUsage().heapUsed; };
 
 const windowModule = () => importOrFail('server/dist/rdf/import-window.js', 'the import\'s group window and its share of the room (Q-983 fix round)');
 const spoolModule = () => importOrFail('server/dist/rdf/import-spool.js', 'the door\'s sorted spool');
@@ -69,7 +64,7 @@ describe('what a group is charged', { timeout: 120_000 }, () => {
       made.push(dir);
       // The groups come back from the spool as the act reads them: parsed from lines, each string its own.
       const spool = await sortedSpool(streamOf(Array.from({ length: 300 }, (_, i) => groupOf(i, quads, chars, wide)).flatMap(g => g.quads)), await openImportFolder(path.join(dir, 'f')), { names, bounds: { memoryBytes: Number.MAX_SAFE_INTEGER } });
-      // A reading counts whatever else the process allocates meanwhile: the first one, which compiles the code, is dropped, and the middle of three is judged.
+      // A reading also counts what else the process allocates meanwhile: the first one, which makes what a first use makes once, is dropped, and the middle of three is judged.
       const heaps = [];
       let held;
       for (let i = 0; i < 4; i += 1) {
