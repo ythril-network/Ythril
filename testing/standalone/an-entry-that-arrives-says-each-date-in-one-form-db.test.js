@@ -19,7 +19,8 @@
  *   entries for good. Other content is refused there as ever, what the page itself brought counted in, and a redacted version takes its place.
  * - No content goes that is still open somewhere: one that says what the entry says goes only where its place is needed. An entry that moves on from a
  *   content that is open beside it can have one more than ten for good, and even then what is open already is not refused:
- *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page.
+ *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page. One more stays where
+ *   that copy is overtaken by a newer entry before it becomes the entry, and none beyond that one.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -228,6 +229,24 @@ describe('a chrono entry that arrives', { skip }, () => {
     assert.equal((await page(copy(wins))).forkDepthRefused, 0);
     assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
     assert.deepEqual(await open(), beside(maxOpenVersions, loses));
+  });
+
+  it('a copy that would become the entry is refused where other content takes every place', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(maxOpenVersions, loses);
+    assert.equal((await page(copy(wins))).forkDepthRefused, 1);
+    assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, loses);
+    assert.deepEqual(await open(), beside(maxOpenVersions));
+  });
+
+  it('copies that win and are overtaken by a newer entry bring one content more than eleven, however many come', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    const later = [0, 1, 2], at = (n, startsAt) => entry('P', { startsAt }, { seq: SEQ + n });
+    await withOpen(maxOpenVersions + 1 - later.length, loses, ...later.map(n => version(wins, { forkAt: SEQ + n })));
+    // The content the copy displaces is set aside before the copy becomes the entry, and by then the entry is the newer one of the page.
+    for (const n of later) await page(at(n, wins), at(n + 1, loses));
+    assert.equal((await chrono().findOne({ _id: 'P' })).seq, SEQ + later.length);
+    assert.equal((await idsOf()).length, maxOpenVersions + 2);
   });
 
   it('a page that brings a second text of all that is open beside two entries leaves each content open once', async () => {

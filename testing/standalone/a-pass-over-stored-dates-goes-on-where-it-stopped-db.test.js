@@ -35,6 +35,7 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
 import { startDelayedWriteRelay } from './_delayed-write-relay.mjs';
+import { clearActEntries } from './_space-act-harness.mjs';
 import { settleWithin } from './_write-faults.mjs';
 import { assertRestoreCovers, callDataDoor, restoreAsActs, restoreModules, servingOnly, settleRestoreActs, startRestoreActs, takeBackup } from './_restore-act.mjs';
 
@@ -358,19 +359,25 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       return () => { failed.resolve(); return refused; };
     },
   };
+  /** `HERE` with entries that have no position, and a pass over them that stands at the first command `held` takes. */
+  async function carryOfHereHeldAt(hold) {
+    await seed(HERE);
+    await withoutPositions(HERE, 'chrono');
+    await positions.owePositions(HERE, 'carry');
+    start();
+    const held = hold();
+    const running = positions.finishPositionsOf(HERE);
+    const standsAt = next => Promise.race([next.first, running.then(() => { throw new Error('the pass ended without the command to hold'); })]);
+    await standsAt(held);
+    return { held, running, standsAt };
+  }
+  /** The pass's own first read of a kind of record: it asks for the version alone. */
+  const readOf = part => relay.hold(c => c.find === `${HERE}_${part}` && Object.keys(c.projection ?? {}).join() === 'seq');
+  const goesOn = held => { held.disarm(); held.releaseAll(); };
+
   for (const [what, takeAway] of Object.entries(AWAY_AND_BACK)) {
     it(`a pass over the positions that ${what} overtakes does not call the space ready when it ends`, async () => {
-      await seed(HERE);
-      await withoutPositions(HERE, 'chrono');
-      await positions.owePositions(HERE, 'carry');
-      start();
-      /** The pass's own first read of a kind of record: it asks for the version alone. */
-      const readOf = part => relay.hold(c => c.find === `${HERE}_${part}` && Object.keys(c.projection ?? {}).join() === 'seq');
-      const entries = readOf('chrono');
-      const running = positions.finishPositionsOf(HERE);
-      const standsAt = held => Promise.race([held.first, running.then(() => { throw new Error('the pass ended without the read to hold'); })]);
-      const goesOn = held => { held.disarm(); held.releaseAll(); };
-      await standsAt(entries);
+      const { held: entries, running, standsAt } = await carryOfHereHeldAt(() => readOf('chrono'));
       const bringBack = await takeAway();
       assert.deepEqual(await rowsOf(HERE), {}, 'the entries are away');
       const links = readOf('links');
@@ -383,6 +390,31 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       await jobsReadThem(HERE);
     });
   }
+
+  // It copies the collections one after the other: the entries before they have a position, and later the document that says the space is ready.
+  it('a pass over the positions does not call the space ready when the instance begins to move to another database meanwhile', async () => {
+    const { registerSpaceAct } = await import('../../server/dist/spaces/space-act-runner.js');
+    const loader = await import('../../server/dist/config/loader.js');
+    const { held, running } = await carryOfHereHeldAt(() => readOf('chrono'));
+    try {
+      loader.mutateConfig(cfg => { registerSpaceAct(cfg, { kind: 'migrate', localId: HERE }, Date.now()); });
+      goesOn(held);
+      assert.equal((await running).finished, false);
+      assert.equal(await positions.positionsOwed(HERE), 'carry');
+    } finally {
+      clearActEntries(loader);
+    }
+  });
+
+  it('a space that owes its positions anew owes them, although the pass before is just recording it ready', async () => {
+    // Its second write to the counters: the first puts right a counter that is too high.
+    const { held: ready, running } = await carryOfHereHeldAt(() => relay.hold(c => c.update === 'ythril_counters', { nth: 2 }));
+    const owes = positions.owePositions(HERE, 'carry');
+    await settleWithin(owes, BESIDE_MS);
+    goesOn(ready);
+    await Promise.all([running, owes]);
+    assert.equal(await positions.positionsOwed(HERE), 'carry');
+  });
 
   for (const [what, ended] of Object.entries({ 'to its end': true, 'and abandoned half-way': false })) {
     it(`a backup of 6.x restored ${what} while the server was back on 6.x is read, although the space was read to its end before`, async () => {
