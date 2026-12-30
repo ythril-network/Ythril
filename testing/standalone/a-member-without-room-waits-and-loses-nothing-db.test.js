@@ -32,6 +32,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken, ADMIN_TOKEN } from './_push-door.mjs';
@@ -275,17 +276,20 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.equal(await saysItWaits(), false);
     });
 
-    it('a file that a member sent and that was refused waits also while bytes of it that no record names are taken back, until it has come', async () => {
+    it('a file that a member sent and that was refused waits also while its bytes lie here and the member gives no record of them, until it does', async () => {
       const { notePushedFile } = await import('../../server/dist/sync/waits-for-room.js');
       const bytes = Buffer.from('what an earlier arrival left without a record');
       door.seedPeerFile(FULL, 'half-here.bin', bytes);
       door.writeLocalFile(FULL, 'half-here.bin', bytes);
       notePushedFile(FULL, PEER, bytes.length, true);
+      door.state.record = (_req, res) => res.status(503).json({ error: 'not now' });
       await cycle();
-      assert.equal(door.localFileExists(FULL, 'half-here.bin'), false, 'fixture: the bytes were not taken back');
-      assert.equal(await saysItWaits(), true, 'the member listed the file, and it is not here');
+      assert.ok(door.localFileExists(FULL, 'half-here.bin'), 'the bytes were removed');
+      assert.equal(await saysItWaits(), true, 'the member listed the file, and it has no record here');
+      door.state.record = (_req, res) => res.json(build.filemeta(FULL, 'half-here.bin', 5,
+        { author: PEER_AUTHOR, sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }));
       assertCounted(await cycle(), WENT_WELL);
-      assert.ok(door.localFileExists(FULL, 'half-here.bin'), 'fixture: the file did not come');
+      assert.equal(await door.coll(FULL, 'files').countDocuments({ _id: 'half-here.bin' }), 1, 'fixture: the record did not come');
       assert.equal(await saysItWaits(), false);
     });
 

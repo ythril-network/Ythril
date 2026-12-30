@@ -364,7 +364,7 @@ describe('a conflict copy that is kept under a name has the record of an upload'
     it('the store does not answer: no name is taken off, the conflict is open, and the same choice finishes it', async () => {
       const { id, content } = await conflict();
       const proto = Object.getPrototypeOf(acts.door.mongo.col('x'));
-      const restoreBound = await setWriteBoundForTest({ writeTimeoutMs: 400, holdDeadlineMs: 1_200 });
+      const restoreBound = await setWriteBoundForTest({ writeTimeoutMs: 1_000, holdDeadlineMs: 3_000 });
       const fault = await injectStoreFault(proto, STORE_WRITE_METHODS, `${S}_files`);
       let res;
       try { res = await acts.conflicts.resolve(id, 'keep-both', { rename: 'later.txt' }); } finally { fault.restore(); restoreBound(); }

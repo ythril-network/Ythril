@@ -13,9 +13,11 @@
  *
  *  - The record cannot be written: nothing moved, the conflict is open, and the same choice works later.
  *  - The file cannot be put in place: the record names the bytes that stand there, the conflict is open, and either choice works later.
- *  - A stop between the record and the placing: the same choice finishes it, with the analysis; `keep-local` leaves a record of the file it keeps.
+ *  - A stop between the record and the placing: the same choice finishes it, with the analysis; every other choice leaves a record of the
+ *    file that stays.
+ *  - A stop between the placing and the closing: the same choice closes the conflict, and no older copy takes the place of the chosen one.
  *  - An upload of the file at the same moment: the record names the bytes that stand there, and the chosen version is either in place, or
- *    replaced by an upload that came after it, or still the copy of an open conflict.
+ *    replaced by an upload that came after it, or still the copy of an open conflict. That last end is answered `409 write_race_lost`.
  *
  * What a copy leaves that is kept beside the file is `a-kept-conflict-copy-has-a-record-db`'s.
  *
@@ -32,10 +34,14 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors, RESOLUTION_DOORS } from './_file-act-doors.mjs';
 import { parkWrites, settleWithin, withValidator } from './_write-faults.mjs';
+import { clearActEntries, deferred, seedActEntry } from './_space-act-harness.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
 const S = 'chosenincoming';
+/** The space a copy is saved to. */
+const T = 'chosenincoming-target';
 /** The member the conflict names (`conflicts.seed`). */
 const MEMBER = 'a-peer';
 const FILE = 'doc.txt';
@@ -46,7 +52,7 @@ const THEIRS = 'the version of the member, which is longer';
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-let acts, stored, mediaJobs;
+let acts, stored, mediaJobs, loader;
 const abs = (p) => path.join(acts.rootOf(S), p);
 const read = (p) => fs.readFileSync(abs(p), 'utf8');
 const has = (p) => acts.onDiskIn(S, p);
@@ -54,6 +60,8 @@ const rowOf = (id = FILE) => acts.door.coll(S, 'files').findOne({ _id: id });
 const jobOf = (id = FILE) => acts.door.mongo.col(mediaJobs(S)).findOne({ _id: id });
 const conflictOf = (id) => acts.conflicts.record(id);
 const say = (res) => `${res.code} ${JSON.stringify(res.body)}`;
+/** The code of the refusal, wherever the door puts it. */
+const codeOf = ({ res }) => res.body?.failed?.[0]?.code ?? res.body?.code;
 const keepIncoming = (id) => acts.conflicts.resolve(id, 'keep-incoming');
 const upload = (content) => acts.post('upload', { query: { path: FILE }, body: Buffer.from(content), headers: { 'content-type': 'application/octet-stream' } });
 
@@ -69,6 +77,15 @@ async function conflict({ ours = OURS, theirs = THEIRS } = {}) {
   await acts.door.coll(S, 'files').updateOne({ _id: FILE }, { $set: { ...ANALYSED, ...WRITTEN } });
   await acts.door.mongo.col(mediaJobs(S)).updateOne({ _id: FILE }, { $set: { status: 'complete' } });
   return acts.conflicts.seed({ id: `chosen-${++seq}`, original: FILE, originalContent: ours, conflict: COPY, conflictContent: theirs });
+}
+
+/** Add an older copy to the conflict, as two arrivals of the member leave it. Answers what it holds. */
+async function withAnOlderCopy(id) {
+  const older = 'an older version of the member';
+  await acts.files.writeFile(S, OLDER_COPY, older);
+  await acts.door.coll(S, 'conflicts').updateOne({ _id: id }, { $set: { size: Buffer.byteLength(THEIRS), sha256: sha(THEIRS),
+    olderCopies: [{ path: OLDER_COPY, detectedAt: '2026-08-30T00:00:00.000Z', size: Buffer.byteLength(older), sha256: sha(older) }] } });
+  return older;
 }
 
 /** What is wrong with the record of the file that holds `content`, as a list, so one run shows everything. */
@@ -94,10 +111,12 @@ async function leftOfOurs() {
 
 async function reset() {
   stored.setMoveStepsForTest(null);
-  for (const part of ['files', 'file_tombstones', 'conflicts', 'links']) await acts.door.coll(S, part).deleteMany({});
-  await acts.door.mongo.col(mediaJobs(S)).deleteMany({});
-  fs.rmSync(acts.rootOf(S), { recursive: true, force: true });
-  fs.mkdirSync(acts.rootOf(S), { recursive: true });
+  for (const space of [S, T]) {
+    for (const part of ['files', 'file_tombstones', 'conflicts', 'links']) await acts.door.coll(space, part).deleteMany({});
+    await acts.door.mongo.col(mediaJobs(space)).deleteMany({});
+    fs.rmSync(acts.rootOf(space), { recursive: true, force: true });
+    fs.mkdirSync(acts.rootOf(space), { recursive: true });
+  }
 }
 
 /** `fn` while no file can be renamed onto `FILE`; answers how often that was tried. */
@@ -114,8 +133,9 @@ async function whileNothingIsPlaced(fn) {
 
 describe('the incoming version a person chose is recorded as it takes the file\'s place', { skip }, () => {
   before(async () => {
-    acts = await openFileActDoors({ suite: S, space: S });
+    acts = await openFileActDoors({ suite: S, space: S, otherSpaces: [T] });
     stored = await import('../../server/dist/files/stored-bytes.js');
+    loader = await import('../../server/dist/config/loader.js');
     const { spaceCollection } = await import('../../server/dist/db/space-collection.js');
     mediaJobs = (space) => spaceCollection(space, 'mediaJobs');
   });
@@ -151,10 +171,7 @@ describe('the incoming version a person chose is recorded as it takes the file\'
 
   it('the newest copy is gone: the older one that takes the file\'s place is the one that is recorded', async () => {
     const id = await conflict();
-    const older = 'an older version of the member';
-    await acts.files.writeFile(S, OLDER_COPY, older);
-    await acts.door.coll(S, 'conflicts').updateOne({ _id: id }, { $set: { size: Buffer.byteLength(THEIRS), sha256: sha(THEIRS),
-      olderCopies: [{ path: OLDER_COPY, detectedAt: '2026-08-30T00:00:00.000Z', size: Buffer.byteLength(older), sha256: sha(older) }] } });
+    const older = await withAnOlderCopy(id);
     fs.rmSync(abs(COPY));
     const res = await keepIncoming(id);
     assert.equal(res.code, 200, say(res));
@@ -185,6 +202,21 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         const again = await resolve(acts, id, 'keep-incoming', {});
         assert.ok(again.done, say(again.res));
         assert.deepEqual([...await wrongWith(THEIRS), ...await leftOfOurs()], []);
+      });
+    }
+
+    for (const { door, resolve } of RESOLUTION_DOORS) {
+      it(`${door}: the space closes for an act: refused with the act's code, nothing moved, and the same choice works later`, async () => {
+        const id = await conflict();
+        const before = await rowOf();
+        await seedActEntry(loader, { kind: 'wipe', localId: S, state: 'registered' });
+        let refused;
+        try { refused = await resolve(acts, id, 'keep-incoming', {}); } finally { clearActEntries(loader); }
+        assert.deepEqual({ done: refused.done, status: refused.status, code: codeOf(refused) }, { done: false, status: 409, code: 'space_being_wiped' }, say(refused.res));
+        assert.deepEqual([read(FILE), read(COPY)], [OURS, THEIRS], 'a file moved');
+        assert.deepEqual(await rowOf(), before, 'the record changed');
+        const again = await resolve(acts, id, 'keep-incoming', {});
+        assert.ok(again.done, say(again.res));
       });
     }
 
@@ -222,14 +254,32 @@ describe('the incoming version a person chose is recorded as it takes the file\'
       assert.equal(await conflictOf(id), null);
     });
 
-    it('keep-local leaves a record of the file it keeps', async () => {
-      const id = await stopped();
-      const res = await acts.conflicts.resolve(id, 'keep-local');
-      assert.equal(res.code, 200, say(res));
-      assert.deepEqual(await wrongWith(OURS), []);
-      assert.equal(has(COPY), false);
-      assert.equal(await conflictOf(id), null);
-    });
+    for (const [action, opts, stays] of [['keep-local', {}, false], ['keep-both', {}, true], ['save-to-space', { targetSpaceId: T }, false]]) {
+      it(`${action} leaves a record of the file that stays`, async () => {
+        const id = await stopped();
+        const res = await acts.conflicts.resolve(id, action, opts);
+        assert.equal(res.code, 200, say(res));
+        assert.deepEqual(await wrongWith(OURS), []);
+        assert.equal(has(COPY), stays);
+        assert.equal(await conflictOf(id), null);
+      });
+    }
+  });
+
+  it('a stop after the file is in place: the same choice closes the conflict, and no older copy takes the place of the chosen one', async () => {
+    const id = await conflict();
+    await withAnOlderCopy(id);
+    const row = await conflictOf(id);
+    const first = await keepIncoming(id);
+    assert.equal(first.code, 200, say(first));
+    // What the stop leaves: the version in place and recorded, the conflict and its older copy as they were.
+    await acts.door.coll(S, 'conflicts').insertOne(row);
+    await acts.files.writeFile(S, OLDER_COPY, 'an older version of the member');
+    const again = await keepIncoming(id);
+    assert.equal(again.code, 200, say(again));
+    assert.deepEqual(await wrongWith(THEIRS), []);
+    assert.equal(has(OLDER_COPY), false, 'the older copy still lies beside the file');
+    assert.equal(await conflictOf(id), null);
   });
 
   describe('an upload of the file at the same moment', () => {
@@ -251,6 +301,33 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         if (open) assert.equal(read(COPY), THEIRS, 'the conflict is open and its copy is gone');
       } finally { park.restore(); }
     });
+
+    for (const { door, resolve } of RESOLUTION_DOORS) {
+      it(`${door}: comes between the record and the placing: 409 write_race_lost, the upload stands, and the same choice works later`, async () => {
+        const id = await conflict();
+        const hold = deferred();
+        // Whoever holds the file's path keeps both writers after their records and before their placings.
+        const holding = stored.withPathLock(abs(FILE), async () => { hold.arrive(); await hold.promise; });
+        try {
+          await hold.reached;
+          const choosing = resolve(acts, id, 'keep-incoming', {});
+          await waitFor(async () => (await rowOf())?.sha256 === sha(THEIRS), 15_000, 20, () => 'the record never named the chosen version', { what: 'the record of the choice' });
+          const uploading = upload('uploaded meanwhile');
+          await waitFor(async () => (await rowOf())?.sha256 === sha('uploaded meanwhile'), 15_000, 20, () => 'the record never named the upload', { what: 'the record of the upload' });
+          hold.release();
+          const [answer, up] = await Promise.all([choosing, uploading]);
+          assert.ok([201, 202].includes(up.code), say(up));
+          assert.deepEqual({ done: answer.done, status: answer.status, code: codeOf(answer) },
+            { done: false, status: 409, code: 'write_race_lost' }, say(answer.res));
+          assert.deepEqual(await wrongWith('uploaded meanwhile'), []);
+          assert.equal(read(COPY), THEIRS, 'the chosen version is gone');
+          assert.ok(await conflictOf(id), 'the conflict was closed');
+        } finally { hold.release(); await holding; }
+        const again = await resolve(acts, id, 'keep-incoming', {});
+        assert.ok(again.done, say(again.res));
+        assert.deepEqual(await wrongWith(THEIRS), []);
+      });
+    }
 
     it('meets the choice at random moments, with a random fault: every record names its file, and every open conflict can be closed', async () => {
       const RUNS = 40;
