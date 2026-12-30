@@ -33,6 +33,7 @@
  * **The edges go with them** (Q-1141; `removeEdgesOfDeletedFiles`): the edges this instance wrote that name the file at either end, beside each of
  * those two passes, each announced as `edge.deleted` where the delete has an actor. Both passes are bounded by when an edge was last written: the first by
  * the instant before the bytes went, from which on another file can stand at the path and be given edges; the second by the row's, as the links are.
+ * Nothing finds the delete owed once the row is gone, so a failure of the second pass is said with the path ({@link lastPass}) and still thrown.
  *
  * **After the bytes, a store failure still fails the delete** (bundle-30 I14, verify-drive-4 D1). The job, the
  * artifacts and the metadata each used to be `.catch(log.warn)`: with the store paused, a delete unlinked the bytes,
@@ -72,6 +73,7 @@ import { actUnderPendingTombstones, pendingAmong, settlePendingFileTombstones, w
 import { forgetFinishedMove, moveIsOwed, movesBegunInto, type MoveMarker } from './move-markers.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import { unlessTheStoreFailed } from '../brain/store-failure.js';
+import { sayMayBeLeft } from '../brain/may-be-left.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
 import type { WebhookActor } from '../webhooks/webhook-actor.js';
 import { adoptLegacyRowsUnder } from './legacy-file-keys.js';
@@ -89,6 +91,17 @@ interface DeleteSteps {
 let steps: Partial<DeleteSteps> | null = null;
 /** A test seam only: `null` puts the real behaviour back. */
 export function setDeleteStepsForTest(next: Partial<DeleteSteps> | null): void { steps = next; }
+
+/**
+ * The pass over what names a deleted file or folder that runs once its rows are gone. A repeat of the delete finds nothing to delete, and the repair of
+ * leaked rows takes links and no edge, so a failure is said with the path before it is thrown.
+ */
+async function lastPass(spaceId: string, path: string, pass: () => Promise<void>): Promise<void> {
+  try { await pass(); } catch (err) {
+    sayMayBeLeft(spaceId, 'file delete: the file or folder was deleted, but edges that name it may be left', [path], err);
+    throw err;
+  }
+}
 
 export async function deleteFileCascade(spaceId: string, filePath: string, actor?: WebhookActor): Promise<void> {
   const lookedAt = new Date().toISOString();   // BEFORE the look at the bytes
@@ -130,13 +143,18 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
   // A link written while the row was still live (a `save_link` between the pass above and the row's removal): the same removal, bounded to
   // links written by the instant the row went, so a file uploaded at this path since keeps the links it is given. The edges alike, and where bytes
   // are back at the path the upload may have come before the row went: then only what is older than the old bytes' end is known to be the old file's.
-  await removeLinksOfDeletedFiles(spaceId, filePath, 'file', { createdUntil: rowGoneBy });
-  const edgesUntil = await bytesPresent(await storedAbsOf(spaceId, filePath)) ? bytesGoFrom : rowGoneBy;
-  await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { writtenUntil: edgesUntil, actor });
-  for (const m of movedHere) await forgetFinishedMove(spaceId, m.from, m.to);
-  // The brain family's one rule (`if (actor) emitWebhookEvent`): a delete no user made — the TTL sweep passes its own
-  // actor, so it still reports; a caller with none is silent on the webhook AND the live view (bundle-48, Q-259).
-  if (actor) emitWebhookEvent({ event: 'file.deleted', spaceId, entry: { path: filePath }, ...actor });
+  try {
+    await lastPass(spaceId, filePath, async () => {
+      await removeLinksOfDeletedFiles(spaceId, filePath, 'file', { createdUntil: rowGoneBy });
+      const edgesUntil = await bytesPresent(await storedAbsOf(spaceId, filePath)) ? bytesGoFrom : rowGoneBy;
+      await removeEdgesOfDeletedFiles(spaceId, filePath, 'file', { writtenUntil: edgesUntil, actor });
+    });
+    for (const m of movedHere) await forgetFinishedMove(spaceId, m.from, m.to);
+  } finally {
+    // Told whatever the last pass did: the file is gone, and no later call would tell it. The brain family's one rule (`if (actor) emitWebhookEvent`): a
+    // delete no user made — the TTL sweep passes its own actor, so it still reports; a caller with none is silent on the webhook AND the live view (bundle-48, Q-259).
+    if (actor) emitWebhookEvent({ event: 'file.deleted', spaceId, entry: { path: filePath }, ...actor });
+  }
 }
 
 /**
@@ -274,9 +292,11 @@ export async function deleteDirectoryCascade(spaceId: string, dirPath: string, a
   await retireRowsUnderDirectory(spaceId, dirPath, announcedBy(spaceId, actor));
   await steps?.afterRow?.({ spaceId, path: dirPath });
   // A link or an edge written while the rows were still live: the pass above again, bounded to those written by the instant the rows went.
-  const since = await filesStillUnder(spaceId, dirPath);
-  await removeLinksOfDeletedFiles(spaceId, dirPath, 'directory', { surviving: since, createdUntil: rowsGoneBy });
-  await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving: since, writtenUntil: rowsGoneBy, actor });
+  await lastPass(spaceId, dirPath, async () => {
+    const since = await filesStillUnder(spaceId, dirPath);
+    await removeLinksOfDeletedFiles(spaceId, dirPath, 'directory', { surviving: since, createdUntil: rowsGoneBy });
+    await removeEdgesOfDeletedFiles(spaceId, dirPath, 'directory', { surviving: since, writtenUntil: rowsGoneBy, actor });
+  });
   for (const m of movedHere) await forgetFinishedMove(spaceId, m.from, m.to);
 }
 

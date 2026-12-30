@@ -512,7 +512,9 @@ running, a row a move did not re-root, a link a delete left) are **removed by a 
 a few pages per sweep cycle (`TTL sweep: repairing rows a deleted file left`; see [Setup → Background jobs](11-setup-api.md#background-jobs-and-the-spaces-they-walk)):
 the derived rows whose file is gone (no record, a deleted file's audit record, or another file), and the links of a
 file **this instance** deleted that this instance wrote, with a tombstone so peers drop them. **It does not take edges:** one that
-a move or a delete before 6.6.0 left at an old path stays there until you remove it. It never removes a row it
+a move or a delete before 6.6.0 left at an old path stays there until you remove it. So does one saved while its file was being
+deleted, if the database failed at the end of that delete: the call answers an error, a retry answers `404`, and the server log names
+the path. It never removes a row it
 cannot explain (a chain of derived rows deeper than the walk reads), a row newer than the scan, or anything of a file
 that is back, and a removal is irreversible. Until it reaches them they are invisible to the file listing, but a leaked
 face record is still matched by gallery search, and one can attach to a file re-uploaded at the same path.

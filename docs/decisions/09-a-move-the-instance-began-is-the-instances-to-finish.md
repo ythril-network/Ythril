@@ -82,7 +82,8 @@ receiver's **tree**, which can change.
 - **Moves stranded before this change are not repaired by the move; the rows they and deletes leaked are** — by a recurring
   cursor scan in the retention sweep (`files/leaked-rows-repair.ts`), which removes only derived rows of a file that is gone and
   the links this instance wrote from a path whose file tombstone it published, irreversibly, and never a row it cannot explain.
-  It takes no edges: one left at an old path by an earlier release stays.
+  It takes no edges: one left at an old path by an earlier release stays, and so does one that the last step of a delete could not remove,
+  which the server log names.
 - **A file uploaded at the source of an owed move ends that move**, so the links and edges not yet carried stay with the new file.
   Of a moved folder, one upload into the old folder ends the whole move: edges of its other files that were not carried yet stay at
   the old paths, where they name no file.

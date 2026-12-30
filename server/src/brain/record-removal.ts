@@ -129,8 +129,9 @@ export async function removeRecords(
 
 /**
  * Remove the edges written here, last written by `writtenUntil` (any time when absent), that name one of `ids` (records of `kind`) at either end, each
- * with its tombstone and, for an `actor`, its `edge.deleted` (`edges-of-removed-records.ts`: which edges those are, and why). A failure is thrown. A file's
- * delete is then still owed and its retry finishes it; a fact or a chrono entry is gone by then, so its remover says in the log what may be left. Returns how many went.
+ * with its tombstone and, for an `actor`, its `edge.deleted` (`edges-of-removed-records.ts`: which edges those are, and why). A failure is thrown. As long as a
+ * file's row is there its delete is then still owed, and a retry finishes it. Once the row is gone, as a fact's or a chrono entry's is by then, the
+ * remover says in the log what may be left. Returns how many went.
  */
 export async function removeEdgesNaming(
   spaceId: string, kind: EdgeEndKind, ids: readonly string[], { writtenUntil, actor }: { writtenUntil?: string | undefined; actor?: WebhookActor | undefined } = {},
