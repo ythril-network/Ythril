@@ -315,10 +315,12 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Docs:** fixed: the guides name the space dialog's Danger Zone tab and its Do not embed records in this space switch as the app does, and the upgrading guide gains the 5.6.2 note.
 - **Docs:** fixed: the sync guide says the backfill after upgrading may take several calls, which seq the tombstone door refuses, what a refused document counts in, and which record kinds carry the suppression mark.
 - **Docs:** fixed: a sidecar switched to `0`, such as `UNSTRUCTURED_REPLICAS=0`, does not run, but Compose still downloads or builds its image; [Leave a sidecar out](docs/dependencies.md#leave-a-sidecar-out) says how to save that.
+- **Docs:** fixed: the guides name the address that has all four model files for face recognition; the old one lacks the face detector.
 - **Docs:** changed: the changes of the next release are listed in `changelog/UNRELEASED.md`; `CHANGELOG.md` holds the releases.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt, not completing as one guessed segment.
+- **Media:** a large picture is made smaller before the bundled recogniser searches it for faces, to at most 3840 pixels on its longer side; single weak faces can differ. A picture over the size limit in the guide is not searched for faces; the log names it. Your own face provider gets every file.
 - **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime the server never loaded: `docker image inspect` reports 959.6 MB before and 939.1 MB after, and `/app/node_modules` falls from 658 MiB to 567 MiB. Embedding and media are unchanged.
 
 ### Removed

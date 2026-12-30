@@ -34,7 +34,7 @@ The model files are not bundled with Ythril. Download and place them in `DATA_RO
 | `blazeface-back.json` + `.bin` | ~0.5 MB | Face detector (BlazeFace Back) |
 | `faceres.json` + `.bin` | ~6.7 MB | Face descriptor (FaceRes). The model outputs 1024 dimensions; `@vladmandic/human` reduces them to the 128 the gallery stores |
 
-Download from `https://vladmandic.github.io/human/models/` — use the exact filenames listed above.
+Download from `https://vladmandic.github.io/human-models/models/` — use the exact filenames listed above.
 
 Also create the Atlas vector index for face embeddings (per space, 128 dimensions, cosine similarity, field path `faceEmbedding`, index name `{spaceId}_files_faceEmbedding`) on the `{spaceId}_files` collection. This is done automatically when a space is initialised.
 
@@ -43,7 +43,7 @@ Also create the Atlas vector index for face embeddings (per space, 128 dimension
 When a media-embedding job processes an image whose effective level permits faces (`recognition` or `auto`,
 and the infra pin not turned off):
 
-1. **Decode** — image bytes decoded to raw RGBA via `sharp`.
+1. **Read the picture** — its size from the header, and for the bundled recogniser its pixels, [made smaller when it is large](#which-size-a-picture-is-searched-at).
 2. **Detect** — `@vladmandic/human` runs BlazeFace Back detection. Faces below `minFaceSizeFraction` (default: 5% of the shorter image side) are skipped.
 3. **Embed** — FaceRes produces a descriptor per face, which the library reduces to 128 dimensions. That reduction, not the model weights, is where the 128 comes from — worth knowing because the gallery is built on it.
    - **The width is read from the space's own face index**, not from an instance-wide constant, so a space
@@ -59,6 +59,15 @@ and the infra pin not turned off):
    - `faceEntityId` — populated if auto-labeled or manually labeled
    - `faceScore` — cosine similarity of the gallery match (when auto-labeled)
    - `parentFileId` — the original image's filemeta `_id`
+
+#### Which size a picture is searched at
+
+The bundled recogniser gets a picture with at most **3840 pixels on its longer side**. A larger one is made smaller first, with its proportions kept; a smaller one is used as it is.
+
+- `faceBbox` holds fractions of the picture, so a box means the same at every size.
+- A weak face, small or half hidden, can be found at one size and missed at another. A face's vector also depends a little on the size.
+- A picture whose pixels could take more than **800 MB** to read is not searched. The job goes on without faces, and one `Face recogniser: … is not searched for faces` line names the file and its size. The number is width × height × channels × bytes per channel, counted twice for a progressive JPEG, for a JPEG with a gain map (Ultra HDR, which many phones write) and for every format but JPEG and PNG. A JPEG of 200 megapixels is 600 MB; with a gain map the limit is reached at 133 megapixels.
+- An external provider gets the file as it is. Neither limit applies to it, and only the picture's header is read here.
 
 #### Gallery Poisoning Guard
 

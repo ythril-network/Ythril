@@ -8,7 +8,7 @@
  *
  * Pipeline per image:
  *
- *  1. Decode image bytes via sharp → raw RGBA pixel data + dimensions
+ *  1. Read the picture's size from its header; for the bundled recogniser also its pixels, at most 3840 on the longer side (face-picture.ts)
  *  2. Create tf.Tensor3D via human.tf (bundled TF.js) from pixel data
  *  3. human.detect() → per-face {embedding (reduced to FACE_DESCRIPTOR_DIMS), boxRaw (normalised bbox)}
  *  4. For each detected face with a valid embedding:
@@ -23,16 +23,11 @@
  *   DATA_ROOT/<modelPath>/blazeface-back.json + .bin  (~0.5 MB, detection)
  *   DATA_ROOT/<modelPath>/faceres.json + .bin          (~6.7 MB, 1024-wide, reduced to 128 by the library)
  *
- * Download from:
- *   https://vladmandic.github.io/human/models/blazeface-back.json
- *   https://vladmandic.github.io/human/models/blazeface-back.bin
- *   https://vladmandic.github.io/human/models/faceres.json
- *   https://vladmandic.github.io/human/models/faceres.bin
+ * All four are at https://vladmandic.github.io/human-models/models/ (the package's own page has no blazeface-back).
  */
 
 import path from 'path';
 import { authorRef } from '../../config/author.js';
-import sharp from 'sharp';
 import { MongoServerError } from 'mongodb';
 import { col, asFilter } from '../../db/mongo.js';
 import type { PlaintextFile } from '../plaintext-file.js';
@@ -47,6 +42,7 @@ import { faceDescriptorDimsFor, liveIndexName } from '../../spaces/vector-index.
 import type { FileMetaDoc, EntityDoc } from '../../config/types.js';
 import type { Config as HumanConfig, Result } from '@vladmandic/human';
 import { detectFacesExternal, externalFaceReady, inProcessFallbackAllowed } from './face-external.js';
+import { facePixels, pictureSize, tooLargeForFaces, type PictureSize } from './face-picture.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { upsertDerivedFileRow } from '../derived-fields.js';
 import { NOT_A_FLAGGED_ROW } from '../live-file-row.js';
@@ -448,23 +444,19 @@ export async function embedFaces(
   // nothing else to cost).
   await assertHoldsClaim(spaceId, opts.claim);
 
-  // ── 1. Decode image to raw RGBA ─────────────────────────────────────────
-  let pixelData: Buffer;
-  let width: number;
-  let height: number;
-  try {
-    // `sharp` opens the PATH: the decode is unavoidable here (face detection needs the pixels, and this is the one
-    // step of the media pipeline that is not sublinear in its file — `05b-media-embedding.md` says so), but the
-    // ENCODED bytes no longer sit in memory beside it waiting to be decoded.
-    const result = await sharp(image.path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-    pixelData = result.data;
-    width = result.info.width;
-    height = result.info.height;
-  } catch (err) {
+  // ── 1. Read the picture's size ──────────────────────────────────────────
+  const decodeFailed = (err: unknown): void => {
     log.warn(`Face recogniser: image decode failed for ${spaceId}/${fileId}: ${err instanceof Error ? err.message : String(err)}`);
+  };
+  let picture: PictureSize;
+  try {
+    picture = await pictureSize(image.path);
+  } catch (err) {
+    decodeFailed(err);
     return;
   }
 
+  const { width, height } = picture;
   const shorterSide = Math.min(width, height);
   const minFacePixels = shorterSide * faceCfg.minFaceSizeFraction;
 
@@ -497,8 +489,14 @@ export async function embedFaces(
   }
 
   if (!faces) {
+    const tooLarge = tooLargeForFaces(picture);
+    if (tooLarge) {
+      log.warn(`Face recogniser: ${spaceId}/${fileId} is not searched for faces: ${tooLarge}`);
+      return;
+    }
     // The local model is only loaded when no external provider answered — initialising it otherwise
-    // would pay the model-load cost on every image for nothing.
+    // would pay the model-load cost on every image for nothing. The pixels are read after it, so a
+    // model that cannot be loaded costs no pixel either.
     let human: HumanInstance;
     try {
       human = await getHuman();
@@ -509,8 +507,15 @@ export async function embedFaces(
       );
       return;
     }
+    let pixels: Awaited<ReturnType<typeof facePixels>>;
+    try {
+      pixels = await facePixels(image.path);
+    } catch (err) {
+      decodeFailed(err);
+      return;
+    }
     // human.tf is typed as `any` by @vladmandic/human — safe to use directly.
-    const tensor = human.tf.tensor3d(new Uint8Array(pixelData), [height, width, 4], 'int32');
+    const tensor = human.tf.tensor3d(pixels.data, [pixels.height, pixels.width, 3], 'int32');
     let result: Result;
     try {
       result = await human.detect(tensor);

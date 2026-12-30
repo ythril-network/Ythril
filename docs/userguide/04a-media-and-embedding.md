@@ -85,10 +85,17 @@ when you have one model and need it to answer faster.
 keyframes are captioned one frame at a time. The machine therefore needs room for the largest piece, not for the
 largest file, and a 2 GB video does not need 2 GB of memory to index.
 
-**One exception, and it is the one worth sizing for: face recognition.** Finding faces needs the whole picture
-decoded into pixels, which is about `width × height × 4` bytes — roughly 200 MB for a 50-megapixel photo,
-whatever the file on disk weighs. If you turn face recognition on and your users upload large photographs, that
-is the number to give the machine.
+**A large photo is made smaller before faces are searched**, to at most 3840 pixels on its longer side. Reading a
+50-megapixel photo for that takes about 80 MB, whatever the file on disk weighs. Some files cannot be read piece by
+piece, such as a progressive JPEG or an interlaced PNG; one of the same size takes about 230 MB. Leave this room on
+top of what finding the faces takes, which is the same for every photo over that size.
+
+- The faces found are the same as in the full photo, except that a weak one, small or half hidden, can be missed or
+  found only now.
+- A picture that could take more than 800 MB to read is not searched for faces, and the server log names it. A photo of
+  a phone or a camera, up to 200 megapixels, stays below that, or up to 133 megapixels when it also holds a brightness
+  map for HDR screens; a scan of 120 megapixels with 16 bits a color and transparency does not.
+- A face provider of your own gets the file as it is, whatever its size.
 
 **How many run at once is `workerConcurrency`**, on this screen, and it is **2** unless your infrastructure
 administrator pinned it. Multiply by the figures above to size the machine. Raising it does not make one file index
@@ -231,7 +238,7 @@ Face recognition lets Ythril automatically detect faces in uploaded images and l
 
 #### How to use it
 
-1. **Place the model files** — Download `blazeface-back.json`, `blazeface-back.bin`, `faceres.json`, and `faceres.bin` from `https://vladmandic.github.io/human/models/` and place them in the `human-models/` folder inside your data directory.
+1. **Place the model files** — Download `blazeface-back.json`, `blazeface-back.bin`, `faceres.json`, and `faceres.bin` from `https://vladmandic.github.io/human-models/models/` and place them in the `human-models/` folder inside your data directory.
 2. **Raise the Images pipeline to `recognition`** — face recognition has no switch of its own: it is the top rung of the **Images** pipeline. Set the instance ceiling under **Settings → Media Processing → Images** to **Caption + face recognition** (or `auto`), then, if you want it only in certain spaces, leave the others on **Caption**. Images deliberately default to **Caption** — face embeddings are biometric data, so an instance never acquires them just by being installed. `FACE_RECOGNITION_ENABLED=false` in the environment remains available as an infra-level hard-off that overrides every ladder.
 3. **Upload images** — Any image that goes through the media pipeline is automatically processed. Faces are detected, embedded, and stored. If no gallery exists yet, faces are stored unlabeled. If a gallery exists but its index is still being built (after an upgrade or a restart of the database, for example), the image waits and is analysed again a minute later, for up to 30 minutes; its caption is not made twice. If the gallery still cannot answer after that, a face keeps the label it already had instead of losing it. An image replaced by a different picture is analysed from the start a few seconds after the last write, and the old picture's caption and faces (with their labels) stop matching when that begins.
 4. **Label a face** — Open the file in the Files view and link it to a person entity (via the entity tag in the file metadata panel). The face embedding is immediately added to the gallery.
