@@ -32,7 +32,7 @@ import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-c
 import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, nextSpaceOp, spaceOpUnderWay } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
 import { configuredSpaceIds } from './space-lookup.js';
-import { assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
+import { assertNoOldLinkLists, assertNotRetiredSpaceId, unknownSpaceSentence } from './unknown-space.js';
 import { dropSpaceFromViews } from '../config/views.js';
 import { moveSpaceInToken } from '../config/move-space-in-token.js';
 import { removeTree } from '../files/remove-tree.js';
@@ -393,18 +393,17 @@ export async function initAllSpaces(): Promise<void> {
 
 /** Ensure the built-in 'general' space exists in config and MongoDB */
 export async function ensureGeneralSpace(): Promise<void> {
-  const cfg = getConfig();
-  if (!cfg.spaces.some(s => s.id === 'general')) {
+  const isListed = (): boolean => getConfig().spaces.some(s => s.id === 'general');
+  if (!isListed()) {
     // The built-in id is never a proxy's; a reservation of it would be a corrupt config, and says so here rather than serving a space on top of it.
-    assertNotRetiredSpaceId('general', cfg);
-    cfg.spaces.push({
-      id: 'general',
-      label: 'General',
-      builtIn: true,
-      folders: [],
-      // Converted from birth, for the reason written out in `createSpace`.
-      completeLinkage: true,
-    });
+    assertNotRetiredSpaceId('general');
+    await assertNoOldLinkLists('general');
+  }
+  // Asked again after the await, as `createClaimedSpace` does.
+  if (!isListed()) {
+    const cfg = getConfig();
+    // Converted from birth, for the reason written out in `createClaimedSpace`.
+    cfg.spaces.push({ id: 'general', label: 'General', builtIn: true, folders: [], completeLinkage: true });
     saveConfig(cfg);
   }
   await initSpace('general');
@@ -467,6 +466,7 @@ function bornConverted(meta: ParsedSpaceMeta): Pick<SpaceConfig, 'convertedKey'>
 
 /** The create after its checks, run holding the claim on its id. */
 async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreator): Promise<SpaceConfig> {
+  await assertNoOldLinkLists(opts.id);
   const space: SpaceConfig = {
     id: opts.id,
     label: opts.label,
@@ -474,11 +474,9 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
     folders: opts.folders ?? [],
     maxGiB: opts.maxGiB,
     /*
-     * CONVERTED FROM BIRTH, because there is nothing to convert FROM.
-     *
-     * The marker used to mean "somebody has run the conversion over this space", and the conversion runs
-     * at BOOT — so a space created afterwards kept the 4.x array shape until the next restart. 5.0 removed
-     * the arrays, so a new space's links are records from its first write and the marker is simply true.
+     * CONVERTED FROM BIRTH, because there is nothing to convert FROM: 5.0 removed the 4.x arrays, so a new space's
+     * links are records from its first write. Collections of an earlier space of this id can still hold such arrays,
+     * so they were asked above.
      *
      * Without this a space made between two boots would be refused by `assertLinkRecords` — correctly, by
      * a rule meant for a space whose conversion FAILED, applied to one that never needed it.

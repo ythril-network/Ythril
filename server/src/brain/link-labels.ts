@@ -44,8 +44,8 @@ const STORED_FIELD: Partial<Record<RefKind, string>> = { fact: 'memoryIds' };
  */
 export const legacyField = (toKind: RefKind): string => STORED_FIELD[toKind] ?? `${toKind}Ids`;
 
-/** What an operator does with a space whose links are still in those arrays; the start's ERROR line and the refusal of a link read say it alike. */
-export const CONVERT_LINKS_FIRST = 'Start this data once on the latest 6.5 release, which converts it, and upgrade again; '
+/** What an operator does with a space whose links are still in those arrays; the last line of a start that ends and the refusal of a link read say it alike. */
+export const CONVERT_LINKS_FIRST = 'Start this data on the latest 6.5 release until its log says that the space is converted, then start this version again; '
   + 'or run `npm run links:convert` from a source checkout of this version.';
 
 /**

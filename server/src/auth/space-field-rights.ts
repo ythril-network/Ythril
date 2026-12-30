@@ -287,8 +287,8 @@ export function describeFieldRequirement(field: string): string {
   const need = requirementOf(field);
   if (!need) return `${field} (no requirement is declared for this field, so it is refused)`;
   if (need === 'instanceAdmin') return `${field} (instance administrator)`;
-  if (need === 'nobody') return `${field} (set by the link conversion and by space creation; with the 4.x `
-    + 'link arrays gone there is no other shape for a space to be read through, so nobody may change it)';
+  if (need === 'nobody') return `${field} (set by the link conversion, by space creation and by a start that finds no 4.x link array in the space; `
+    + 'with the 4.x link arrays gone there is no other shape for a space to be read through, so nobody may change it)';
   if (need === 'spaceAdmin') return `${field} (space administrator)`;
   return `${field} (${need.needs} on ${need.area})`;
 }

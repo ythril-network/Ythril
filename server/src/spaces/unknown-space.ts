@@ -23,13 +23,17 @@
 import type { Config } from '../config/types.js';
 import { getConfig } from '../config/loader.js';
 import { isViewId, resolveOwnView, viewOwnerOf, type ViewOwnerSource } from '../config/views.js';
+import { oldLinkListsRefusal } from '../db/old-link-lists.js';
 import { NAME_QUOTED, peerText } from '../util/log.js';
 import { isRetiredSpaceId, retiredSpaceSentence, type Reservations } from './retired-space-id.js';
 
 // The leaf half (`retired-space-id.ts`), re-exported: the rule's callers find it here.
 export { isRetiredSpaceId, retiredSpaceSentence, type Reservations };
 
-/** A space id a pre-6.0 proxy reserved, named for a creation: the id is not free until an instance admin purges what it still holds. */
+/**
+ * A creation named a space id that cannot be used for a new space as things stand: a pre-6.0 proxy reserved it, until an instance admin purges
+ * what it still holds, or collections of that id hold links in the form from before 5.0 ({@link assertNoOldLinkLists}).
+ */
 export class ReservedSpaceIdError extends Error {
   override readonly name = 'ReservedSpaceIdError';
 }
@@ -54,6 +58,16 @@ export function retiredSpaceIdRefusal(id: string, config: Reservations = getConf
   return isRetiredSpaceId(id, config)
     ? `'${peerText(id, { max: NAME_QUOTED })}' is reserved: it was a shared proxy and is now personal views, and an instance admin must purge what it still holds before the id is used again`
     : null;
+}
+
+/**
+ * Refuse a creation of `id` when collections of that id still hold links in the form from before 5.0 ({@link oldLinkListsRefusal}). Asked before the
+ * creation writes anything, so a refusal leaves the records, the collections and the settings file as they were.
+ * @throws ReservedSpaceIdError
+ */
+export async function assertNoOldLinkLists(id: string): Promise<void> {
+  const refusal = await oldLinkListsRefusal(id);
+  if (refusal) throw new ReservedSpaceIdError(refusal);
 }
 
 /** A refusal as a door sends it: its status and its body. */

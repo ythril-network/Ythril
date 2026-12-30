@@ -191,9 +191,10 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
  * that has not been converted **still holds its pre-upgrade links in arrays that no longer exist**, so
  * reading its link records answers about what was written since the upgrade and silently drops the rest.
  *
- * No start converts it (`db/drop-link-arrays.ts` marks a space that has nothing to convert and names the others), and one such space
- * does not stop the instance. What must not follow is that space answering *"no links"* to every traversal, every backlink scan and every
- * delete guard, which is what an empty result means to each of them. So it is refused, by name, with the way out.
+ * No start converts it, and no start serves it: `db/drop-link-arrays.ts` marks a space that has nothing to convert, and the start ends over any
+ * other one (`db/old-link-lists.ts`). A space can still come into a running server without the mark, by a row added to the settings file. What
+ * must not follow is that space answering *"no links"* to every traversal, every backlink scan and every delete guard, which is what an empty
+ * result means to each of them. So it is refused, by name, with the way out.
  *
  * ## Why it takes the space record rather than reading the config
  *
@@ -207,7 +208,7 @@ export function linkConversionRefusal(space: { id: string; completeLinkage?: boo
   if (!space) return null;
   if (space.completeLinkage === true) return null;
   return `space '${space.id}' has no converted link records, so its connections cannot be read, and an answer without them would be wrong. `
-    + `Restart first: a start marks a space with nothing left to convert, and its log names every other one with the reason. ${CONVERT_LINKS_FIRST}`;
+    + `Restart first: a start marks a space with nothing left to convert, and ends over any other one with the reason in its last line. ${CONVERT_LINKS_FIRST}`;
 }
 
 /**

@@ -208,10 +208,18 @@ async function main(): Promise<void> {
      * same reason and the setup route calls it once the config is written.
      *
      * AFTER the two renames, because it walks `<space>_facts` and the collections have to be under their
-     * new names first. BEFORE the services, so nothing reads links of a space that is about to be marked.
+     * new names first. BEFORE the services, so nothing reads links of a space that is about to be marked,
+     * and nothing serves a space that must not be served: this version has no way to keep links that still
+     * lie in the lists from before 5.0, so the start ends here, and its last line says which space, why and
+     * what to do.
      */
     const { dropLinkArrays } = await import('./db/drop-link-arrays.js');
-    await dropLinkArrays();
+    const { refusalToStart } = await import('./db/old-link-lists.js');
+    const refusal = refusalToStart(await dropLinkArrays());
+    if (refusal !== null) {
+      console.error(redactSecrets(`  ${YELLOW}✗ FATAL${RESET}  ${refusal}`));
+      process.exit(1);
+    }
 
     // Initialise spaces/indexes and start all background services. On a FIRST-run
     // boot this is skipped (config isn't written yet) — the setup route calls the

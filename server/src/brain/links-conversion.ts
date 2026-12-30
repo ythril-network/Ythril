@@ -5,7 +5,7 @@
  *
  * Only from the script (`npm run links:convert`, from a source checkout), because link records SYNC and the rule for synced data is
  * that it migrates lazily or on demand. The starts of 5.x and 6.x ran it for every space; from
- * 7.0 on no start does, and a start names a space that still needs it (`db/drop-link-arrays.ts`).
+ * 7.0 on no start does, and a start ends over a space that still needs it (`db/old-link-lists.ts`).
  *
  * ## Running it twice is a no-op, and that is load-bearing
  *
