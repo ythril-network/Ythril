@@ -14,6 +14,8 @@
  * - The mark of how far the pass came belongs to the entries of the space: it follows a rename, and a restore of an older backup starts the pass
  *   anew, also one that was abandoned half-way, that loaded entries without a position, that overtook the pass over the positions, or that was made
  *   while the server was back on 6.x. A space made while the server runs holds no older entry, so it waits for no pass.
+ * - The pass over the positions, which comes first, calls a space ready only when no act touched it meanwhile. Rows that a restore replaced, or that
+ *   were away for a rename when their turn came, have no position yet, and no reader finds them.
  * - The pass tells nobody: an entry keeps its version, its time of change and its position, and an open version keeps its text.
  *
  * ## Why a relay
@@ -39,7 +41,7 @@ import { assertRestoreCovers, callDataDoor, restoreAsActs, restoreModules, servi
 const skip = await mongoSkipReason();
 
 const SUITE = 'q631pass';
-const LONG = 'datespasslong', SHORT = 'datespassshort', OLD = 'datespassold', NEW = 'datespassnew';
+const LONG = 'datespasslong', SHORT = 'datespassshort', OLD = 'datespassold', NEW = 'datespassnew', HERE = 'datespasshere', THERE = 'datespassthere';
 
 /** The entries as 6.x stored them, and as the pass leaves them. */
 const ENTRIES = {
@@ -65,7 +67,7 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
 
   before(async () => {
     relay = await startDelayedWriteRelay({ host: TEST_MONGO_HOST, port: TEST_MONGO_PORT });
-    door = await openPushDoor({ suite: SUITE, mongoPort: relay.port, spaces: [LONG, SHORT, OLD].map(id => ({ id, label: id, folders: [], meta: { suppressEmbeddings: true } })) });
+    door = await openPushDoor({ suite: SUITE, mongoPort: relay.port, spaces: [LONG, SHORT, OLD, HERE].map(id => ({ id, label: id, folders: [], meta: { suppressEmbeddings: true } })) });
     dates = await import('../../server/dist/sync/stored-dates.js');
     chrono = await import('../../server/dist/brain/chrono.js');
     positions = await import('../../server/dist/sync/positions-owed.js');
@@ -282,14 +284,14 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
     });
   }
-  /** The jobs read every entry of `SHORT`, which takes no page before. */
-  async function jobsReadThem() {
-    assert.deepEqual(await pageTo(SHORT, 'early'), { code: 503, stored: false }, 'no entry was read yet');
+  /** The jobs read every entry of `space`, which takes no page before. */
+  async function jobsReadThem(space = SHORT) {
+    assert.deepEqual(await pageTo(space, 'early'), { code: 503, stored: false }, 'no entry was read yet');
     await tick();
-    const rows = await rowsOf(SHORT);
+    const rows = await rowsOf(space);
     assert.deepEqual(NAMES.filter(id => typeof rows[id]?.pos !== 'number'), [], 'entries without a position');
-    assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
-    assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
+    assert.deepEqual(await datesOf(space), datesAs(KEPT));
+    assert.deepEqual(await pageTo(space, 'page'), { code: 200, stored: true });
   }
 
   // Nobody is sent an entry without a position, and the pass does not find one either.
@@ -330,6 +332,55 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       await restoreStopsAndIsAbandoned(backup, async () => { if (whileItStands) await passEnds(); });
       if (!whileItStands) await passEnds();
       await jobsReadThem();
+    });
+  }
+
+  /** How the entries of `HERE` come to be away when the pass asks for them, and are back before it ends. */
+  const AWAY_AND_BACK = {
+    'a rename there and back': async () => {
+      const { renameSpace } = await import('../../server/dist/spaces/rename.js');
+      await renameSpace(HERE, THERE);
+      return () => renameSpace(THERE, HERE);
+    },
+    'a rename that fails and puts back what it moved': async () => {
+      const { renameSpace } = await import('../../server/dist/spaces/rename.js');
+      const store = Object.getPrototypeOf(door.coll(HERE, 'chrono')), real = store.rename;
+      const [moved, failed] = [Promise.withResolvers(), Promise.withResolvers()];
+      store.rename = async function movesAndFails(...args) {
+        const answer = await real.apply(this, args);
+        if (this.collectionName !== `${HERE}_chrono`) return answer;
+        moved.resolve();
+        await failed.promise;
+        throw new Error('scripted: the store fails after it moved the entries');
+      };
+      const refused = assert.rejects(renameSpace(HERE, THERE)).finally(() => { store.rename = real; });
+      await Promise.race([moved.promise, refused]);
+      return () => { failed.resolve(); return refused; };
+    },
+  };
+  for (const [what, takeAway] of Object.entries(AWAY_AND_BACK)) {
+    it(`a pass over the positions that ${what} overtakes does not call the space ready when it ends`, async () => {
+      await seed(HERE);
+      await withoutPositions(HERE, 'chrono');
+      await positions.owePositions(HERE, 'carry');
+      start();
+      /** The pass's own first read of a kind of record: it asks for the version alone. */
+      const readOf = part => relay.hold(c => c.find === `${HERE}_${part}` && Object.keys(c.projection ?? {}).join() === 'seq');
+      const entries = readOf('chrono');
+      const running = positions.finishPositionsOf(HERE);
+      const standsAt = held => Promise.race([held.first, running.then(() => { throw new Error('the pass ended without the read to hold'); })]);
+      const goesOn = held => { held.disarm(); held.releaseAll(); };
+      await standsAt(entries);
+      const bringBack = await takeAway();
+      assert.deepEqual(await rowsOf(HERE), {}, 'the entries are away');
+      const links = readOf('links');
+      goesOn(entries);
+      await standsAt(links);
+      await bringBack();
+      assert.deepEqual(Object.keys(await rowsOf(HERE)).sort(), [...NAMES].sort(), 'the entries are back');
+      goesOn(links);
+      assert.equal((await running).finished, false, 'the space is called ready with entries that have no position');
+      await jobsReadThem(HERE);
     });
   }
 

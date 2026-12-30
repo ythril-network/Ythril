@@ -18,7 +18,8 @@
  *   none, in whichever text it arrives or is held, and a copy that becomes the entry gives up its own. Refused, it would leave two members with two
  *   entries for good. Other content is refused there as ever, what the page itself brought counted in, and a redacted version takes its place.
  * - No content goes that is still open somewhere: one that says what the entry says goes only where its place is needed. An entry that moves on from a
- *   content that is open beside it can have one more than ten for good, and even then what is open already is not refused.
+ *   content that is open beside it can have one more than ten for good, and even then what is open already is not refused:
+ *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -59,10 +60,10 @@ describe('a chrono entry that arrives', { skip }, () => {
   const chrono = () => door.coll(S, 'chrono');
   const rows = () => chrono().find({}).sort({ _id: 1 }).toArray();
   const entry = (id, dates, extra = {}) => build.chrono(S, id, SEQ, { title: 'one title', ...dates, ...extra });
-  /** An open version of `P` as a member serves it: the id is made from the text of the row. */
-  function version(startsAt, extra = {}) {
-    const row = { ...entry('', { startsAt }), forkOf: 'P', forkAt: SEQ, ...extra };
-    return { ...row, _id: forkIdOfBody('chrono', 'P', row) };
+  /** An open version of `of` as a member serves it: the id is made from the text of the row. */
+  function version(startsAt, extra = {}, of = 'P') {
+    const row = { ...entry('', { startsAt }), forkOf: of, forkAt: SEQ, ...extra };
+    return { ...row, _id: forkIdOfBody('chrono', of, row) };
   }
   async function page(...docs) {
     const { code, body } = await door.push('/batch-upsert', { chrono: docs }, { spaceId: S });
@@ -146,7 +147,7 @@ describe('a chrono entry that arrives', { skip }, () => {
   const saysOf = ({ startsAt }) => Object.keys(BEFORE_7).find(day => BEFORE_7[day] === startsAt) ?? startsAt;
   const copy = (startsAt) => entry('P', { startsAt });
   const OTHER = '2026-12-31', NEW = '2027-01-01';
-  const other = (i, startsAt = OTHER) => version(startsAt, { title: `title ${i}` });
+  const other = (i, startsAt = OTHER, of = 'P') => version(startsAt, { title: `title ${i}` }, of);
   /** `P` with `others` open versions, each of another content, and beside them `open`. */
   async function withOpen(others, startsAt, ...open) {
     await stored(copy(startsAt));
@@ -219,6 +220,24 @@ describe('a chrono entry that arrives', { skip }, () => {
     assert.equal((await page(other(0, '31 Dec 2026'))).forkDepthRefused, 0);
     assert.equal((await open()).length, all.length);
     assert.equal((await page(version('2027-01-02'))).forkDepthRefused, 1);
+  });
+
+  it('a copy that becomes the entry and is open already is not refused where one content more than ten is open', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(maxOpenVersions, loses, version(BEFORE_7[wins]));
+    assert.equal((await page(copy(wins))).forkDepthRefused, 0);
+    assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
+    assert.deepEqual(await open(), beside(maxOpenVersions, loses));
+  });
+
+  it('a page that brings a second text of all that is open beside two entries leaves each content open once', async () => {
+    const both = ['P', 'Q'], titles = Array.from({ length: maxOpenVersions + 1 }, (_, i) => i);
+    const everyOne = startsAt => both.flatMap(of => titles.map(i => other(i, startsAt, of)));
+    for (const id of both) await stored(entry(id, { startsAt: '2026-12-24' }));
+    for (const v of everyOne(OTHER)) await stored({ ...v, seq: SEQ + 1 });
+    const says = v => `${v.forkOf} ${v.title}`;
+    assert.equal((await page(...everyOne('31 Dec 2026'))).forkDepthRefused, 0);
+    assert.deepEqual((await rows()).filter(r => r.forkOf !== undefined).map(says).sort(), everyOne(OTHER).map(says).sort());
   });
 
   it('a page with very many texts of one content leaves that content open once', async () => {
