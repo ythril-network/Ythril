@@ -1,6 +1,6 @@
 /**
  * One INSTANCE of a mesh, as a child process: its own config, its own harness database, its own copy of the server's singletons.
- * `a-fork-resolved-elsewhere-is-decided-here-mesh-db.test.js` starts three and carries rows between them.
+ * A test starts as many as it needs through `_mesh-members.mjs` and carries rows between them.
  *
  * ## Why a child process
  *
@@ -46,6 +46,20 @@ const ops = {
   has: async ({ family, id }) => (await door.coll(SPACE, family).countDocuments({ _id: id })) > 0,
   row: async ({ family, id }) => door.coll(SPACE, family).findOne({ _id: id }),
   root: async () => { const m = await computeMerkleRoot(SPACE); return m.root ?? m.hash ?? m; },
+  rows: async ({ family }) => door.coll(SPACE, family).find({}).sort({ _id: 1 }).toArray(),
+  counter: async ({ seq }) => { await door.setCounter(SPACE, seq); return true; },
+  /** A local change of an entry's title, through the writer every door uses. */
+  edit: async ({ id, title }) => (await (await import('../../server/dist/brain/chrono.js')).updateChrono(SPACE, id, { title }))?.seq,
+  /** Store `row` as a build before 7.0 would: as it is, under a position of its own. */
+  storedBy6: async ({ family, row }) => {
+    const { withLandingStamp, arrivalRow } = await import('../../server/dist/sync/record-position-stream.js');
+    await withLandingStamp(SPACE, [arrivalRow(row.seq)], ([patch]) => door.coll(SPACE, family).replaceOne({ _id: row._id }, { ...row, ...patch }, { upsert: true }), 'test.stored-by-6');
+    return true;
+  },
+  /** The start of the server, as far as the dates it holds are concerned: no space is read until its pass has ended (Q-631). */
+  startOfDates: async () => { (await import('../../server/dist/sync/stored-dates.js')).holdStoredDatesUntilRead(); return true; },
+  /** Go on with the pass over the stored dates for at most `rows` entries: `{ finished, changed }`. */
+  readDates: async ({ rows }) => (await import('../../server/dist/sync/stored-dates.js')).finishStoredDatesOf(SPACE, { rows }),
 };
 
 const rl = readline.createInterface({ input: process.stdin });
