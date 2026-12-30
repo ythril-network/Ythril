@@ -20,8 +20,9 @@
  *     rule. A refused document is `rejected` on its own, never planned and never bumped over.
  *  2. **Plan** each family against what is stored (`planArrivals`, pure): one tombstone read for the page, one
  *     stored read per family, and fork reads only for facts that may fork. The door is told to the planner for its
- *     one stated difference (a chrono type outside the vocabulary is dropped on push only). A page that sets copies of chrono entries aside, or brings
- *     open versions of them, waits for its turn first and is planned in it (`sync/repeated-versions.ts`); one that waits too long has written nothing.
+ *     one stated difference (a chrono type outside the vocabulary is dropped on push only). A page that sets copies of chrono entries aside, brings open
+ *     versions of them or replaces one at its version waits for its turn first and is planned in it (`sync/repeated-versions.ts`); one that waits too
+ *     long has written nothing.
  *  3. **Write** the winners through `writeArrivals`. A winner whose write fails (a unique-index duplicate, a store
  *     refusal) is replaced by the version the page accepted before it, so the outcome stays the sequential one. A
  *     winner the write found DIVERGED from a same-seq copy stored meanwhile is planned again and forks (`Q-232`).
@@ -186,7 +187,7 @@ export async function acceptArrivingPage(
       const readTombstones = () => readPageTombstones(spaceId, REPLICATED_FAMILIES
         .filter(f => TOMBSTONE_TYPE_OF[f.collection] !== undefined).flatMap(f => sound[f.payloadKey].flatMap(s => (s.doc.forkOf === undefined ? [s.doc._id] : [s.doc._id, s.doc.forkOf]))));
       let tombstones = await readTombstones();
-      const allowedTypes = door === 'push' ? getAllowedChronoTypes(getConfig().spaces.find(sp => sp.id === spaceId)?.meta) : undefined;
+      const allowedTypes = () => (door === 'push' ? getAllowedChronoTypes(getConfig().spaces.find(sp => sp.id === spaceId)?.meta) : undefined);
       // A family's plan, made once: chrono and edges are planned ahead of every write (below), and the loop reuses what still holds.
       const plans = new Map<PayloadKey, Promise<{ stored: Map<string, StoredCopy>; plan: ArrivalPlan<Arrived> }>>();
       const planOf = (key: PayloadKey, collection: ReplicatedFamily['collection']) => {
@@ -201,7 +202,7 @@ export async function acceptArrivingPage(
           const hashOf = bodyHashesOf(kind);
           const plan = planArrivals(docs, {
             kind, door, stored, deliveredBy, tombstones: (tombType === undefined ? undefined : tombstones.get(tombType)) ?? new Map(), hashOf,
-            ...(kind === 'chrono' ? { allowedTypes } : {}),
+            ...(kind === 'chrono' ? { allowedTypes: allowedTypes() } : {}),
             ...await forkContextOf(spaceId, kind, docs, stored, hashOf),
           });
           return { stored, plan };
@@ -209,12 +210,16 @@ export async function acceptArrivingPage(
         plans.set(key, planned);
         return planned;
       };
-      // Whether a page sets a copy of a chrono entry aside is known by its plan. It then waits for its turn, and what it writes is planned after the wait: entries
-      // are settled, changed and deleted meanwhile (Q-631).
-      if (sound.chrono.length > 0 && entriesTouched(sound.chrono.map(s => s.doc), (await planOf('chrono', 'chrono')).plan.verdicts).length > 0) {
-        await takeTurn();
-        plans.clear();
-        tombstones = await readTombstones();
+      // Whether a page sets a copy of a chrono entry aside, or replaces an entry at the version it has, is known by its plan. It then waits for its turn, and
+      // everything it rests on is asked again after the wait: entries are settled, changed and deleted meanwhile, and the space itself can change (Q-631).
+      if (sound.chrono.length > 0) {
+        const { plan } = await planOf('chrono', 'chrono');
+        if (plan.swaps.length > 0 || entriesTouched(sound.chrono.map(s => s.doc), plan.verdicts).length > 0) {
+          await takeTurn();
+          await assertPositionsReady(spaceId);
+          plans.clear();
+          tombstones = await readTombstones();
+        }
       }
       // A page that carries or plans a fork edge waits for a space whose identity index still counts fork rows: asked AFTER planning and BEFORE any write of the page
       // (design 5.4), so the held page leaves nothing half landed, and the sender keeps its copy and offers the page again.
