@@ -17,9 +17,12 @@ const READING_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
 /** The first status that is no success. */
 const REDIRECTS = 300;
 
-/** Mounted at `/api`, so the path begins behind it. */
+/** Every path of the API but the sync doors. In any case, as Express matches its routes. */
+const TOLD_PATHS = /^\/api\/(?!sync\/)/i;
+
+/** Mounted without a path, as the app's other middlewares are: a name that is mounted at a path is a router (`scripts/surface-matrix-audit.mjs`). */
 export function sayRoomLeft(req: express.Request, res: express.Response, next: express.NextFunction): void {
-  if (READING_METHODS.has(req.method) || req.path.startsWith('/sync/')) { next(); return; }
+  if (READING_METHODS.has(req.method) || !TOLD_PATHS.test(req.path)) { next(); return; }
   collectRoomNotes((notes) => {
     // Whose token it is stands on the request once its route has checked it, so it is asked when the answer goes out.
     decorateJsonAnswer(res, 'storage-warning', (status, body) => (

@@ -9,6 +9,7 @@
  *  - **Answer:** `collectRoomNotes` hands a request the sentences of its own writes and of nobody else's, one for a limit however many writes it made, and
  *    only for a limit on what the write makes bigger. The last part of an upload is told too, although room was asked for with the first. It rests on a
  *    figure of at most five minutes: a space that was emptied is not called nearly full. A burst of saves costs one measurement.
+ *    On REST it goes on the writes of the API, and on nothing that is sent to a member or to MCP, whose tools say it themselves.
  *  - **Metrics:** the used share of each space that has a limit, from the figure that is kept, and the refused writes by the limit they met. A scrape
  *    waits for nothing; a figure older than an hour is renewed behind it, or a space nobody writes to would show for ever what it once held.
  *  - **Trial:** a write that is only tried (a dry run) is answered as the write would be, and neither logged, counted nor told.
@@ -167,6 +168,29 @@ describe('a space that fills up', () => {
       assert.deepEqual(await call(answered({ isError: true })), answered({ isError: true }));
       holds('tool', 0.5);
       assert.deepEqual(await call(answered()), answered());
+    });
+
+    it('is put on what a write of the API is answered, however its path is written, and on nothing a member or MCP is answered', async () => {
+      const { sayRoomLeft } = await importOrFail('server/dist/api/say-room-left.js', 'what puts the room that is left on an answer');
+      const { noteRoom } = await importOrFail('server/dist/quota/room-notes.js', 'what a request learns of the room that is left');
+      const answerTo = (method, path, authToken) => {
+        const sent = [];
+        const res = { statusCode: 200, json: (body) => sent.push(body) };
+        sayRoomLeft({ method, path, authToken }, res, () => { noteRoom('limit', 'nearly full'); res.json({ id: 'a' }); });
+        return sent;
+      };
+      const plain = { id: 'a' };
+      const told = { ...plain, storageWarning: true, storageWarningText: 'nearly full' };
+      for (const [method, path, answer, token] of [
+        ['POST', '/api/brain/spaces/tool/facts', told],
+        ['POST', '/api/conflicts/a/resolve', told],
+        ['DELETE', '/API/files/tool', told],
+        ['POST', '/api/files/tool', plain, { peerInstanceId: 'another-member' }],
+        ['GET', '/api/spaces', plain],
+        ['POST', '/api/sync/facts', plain],
+        ['POST', '/API/Sync/facts', plain],
+        ['POST', '/mcp', plain],
+      ]) assert.deepEqual(answerTo(method, path, token), [answer], `${method} ${path}`);
     });
 
     it('names only a limit on what the write makes bigger', async () => {
