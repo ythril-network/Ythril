@@ -41,6 +41,7 @@ import { forgetMerkleLeaves } from '../brain/merkle.js';
 import { forgetSpaceShape } from '../brain/space-shape.js';
 import { forgetRdfMemoryOf } from '../rdf/forget-space.js';
 import { forgetHeld } from './schema-stamp.js';
+import { forgetSentOf } from '../sync/sent-unconfirmed.js';
 import { forgetEraMemo } from './unitless-unit.js';
 import { keepVariationSnapshots } from './schema-snapshot-store.js';
 import { cancelEveryJobOfSpace } from '../files/media/job-queue.js';
@@ -808,6 +809,8 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
   forgetSpaceShape(spaceId);
   forgetSpaceIndexWarnings(spaceId);
   forgetHeld(spaceId);
+  // What was sent of its files and not confirmed: a space created later under the id has files of its own.
+  forgetSentOf(spaceId);
   forgetRdfMemoryOf(spaceId);
   // What the era read of the space's snapshots (the quantity marks of each held fingerprint): a space created later under the id starts without them.
   forgetEraMemo(spaceId);

@@ -145,6 +145,7 @@ import {
   type MoveMarker, type PrunableRow, type StoredFileTombstone,
 } from './tombstone-store.js';
 import { issuedHereStamp } from '../sync/issued-here.js';
+import { forgetSentOf } from '../sync/sent-unconfirmed.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isActRefusal, SpaceNotWritableError } from '../spaces/space-write-gate.js';
 import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
 import {
@@ -372,16 +373,23 @@ export async function forgetFileTombstonesOf(spaceId: string, opts: { except?: s
   // The wipe that empties the space passes its own entry: the check still runs, so any OTHER act standing for the space refuses it.
   assertSpaceTakesWrites(spaceId, 'files', opts);
   await publishLock.run(spaceId, () => withinWriteBound(async () => {
-    bumpWipeGeneration(spaceId);
+    markFilesGone(spaceId);
     await tombstonesOf(spaceId).deleteMany({});
   }));
+}
+
+/** The space's files are gone, by a wipe or a restore: what was judged or sent of them before says nothing of the ones that come after. */
+function markFilesGone(spaceId: string): void {
+  bumpWipeGeneration(spaceId);
+  // What was sent and not confirmed.
+  forgetSentOf(spaceId);
 }
 
 /**
  * The space's file tombstones are dropped with everything it holds, by a restore (`db/restore-act.ts`): a deletion judged before it is refused after it, as
  * after a wipe. No lock is taken: the restore has drained the space's writes, and every new one is refused until it ends.
  */
-export const markFileTombstonesDropped = (spaceId: string): void => bumpWipeGeneration(spaceId);
+export const markFileTombstonesDropped = (spaceId: string): void => markFilesGone(spaceId);
 
 /** One publisher per space at a time, from its read of a path's rows to its last write ({@link publishOnePerPath}). */
 const publishLock = keyedLock();
