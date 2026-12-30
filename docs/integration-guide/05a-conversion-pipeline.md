@@ -220,7 +220,7 @@ How much a document holds is known only once it is read. When a [storage limit](
 
 **A document that is processed again keeps what was made of it until the new result is stored**, as long as its bytes are the same. The new passages take the place of the old ones in one step, so a search always finds the document. A run that finds no room, that cannot read the document this time, that gets no vector for any passage, or that cannot store its result takes no passage, converted text or image away. While the embedder is unavailable the job waits, and it runs again once the embedder answers. What was made of other bytes is removed before the run begins, and so are passages stored before 6.5.0, which do not say what bytes they came from.
 
-Setting `CONVERSION_SIDECAR_URL=""` only disables the **sidecar-backed** formats: in-process formats (HTML/Markdown/plain text) still convert, but PDF/DOCX/EPUB uploads then fail with `conversionError: sidecar_down` (`embeddingStatus: failed`). There is no global "text bypass" — to skip conversion for a specific upload, send it with `inputFormat=text`.
+Setting `CONVERSION_SIDECAR_URL=""` only disables the **sidecar-backed** formats: in-process formats (HTML/Markdown/plain text) still convert, but PDF/DOCX/EPUB uploads then fail with `conversionError: sidecar_down` (`embeddingStatus: failed`). There is no global "text bypass" — to skip conversion for a specific upload, send it as a JSON body with `inputFormat: "text"`.
 
 #### Page-render sidecar (`doc-render`)
 

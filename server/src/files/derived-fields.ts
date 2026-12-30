@@ -178,8 +178,8 @@ export function stripDerivedStages(): object[] {
   ];
 }
 
-/** The local fields a file's own row loses when its bytes are replaced: what the old bytes made it match by. */
-const REPLACED = [...Object.keys(UNSET_VECTOR), 'matchedText', 'excerpt'];
+/** The local fields a file's own row loses when its bytes are replaced: what the old bytes made it match by, and what was said of their processing. */
+const REPLACED = [...Object.keys(UNSET_VECTOR), 'matchedText', 'excerpt', ...Object.keys(NO_PROCESSING_STATE)];
 
 /**
  * Who is writing the new bytes, which decides whether the machine-made description goes with the local fields.
@@ -199,10 +199,11 @@ export type ReplacedBytesWriter = 'authored' | 'arrival';
  * What it prevents: a file rewritten with other text kept the old excerpt, vector and `matchedText` on its own row, and a derived
  * description that the new run could never replace ({@link setDerivedDescriptionIfUnset} writes only where none is stored), so recall
  * kept finding the file by the words it no longer holds — for good when the door skips the new bytes and no run follows. The chunk and
- * caption rows are a run's to clear; this is the parent row's half.
+ * caption rows are a run's to clear; this is the parent row's half. And a write that ended here, before the dispatcher said anything of the
+ * new bytes, left `complete` beside their hash, so the same upload sent again was taken for one that is done with.
  *
- * What stays: `sha256` (the caller's stage after these sets the new one), the processing state (the dispatcher writes it), and a
- * description a person wrote (no `descriptionSource`). A row with no stored hash counts as replaced: unknown bytes are processed. Put
+ * What stays: `sha256` (the caller's stage after these sets the new one) and a description a person wrote (no `descriptionSource`). The
+ * dispatcher writes the new processing state. A row with no stored hash counts as replaced: unknown bytes are processed. Put
  * these stages BEFORE the stage that sets the new hash, and queue the row's re-embed after the write, so it is re-embedded from what
  * remains. Same bytes keep everything.
  */
