@@ -71,7 +71,8 @@
  *
  * A tombstone has no seq, so paging, acknowledgement and pruning key on a LOCAL position, `positionAt`: the publish time of
  * an own tombstone, the RECEIVE time of a relayed one ({@link fileTombstonePosition} is the one reading of it). A row stored
- * before positions existed gets one first ({@link positionLegacyFileTombstones}), and is neither sent nor pruned until then. A relayed tombstone keyed by its sender's `deletedAt` was pruned
+ * before positions existed gets one first ({@link positionLegacyFileTombstones}), at the latest when a page of deletions is read from the start, and is neither
+ * sent nor pruned until then. A relayed tombstone keyed by its sender's `deletedAt` was pruned
  * before it was ever served when that was old, and a far-future one sat above every acknowledgement for ever.
  *
  * **A position is never handed out while an earlier one is uncommitted** (Q-346): a stamp is taken from this instance's
@@ -120,7 +121,7 @@ import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { startInBackground, untilBackgroundSettled } from '../util/background-work.js';
 import { inChunks } from '../util/chunks.js';
-import { encodeIsoCursor, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
+import { beginsAtTheStart, encodeIsoCursor, ISO_READ_START, type IsoPosition } from '../util/seq-keyset.js';
 import {
   createPositionStream, withPositionHeld as holdPositionOn, settledPositionCap as capOf, nextUnheldPosition, lowestOpenPosition,
   oldestPositionHoldSeconds, readPositionClock, type PositionStream,
@@ -211,14 +212,14 @@ const PLACED_AT_ONE_POSITION = 10_000;
  * `deletedAt` was its position, but a relayed one carried the SENDER's clock, which is exactly what a local position must
  * never hold — and now sorts above every acknowledgement recorded so far, so the one thing it can cost is that a row is kept
  * until its next acknowledgement, never pruned unsent. Idempotent, and one read of the collection when there is nothing to do, so the start
- * runs it for every space, and so does every prune: the start passes a space over when this clock is not read in time, and a restore can bring
- * such rows back. A row with no `deletedAt` to carry is left alone.
+ * runs it for every space, and so do every prune and every transfer of deletions that begins: the start passes a space over when this clock is not
+ * read in time, and a restore can bring such rows back. A row with no `deletedAt` to carry is left alone.
  *
  * In slices ({@link PLACED_AT_ONE_POSITION}), each at a position of its own. An acknowledgement goes past a position only once every row at it was sent, so
  * more rows at one position than an exchange sends could never be acknowledged, and nothing after them either.
  *
- * Until it has run, a page read does not see such a row (it reads `positionAt`); the push then sends fewer and
- * acknowledges only what it sent. No prune removes a row without a place, so the gap is a delay and never a loss.
+ * Until it has run, a page read does not see such a row (it reads `positionAt`). A member that was not told of a deletion offers its copy of the file as a
+ * new one, so a transfer places first and reads then ({@link publishedRows}). No prune removes a row without a place.
  */
 export async function positionLegacyFileTombstones(spaceId: string): Promise<number> {
   // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
@@ -952,7 +953,8 @@ export const FILE_TOMBSTONE_PAGE = 500;
  * - `since` is the older, instant-only question (`positionAt > since`), kept for a client that still sends it.
  * - `limit` bounds the answer; the rows of the answer carry their position, which a page's own cursor is built from.
  *
- * Reads `positionAt`, which {@link positionLegacyFileTombstones} gives every row stored before positions existed. A deletion whose file was created
+ * Reads `positionAt`, which every row stored before positions existed gets here when the read begins at the start ({@link positionLegacyFileTombstones}).
+ * With a clock that is not read, such a read fails (`PositionsSeedUnavailable`) and leaves no deletion out unsaid. A deletion whose file was created
  * again here is left out ({@link withoutReplaced}).
  */
 export async function publishedFileTombstones(
@@ -995,11 +997,13 @@ async function withoutReplaced(spaceId: string, rows: PositionedFileTombstone[])
 async function publishedRows(
   spaceId: string, { after, since, limit }: { after?: IsoPosition; since?: string; limit?: number },
 ): Promise<PositionedFileTombstone[]> {
+  const from = after ?? { at: since ?? '' };
+  // Before the cap, which would end the page below what is placed now. Not on the pages behind the first: the lookup reads the whole collection.
+  if (beginsAtTheStart(from)) await positionLegacyFileTombstones(spaceId);
   // Below the cap, whichever way the read starts (a cursor, or the older `since`): an open position hold stops the page
   // short of its stamp, so nothing it hands out can be acknowledged above a row that has not landed.
   const cap = await settledPositionCap(spaceId);
-  return ask<PositionedFileTombstone>(spaceId,
-    FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: after ?? { at: since ?? '' }, cap, limit }), { ...WIRE, positionAt: 1 });
+  return ask<PositionedFileTombstone>(spaceId, FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: from, cap, limit }), { ...WIRE, positionAt: 1 });
 }
 
 /**
