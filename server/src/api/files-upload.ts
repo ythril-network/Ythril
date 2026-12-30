@@ -34,6 +34,7 @@ import { assertDestinationReachable, isPathBlocked } from '../files/destination.
 import { QuotaError, invalidateUsageCache } from '../quota/quota.js';
 import { notePushedFile } from '../sync/waits-for-room.js';
 import type { CompleteUpload } from '../files/upload-room.js';
+import type { Growth } from '../quota/room-ledger.js';
 import { withHeldRoom, withRoom } from '../quota/space-room.js';
 import { fileGrowth } from '../files/file-growth.js';
 import { storeFile, recordStoredFile, peerBytesShadowed, type StoreFileMeta } from '../files/store-file.js';
@@ -164,12 +165,18 @@ async function answeredPeerCopy(
 }
 
 /**
- * Will a peer's upload in parts become a conflict copy, which takes the place of nothing? As far as its first part can tell: the last one decides over what
- * stands at the path then ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours.
+ * What a peer's upload in parts brings when it becomes a conflict copy, which takes the place of nothing: the whole file, or nothing when that very version
+ * lies here already. `undefined` when it does not land beside ours. As far as its first part can tell: the last one decides over what stands at the path then
+ * ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
  */
-async function landsBesideOurs(spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }): Promise<boolean> {
-  const { action, sameBytes } = await decidePeerCopy(spaceId, fileKeyOf(spaceId, filePath).key, sha256 ?? '', from.instanceId);
-  return action === 'conflict-copy' && !sameBytes;
+async function growthBesideOurs(
+  spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,
+): Promise<Growth | undefined> {
+  const { key } = fileKeyOf(spaceId, filePath);
+  const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256 ?? '', from.instanceId);
+  if (action !== 'conflict-copy' || sameBytes) return undefined;
+  const isKept = sha256 !== undefined && await keptCopyOf(spaceId, key, sha256, from.instanceId, size) !== undefined;
+  return { files: isKept ? 0 : size };
 }
 
 /** The network a pushing peer says its upload goes over (`?networkId=`), or undefined: a claim, which the conflict writer checks. */
@@ -291,8 +298,8 @@ export function registerUploadRoute(router: Router): void {
           // (below): the blocker may appear between the two.
           if (firstChunk) await assertDestinationReachable(targetSpace, filePath);
           const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total, {
-            growth: async () => (arrivedFrom && await landsBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom)
-              ? { files: range.total } : fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {})),
+            growth: async () => (arrivedFrom && await growthBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom, range.total))
+              ?? fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {}),
             hasLeft: () => req.socket.destroyed,
           });
 

@@ -11,11 +11,12 @@
  *
  * - A page or a file that does not fit is not stored, in part or whole. Its mark stays, the cycle is `partial`, no failure is counted, and the log names the
  *   space. Once there is room the next cycle brings it.
- * - Deletions arrive all the same, and the network's other spaces are exchanged as ever, a full re-read of one of them included.
+ * - Deletions arrive all the same, those of files too, and what waited for their room follows. The network's other spaces are exchanged as ever, a full
+ *   re-read of one of them included.
  * - A member that answers `507 storage_exceeded` is waited for, for a file too: after one only files of at most half its size are sent in that cycle, so a
  *   large file costs no more than twice its bytes and keeps no small one back.
  * - A member that sends a page is told that there is no room, and never how much is stored here. A page of records that are as long as those they replace
- *   is taken by a full space, or a member that corrects a record would be held for ever.
+ *   is taken by a full space, or a member that corrects a record would be held for ever. One that is refused holds up no other page of the space.
  * - A full member says so beside its Merkle root, for a page it refused as for one it did not fetch, and a difference with it is no possible loss.
  * - The cycle lists the space with the side that is full, or with both, and names the families that wait, the repair read of the file records among them. Its
  *   event names the space once and is not raised again in each cycle in which nothing else is new.
@@ -31,7 +32,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
-import { build, ADMIN_TOKEN } from './_push-door.mjs';
+import { build, peerToken, ADMIN_TOKEN } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { clearPositionMarks, positionedTombstone, readMark, seedRows } from './_b81b-positions.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
@@ -141,6 +142,40 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.ok(door.localFileExists(FULL, 'film.bin'));
     });
 
+    it('a deletion of a file is taken, fetched or sent, and the file that waited for its room follows', async () => {
+      const { measureSpaceFigure } = await import('../../server/dist/spaces/space-figure.js');
+      const { storedWithoutAsking } = await import('../../server/dist/quota/space-room.js');
+      const large = Buffer.alloc(64 * 1024, 'a'), next = Buffer.alloc(32 * 1024, 'b');
+      const deletionOf = (spaceId, file) => ({ _id: `ft-${file}`, spaceId, path: file, deletedAt: new Date().toISOString(), issuer: PEER, rowSeq: 4 });
+      const ways = {
+        fetched: async (file) => {
+          const deletion = deletionOf(door.peerSide(FULL), file);
+          await door.seedPeerFileTombstones(FULL, [{ ...deletion, positionAt: deletion.deletedAt }]);
+        },
+        sent: async (file) => {
+          const answer = await door.push('/file-tombstones', { spaceId: FULL, tombstones: [deletionOf(FULL, file)] }, { spaceId: FULL, networkId: door.NET, token: peerToken(PEER) });
+          assert.deepEqual([answer.code, answer.body?.applied], [200, 1], `a deletion was refused: ${JSON.stringify(answer.body)}`);
+        },
+      };
+      for (const [way, deletion] of Object.entries(ways)) {
+        const gone = `gone-${way}.bin`, waits = `waits-${way}.bin`;
+        const areHere = () => [gone, waits].map(file => door.localFileExists(FULL, file));
+        door.writeLocalFile(FULL, gone, large);
+        await door.coll(FULL, 'files').insertOne(build.filemeta(FULL, gone, 3, { author: PEER_AUTHOR, sizeBytes: large.length }));
+        const { files, brain } = await measureSpaceFigure(FULL);
+        limit((files + brain + 8 * 1024) / GiB);
+        storedWithoutAsking(FULL);   // the large file passed no door, so a figure from before it is not to decide
+        door.seedPeerFile(FULL, waits, next);
+        assertCounted(await cycle(), WAITED);
+        assert.deepEqual(areHere(), [true, false], `fixture: ${way}`);
+
+        await deletion(gone);
+        // The figure is measured again behind the first refusal, so the file comes a cycle or two after the deletion.
+        for (let n = 0; n < 3 && !door.localFileExists(FULL, waits); n++) await cycle();
+        assert.deepEqual(areHere(), [false, true], way);
+      }
+    });
+
     it('a page a member sends is answered 507 and taken once there is room, and a deletion it sends is applied', async () => {
       // Written by the member that sends: it may delete nothing of another author.
       assert.equal((await send({ facts: [build.fact(FULL, 'doomed', 3)] })).code, 200);
@@ -172,6 +207,32 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       limit();
       assert.equal((await send(longer)).code, 200);
       assert.equal(await says(), 'said at greater length');
+    });
+
+    /** Another text of the chrono entry that stands here at version 3. One of the two is set aside, so one more record is stored. */
+    const otherText = (description = '') => ({ chrono: [build.chrono(FULL, 'told-twice', 3, { title: 'told otherwise', description })] });
+    const chronoRows = () => door.coll(FULL, 'chrono').countDocuments({});
+
+    it('a page that sets a copy of a chrono entry aside and finds no room stores nothing, and gives its turn to the next page', async () => {
+      assert.equal((await send({ chrono: [build.chrono(FULL, 'told-twice', 3)] })).code, 200);
+      limit(ONE_BYTE);
+      assert.equal((await send(otherText())).code, 507);
+      assert.equal(await chronoRows(), 1, 'a copy was set aside for which there was no room');
+      limit();
+      // A page that waits for its turn in vain is refused with another answer.
+      const next = await send(otherText());
+      assert.equal(next.code, 200, `the page that was refused kept its turn: ${JSON.stringify(next.body)}`);
+      assert.equal(await chronoRows(), 2);
+    });
+
+    it('a page that is planned again in its turn asks for its room once', async () => {
+      const long = 64 * 1024;
+      assert.equal((await send({ chrono: [build.chrono(FULL, 'told-twice', 3)] })).code, 200);
+      // An entry holds its text twice, as it was sent and as a search reads it: this is room for one such page and a half.
+      limit(3 * long / GiB);
+      const answer = await send(otherText('x'.repeat(long)));
+      assert.equal(answer.code, 200, `room for one and a half pages is not enough for one: ${JSON.stringify(answer.body)}`);
+      assert.equal(await chronoRows(), 2);
     });
 
     it('it says so beside its root for as long as something waits', async () => {

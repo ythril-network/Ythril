@@ -13,8 +13,8 @@
  *  - Whoever drops ranges that do not fit together drops those it saw, and none that was answered as staged later.
  *  - The wait ends before the sender gives up its own (ten minutes, `sync/file-push.ts`), with an answer that says to send the range again.
  *  - Few wait at a time, because each holds the bytes of its range in memory: whoever comes after them gets that answer at once.
- *  - Ranges that could not be removed keep their room until somebody has removed them, and a file keeps its own between its ranges and its place, where no
- *    measurement finds it.
+ *  - Ranges that could not be removed keep their room until somebody has removed them, also those of a finished file, which is refused then. A file keeps its
+ *    own room between its ranges and its place, where no measurement finds it.
  *  - A range whose sender left while it waited is not stored: it would begin a new upload, whose room is promised for an hour to nobody.
  *  - A limit that is set while an upload goes on is asked for the rest of it, and until that is known the upload keeps the room it had.
  *  - What a save is told of the space and of the instance is waited for at one moment, not one after the other.
@@ -71,6 +71,12 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
     const target = path.join(up.treeOf(S), name);
     try { await up.chunks.assembleChunks(S, name, TOTAL, target, undefined, last.room); } finally { last.room.end(); }
     return fs.readFileSync(target);
+  };
+  /** Do `work` while the folder at `folder` cannot be removed. */
+  const withoutRemovalOf = async (folder, work) => {
+    const real = fsp.rm;
+    fsp.rm = async (at, ...rest) => { if (String(at) === folder) throw Object.assign(new Error('EACCES: permission denied, rm'), { code: 'EACCES' }); return real.call(fsp, at, ...rest); };
+    try { return await work(); } finally { fsp.rm = real; }
   };
 
   it('a range of another sender waits while the file is put together, and the file is the first sender\'s', async () => {
@@ -158,12 +164,30 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
     const save = () => up.room.withRoom(space, { files: TOTAL + PART }, async () => {});
     await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
 
-    const folder = up.folderOf(space, name, TOTAL), real = fsp.rm;
-    fsp.rm = async (at, ...rest) => { if (String(at) === folder) throw Object.assign(new Error('EACCES: permission denied, rm'), { code: 'EACCES' }); return real.call(fsp, at, ...rest); };
+    const folder = up.folderOf(space, name, TOTAL);
     await logLinesDuring(async () => {
-      try { await up.chunks.discardStagedChunks(space, name, TOTAL).catch(() => {}); } finally { fsp.rm = real; }
+      await withoutRemovalOf(folder, () => up.chunks.discardStagedChunks(space, name, TOTAL));
       assert.equal(filesBelow(folder).length, 1, 'the range was to stay');
       await assert.rejects(save(), { name: 'QuotaError' }, 'the room of an upload that still stands was given to a save');
+      ageUploads(up.stagingOf(space), 120 * MINUTE);
+      await save();
+    });
+    assert.deepEqual(filesBelow(folder), []);
+  });
+
+  it('a finished file whose ranges cannot be removed is refused, and they count until a cleaning takes them', async () => {
+    const space = 'refused', name = 'stays.bin';
+    up.addSpace(space, 2 * TOTAL);
+    const save = () => up.room.withRoom(space, { files: TOTAL + 1 }, async () => {});
+    await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+    const last = await up.chunks.storeChunk(space, name, SECOND, PART, TOTAL);
+    const folder = up.folderOf(space, name, TOTAL);
+    await logLinesDuring(async () => {
+      await withoutRemovalOf(folder, () => assert.rejects(
+        up.chunks.stageAssembledChunks(space, name, TOTAL, path.join(up.treeOf(space), name), undefined, last.room), { code: 'EACCES' }));
+      last.room.end();
+      assert.equal(filesBelow(folder).length, 2, 'the ranges were to stay');
+      await assert.rejects(save(), { name: 'QuotaError' }, 'the bytes that still stand count for nobody');
       ageUploads(up.stagingOf(space), 120 * MINUTE);
       await save();
     });

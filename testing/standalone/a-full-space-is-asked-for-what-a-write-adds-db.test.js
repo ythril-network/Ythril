@@ -10,9 +10,10 @@
  *   neither record had; a replaced schema leaves its backup in the space; a copy of a file moves into a full space; a schema comes with an RDF import.
  *   Each is refused with the one answer of a full space, and what was there stays as it was.
  * - **What a member sends is asked for as what it becomes.** Its version of a file we changed too is stored beside ours, so it needs room of its own; its
- *   next version of a file we did not change takes the place of the one before it. Stored in either way, it waits for room no more.
- * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too, and a part of a sender that has
- *   left begins none.
+ *   next version of a file we did not change takes the place of the one before it. Stored in either way, it waits for room no more. A version that was kept
+ *   beside ours before is not stored again, so it asks for nothing.
+ * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too, one that ends without a file
+ *   gives it back at once, and a part of a sender that has left begins none.
  *
  * Every case first shows that the same space refuses a save (`isFull`), so none passes in a server without limits. The other half, what a limit may never
  * stop and what is refused as a whole, is `a-full-space-takes-what-makes-room-and-refuses-the-rest-whole-db`.
@@ -21,7 +22,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import diagnostics from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +39,7 @@ const MiB = 1024 * KiB;
 const types = (n) => ({ entity: Object.fromEntries(Array.from({ length: n }, (_, i) => [`Type${i}`, { propertySchemas: { [`madeOf${i}`]: { type: 'string' } } }])) });
 
 const SPACES = {
-  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, quits: {}, backed: {},
+  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, kept: {}, ended: {}, quits: {}, backed: {},
   quiet: { suppressEmbeddings: false, typeSchemas: { fact: { quiet: { suppressEmbeddings: true } } } },
   loaded: rdfMeta('loaded', { validationMode: 'off' }),
 };
@@ -212,6 +213,75 @@ describe('a full space is asked for what a write adds (real routes, real MongoDB
       const answer = await sendIt(file);
       assert.deepEqual([answer.status, typeof answer.body?.conflict?.path], [200, 'string'], `fixture: theirs was not stored beside ours: ${way}: ${answer.text}`);
       assert.equal(waitsHere('beside'), false, `the space still says that something waits for room, so a real difference to the member is told to nobody: ${way}`);
+    }
+  });
+
+  it('a member\'s version that is kept beside ours already asks for no room when it is sent again, and another version of the file does', async () => {
+    const { waitsHere } = await import('../../server/dist/sync/waits-for-room.js');
+    const PATH = 'plan.bin', whole = 4 * KiB;
+    const { part } = await sentByMember('kept');
+    /** Both parts of `bytes`; the first is answered as every part before the last is, whatever is decided later. */
+    const inParts = async (bytes, way) => {
+      const first = await part(PATH, bytes, 0, whole / 2);
+      assert.equal(first.status, 202, `the first part ${way}: ${first.text}`);
+      return part(PATH, bytes, whole / 2, whole);
+    };
+    const theirs = 'y'.repeat(whole), another = 'z'.repeat(whole);
+    taken(await send('POST', `/api/files/kept?path=${PATH}`, undefined, { raw: text(4) }), 'our own file');
+    const copy = (await inParts(theirs, 'while there is room')).body?.conflict?.path;
+    assert.equal(typeof copy, 'string', 'fixture: their version was not kept beside ours');
+    await isFull('kept');
+
+    const again = await inParts(theirs, 'of a version that lies here already');
+    assert.deepEqual([again.status, again.body?.conflict?.path], [200, copy], again.text);
+    assert.equal(waitsHere('kept'), false, 'a file that nobody would store waits for room');
+    // The parts go behind the answer.
+    const parts = () => d.staged('kept').filter((f) => f.endsWith('.bin'));
+    await waitFor(() => parts().length === 0, 15_000, 20, () => parts().join(', '), { what: 'the parts of a version that is not stored again to be gone' });
+
+    refused(await part(PATH, another, 0, whole / 2), 'another version of the same size');
+    assert.equal(waitsHere('kept'), true, 'fixture: a refused file of a member is not known to wait');
+  });
+
+  it('an upload that ends without a file gives its room back, whatever ended it, and the next try is stored', async () => {
+    const whole = 4 * KiB, bytes = text(4), last = 3 * KiB, other = 'z'.repeat(whole);
+    const { encryptChunked } = await import('../../server/dist/config/secretbox.js');
+    const part = (file, from, to, promised) => send('POST', `/api/files/ended?path=${file}`, undefined, {
+      raw: bytes.slice(from, to), headers: { 'Content-Range': `bytes ${from}-${to - 1}/${whole}`, ...(promised ? { 'X-Expected-Sha256': sha256(promised) } : {}) },
+    });
+    const staged = () => d.staged('ended').filter((f) => f.endsWith('.bin'));
+    const ways = {
+      'parts that overlap': { status: 409, end: (file) => part(file, 2 * KiB, whole) },
+      'other bytes than the promised ones': { status: 422, end: (file) => part(file, last, whole, other) },
+      'a part that cannot be read back': { status: 500, end: (file) => {
+        fs.writeFileSync(staged()[0], encryptChunked(Buffer.from(bytes.slice(0, last)), { key: randomBytes(32), kdf: 'raw' }));
+        return part(file, last, whole);
+      } },
+    };
+    const { storedWithoutAsking } = await import('../../server/dist/quota/space-room.js');
+    /**
+     * Room for one of these files and no second one, by what is stored now. Each file leaves a job behind that counts as a vector until it ran, also in a
+     * space that keeps none, and nothing runs it here: a figure from before the file was stored is lower than the one this limit is set by.
+     */
+    const roomForOne = async () => {
+      limit('ended', await holdsNow('ended') + 1.5 * whole);
+      storedWithoutAsking('ended');
+    };
+    const stored = async (file, what) => {
+      taken(await part(file, 0, last), `the first part of ${what}`);
+      taken(await part(file, last, whole), `the last part of ${what}`);
+    };
+    for (const [way, { status, end }] of Object.entries(ways)) {
+      const file = `${way.replaceAll(' ', '-')}.bin`, beside = `beside-${file}`;
+      await roomForOne();
+      taken(await part(file, 0, last), `the first part: ${way}`);
+      refused(await part(beside, 0, last), `fixture: there is room for two: ${way}`);
+      const ended = await end(file);
+      assert.equal(ended.status, status, `fixture: ${way}: ${ended.text}`);
+      assert.deepEqual(staged(), [], way);
+      await stored(beside, `an upload that needs the room of the one that ended: ${way}`);
+      await roomForOne();
+      await stored(file, `the next try: ${way}`);
     }
   });
 
