@@ -112,7 +112,7 @@ const ROWS = [
   { constraint: 'sh:pattern', quads: file([p('sh:datatype', 'xsd:string'), p('sh:pattern', LIT('\\p{L}+'))]), notTaken: ['sh:pattern', 'unreadable-value'] },
   { constraint: 'sh:or', quads: file([p('sh:or', LIST(N('x'), N('y'))), Q(N('x'), 'sh:datatype', 'xsd:string'), Q(N('y'), 'sh:datatype', 'xsd:boolean')]), notTaken: ['sh:or', 'no-field'] },
   { constraint: 'sh:in', quads: file([p('sh:in', LIST(LIT('a'), LANG('b', 'en')))]), notTaken: ['sh:in', 'unreadable-value'] },
-  { constraint: 'sh:in', quads: file([p('sh:in', LIST(LIT('a'), ex('iri')))]), notTaken: ['sh:in', 'unreadable-value'] },
+  { constraint: 'sh:in', quads: file([p('sh:in', LIST(LIT('a'), I(ex('iri'))))]), notTaken: ['sh:in', 'unreadable-value'] },
 ];
 
 describe('the two columns of the table of SHACL constraints', () => {

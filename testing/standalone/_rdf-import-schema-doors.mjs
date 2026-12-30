@@ -9,12 +9,12 @@
  *   import's own parameters. With `schema` set the file's classes and shapes build or extend the space's type schemas, the data is judged by that
  *   schema, the schema is written once from inside the import's act, and every record carries the written schema's fingerprint.
  * - The report of an import with `schema` carries `schema` (`{ written, typesAdded, typesChanged, fingerprintBefore, fingerprintAfter, notice }`).
- * - The act's knobs: `setRdfImportKnobsForTest({ schemaMaxQuads, hooks: { beforeSchemaWrite, afterSchemaWrite } })` in
+ * - The act's knobs: `setRdfImportKnobsForTest({ schemaMaxQuads, schemaMaxReads, hooks: { beforeSchemaWrite, afterSchemaWrite } })` in
  *   `server/dist/spaces/rdf-import-act.js`.
  */
-import { openSchemaRdfImportDoors, spaceWith, baseOf, mcpCode, rdfMeta } from './_schema-rdf-import-doors.mjs';
+import { openSchemaRdfImportDoors, spaceWith, baseOf, longAddresses, mcpCode, overTheShortRoom, rdfMeta, SHORT_ROOM } from './_schema-rdf-import-doors.mjs';
 
-export { spaceWith, baseOf, mcpCode, rdfMeta };
+export { spaceWith, baseOf, longAddresses, mcpCode, overTheShortRoom, rdfMeta, SHORT_ROOM };
 
 const PREFIXES = [
   '@prefix sh: <http://www.w3.org/ns/shacl#> .',

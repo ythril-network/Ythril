@@ -9,6 +9,8 @@
  * - While one build reads its upload, a second is 409 `schema_rdf_busy` (one slot per instance).
  * - A gzip body that inflates past the reader's ratio is 413 `rdf_bound_exceeded`.
  * - A file over the quad bound is 413 `rdf_bound_exceeded` naming it (`schemaRdfMaxQuads`), before the mapping runs, on both doors.
+ * - A file that takes more reading than the reader's bound is 413 `rdf_bound_exceeded` naming it (`schemaRdfMaxReads`), a dry run too, on both doors,
+ *   and nothing of it is stored. A short file whose prefix makes its addresses long is refused by the same bound, before the mapping runs.
  * - The answer names at most the door's entries bound of taken and not-taken statements, and counts them all.
  * - The changes list is capped alike; a refusal names at most the reasons bound, each text at 300 characters, and counts every reason.
  * - A body sent as form data (what curl sends by default) is read as the document.
@@ -20,7 +22,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { waitForValue } from '../_shared/wait-for.mjs';
-import { openSchemaRdfImportDoors, spaceWith, baseOf, knobs, actModule, MEDIA } from './_schema-rdf-import-doors.mjs';
+import { openSchemaRdfImportDoors, spaceWith, baseOf, knobs, actModule, longAddresses, overTheShortRoom, SHORT_ROOM, MEDIA } from './_schema-rdf-import-doors.mjs';
 import { resetPace } from './_upload-pace.mjs';
 
 const skip = await mongoSkipReason();
@@ -126,6 +128,41 @@ describe('the schema-from-RDF door reads within its bounds (real routes, real Mo
       assert.equal(rest.body.bound, 'schemaRdfMaxQuads');
       assert.equal(mcp.code, 'rdf_bound_exceeded', mcp.text.slice(0, 300));
       assert.equal(mapped, 0, 'the mapping ran on a file over the bound');
+    } finally { knobs(null); }
+  });
+
+  it('a file over the reading bound is 413 naming schemaRdfMaxReads, a dry run too, on both doors, and nothing is stored', async () => {
+    const sharing = overTheShortRoom();
+    let mapped = 0;
+    knobs({ maxReads: SHORT_ROOM, hooks: { beforeMapping: () => { mapped += 1; } } });
+    try {
+      for (const dryRun of [true, false]) {
+        mapped = 0;
+        const { rest, mcp } = await d.both(admin.key, TARGET, sharing, params({ sourceBase: undefined, dryRun }));
+        assert.equal(rest.status, 413, `dryRun ${dryRun}: ${rest.text.slice(0, 300)}`);
+        for (const [door, a] of [['rest', rest], ['mcp', mcp]]) {
+          assert.equal(a.code, 'rdf_bound_exceeded', `${door}, dryRun ${dryRun}: ${a.text.slice(0, 300)}`);
+          assert.deepEqual([a.body?.bound, a.body?.limit], ['schemaRdfMaxReads', SHORT_ROOM], `${door}, dryRun ${dryRun}: ${a.text.slice(0, 300)}`);
+          assert.match(a.text, /split/i, `${door}: the refusal says what helps`);
+        }
+        assert.ok(mapped >= 2, `dryRun ${dryRun}: fixture: the statements alone passed the room, so the mapping ran ${mapped} times`);
+        assert.deepEqual(d.heldTypes(TARGET), {}, `dryRun ${dryRun}: a type was stored`);
+      }
+    } finally { knobs(null); }
+  });
+
+  it('a short file with long addresses is 413 naming schemaRdfMaxReads before the mapping runs, on both doors', async () => {
+    let mapped = 0;
+    knobs({ maxReads: SHORT_ROOM, hooks: { beforeMapping: () => { mapped += 1; } } });
+    try {
+      const { rest, mcp } = await d.both(admin.key, TARGET, longAddresses(), params({ sourceBase: undefined }));
+      assert.equal(rest.status, 413, rest.text.slice(0, 300));
+      for (const [door, a] of [['rest', rest], ['mcp', mcp]]) {
+        assert.equal(a.code, 'rdf_bound_exceeded', `${door}: ${a.text.slice(0, 300)}`);
+        assert.deepEqual([a.body?.bound, a.body?.limit], ['schemaRdfMaxReads', SHORT_ROOM], `${door}: ${a.text.slice(0, 300)}`);
+        assert.match(a.text, /split/i, `${door}: the refusal says what helps`);
+      }
+      assert.equal(mapped, 0, 'the whole file was held and handed to the mapping');
     } finally { knobs(null); }
   });
 

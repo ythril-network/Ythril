@@ -177,6 +177,7 @@ function owlRows() {
   const EXPORTS_DOC = 'docs/integration-guide/06f-exports.md';
   const PROBE = 'server/src/spaces/schema-rdf-import-act.ts';
   const OWL_READER = 'server/src/rdf/schema-from-rdf-owl.ts';
+  const ENTRIES = 'server/src/spaces/schema-rdf-entries.ts';
   return [
     { what: 'the most types or spellings one SPARQL pattern is read into', source: 'server/src/rdf/entailing-quad-source.ts', code: /export const ENTAILED_PATTERNS_MAX = ([0-9_]+);/,
       doc: SPARQL_DOC, text: (v) => new RegExp(`reads more than ${v} types or spellings once`) },
@@ -192,8 +193,16 @@ function owlRows() {
       doc: EXPORTS_DOC, text: (v) => new RegExp(`more than ${v} classes \\(\`ALL_DISJOINT_MEMBERS_MAX\``) },
     { what: 'the most pairs the owl:AllDisjointClasses nodes of one file make', source: OWL_READER, code: /export const ALL_DISJOINT_PAIRS_MAX = ([0-9_]+);/,
       doc: EXPORTS_DOC, text: (v) => new RegExp(`past ${grouped(v)} pairs \\(\`ALL_DISJOINT_PAIRS_MAX\``) },
-    { what: 'the most classes the OWL schema import reads a type as inheriting from', source: 'server/src/rdf/schema-from-rdf-drafts.ts', code: /export const INHERITED_FROM_MAX = ([0-9_]+);/,
+    { what: 'the most classes the OWL schema import reads a type as inheriting from', source: 'server/src/rdf/schema-from-rdf-class-lines.ts', code: /export const INHERITED_FROM_MAX = ([0-9_]+);/,
       doc: EXPORTS_DOC, text: (v) => new RegExp(`at most ${v} of them \\(\`INHERITED_FROM_MAX\``) },
+    { what: 'the most units the reading of one schema file counts', source: 'server/src/rdf/schema-from-rdf-texts.ts', code: /export const SCHEMA_RDF_MAX_READS = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`counts at most ${grouped(v)} units, the most for one schema file \\(\`schemaRdfMaxReads\``) },
+    { what: 'the most statements one schema file holds', source: 'server/src/rdf/schema-from-rdf-texts.ts', code: /export const SCHEMA_RDF_MAX_QUADS = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`a file holds at most ${grouped(v)} statements`) },
+    { what: 'the longest value an entry of the schema import answer repeats', source: ENTRIES, code: /export const ENTRY_VALUE_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`An entry repeats a value of at most ${grouped(v)} characters of JSON`) },
+    { what: 'the longest address an entry of the schema import answer shows', source: ENTRIES, code: /export const ENTRY_TEXT_MAX = ([0-9_]+);/,
+      doc: EXPORTS_DOC, text: (v) => new RegExp(`An address of more than ${grouped(v)} characters is cut`) },
     { what: 'the most entities the round-trip script walks from', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_STARTS_MAX = ([0-9_]+);/,
       doc: 'docs/integration-guide/06k-owl.md', text: (v) => new RegExp(`at most the first ${v} entities by name`) },
     { what: 'the most labels the round-trip script walks over from each entity', source: 'scripts/owl-round-trip.mjs', code: /export const WALK_LABELS_MAX = ([0-9_]+);/,
