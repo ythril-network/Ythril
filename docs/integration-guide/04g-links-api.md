@@ -134,7 +134,9 @@ both as they are and says so in a `WARN` line. The instance serves `<space>_fact
    ```
 
 3. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
-4. Start the server. When a link of the copied facts is left to convert, its `ERROR` line names the space, and the way out above converts it.
+4. Start **this version, not 6.5**: a start of 6.5 clears the lists of a space that is marked as converted without asking what they hold, so the
+   links you just copied would be lost. When one of them is left to convert, the `ERROR` line of this start names the space, and the way out above
+   converts it, also when that is a start on 6.5.
 
 A fact or a link that was deleted from `<space>_facts` and is still in the older collection can come back.
 

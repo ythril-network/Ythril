@@ -751,7 +751,7 @@ and a read after a write shows that write. The declared schema is read fresh eve
 once. A restore (Settings → Database) empties the kept answers, as it does every other thing derived from the
 old database.
 
-**Requires a token whose `rights` reach that space.** Any other token is refused with
+**Requires `schema: read` in that space** (`knowledge: write` includes it). Any other token is refused with
 `403` — as are `GET /api/spaces/:id/completeness` and the single-type
 `GET /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName`. Before 2.8.0 these three answered `200` for any
 authenticated token, which is a fixed defect rather than a behaviour to rely on: a space's `purpose`, `usageNotes` and

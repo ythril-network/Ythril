@@ -559,6 +559,8 @@ since 7.0 no start does ([Links API → Data from before 5.0](04g-links-api.md#d
 A restore and an import refuse a backup or an export that holds facts or links the way a version before 5.0 stored them, and replace no
 data. Load it on an instance of the version that wrote it, upgrade that instance to 6.5, start it once, and make a new backup or export there.
 A restore finds links of that form only after it has started: every space then stays closed to writes until you abandon the restore.
+A backup of an instance that held [facts in two collections](04g-links-api.md#facts-in-two-collections) is taken; it restores the facts that
+instance served, and not the older collection.
 
 If a 5.x or 6.x instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
 If that instance is gone and it showed the connections of every space, restore the backup on the latest 6.5 release, start that server
