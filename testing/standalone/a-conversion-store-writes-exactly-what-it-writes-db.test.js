@@ -34,6 +34,7 @@ import http from 'node:http';
 import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
 import { seedClaim } from './_media-claim.mjs';
+import { metricSeries } from './_metric-series.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -330,6 +331,47 @@ describe('storeConversionResults writes exactly what it writes today (real Mongo
 
       assert.equal(fs.existsSync(abs(OPEN, '_converted/docs/report.pdf.md')), true);
       assert.equal(await files().countDocuments({ parentFileId: 'docs/report.pdf' }), 0, 'and still no row');
+    });
+
+    it('a file that is deleted while its picture cannot be written leaves no converted copy, although the run ends before its commit', async () => {
+      const PDF = 'docs/report.pdf', COPY = `_converted/${PDF}.md`, PICTURE = `_extracted/${PDF}/image-0.png`;
+      await seedParent(PDF);
+      originalIsThere(PDF);
+      // The picture stood before, so a run that cannot write it ends there and keeps what there was.
+      await files().insertOne(parentRow(PICTURE, { parentFileId: PDF }));
+      const claim = await claimFor(OPEN, PDF);
+      const real = fsp.rename;
+      let gone = false;
+      fsp.rename = async (from, to) => {
+        if (String(to).endsWith(PICTURE)) {
+          assert.ok(fs.existsSync(abs(OPEN, COPY)), 'fixture: the converted copy was not written before the picture');
+          fs.rmSync(abs(OPEN, PDF));
+          gone = true;
+          throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+        }
+        return real.call(fsp, from, to);
+      };
+      try {
+        await assert.rejects(() => store(OPEN, PDF, [chunk(0, 'body')], '# converted\n', [{ index: 0, ext: 'png', base64: Buffer.from('p').toString('base64') }], { claim, replaces: true }));
+      } finally { fsp.rename = real; }
+      assert.ok(gone, 'fixture: the picture was never written');
+      assert.equal(fs.existsSync(abs(OPEN, COPY)), false, 'the converted copy of a file that is gone was left behind');
+    });
+
+    it('a passage without a vector is counted when it is stored, and not when its commit is refused', async () => {
+      const counted = async () => (await metricSeries('ythril_conversion_chunks_unembedded_total')).reduce((n, { value }) => n + value, 0);
+      await seedParent('docs/report.pdf');
+      originalIsThere('docs/report.pdf');
+      const claim = await claimFor(OPEN, 'docs/report.pdf'), before = await counted();
+      const passages = [chunk(0, 'body'), chunk(1, REFUSED)];
+      await takenWhileItWrites('docs/report.pdf', () => assert.rejects(
+        () => store(OPEN, 'docs/report.pdf', passages, '# converted\n', [], { claim }), (err) => lease.isLeaseLost(err)));
+      assert.equal(await counted(), before);
+      await jobs().deleteMany({});
+      // No record names the copy that the first run wrote, and nobody writes over that.
+      fs.rmSync(abs(OPEN, '_converted/docs/report.pdf.md'));
+      await store(OPEN, 'docs/report.pdf', passages, '# converted\n', [], { claim: await claimFor(OPEN, 'docs/report.pdf') });
+      assert.equal(await counted(), before + 1);
     });
 
     it('a lease lost while the chunks embed (shouldStop) throws and writes no row', async () => {

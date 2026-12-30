@@ -26,3 +26,11 @@ export function atReadSeq(id: string, seq: number | null): Record<string, unknow
 export function readSeqOf(doc: Record<string, unknown>): number | null {
   return typeof doc['seq'] === 'number' ? doc['seq'] : null;
 }
+
+/**
+ * {@link atReadSeq} for a row that is derived from a file: a passage, a caption, a converted copy. It has no seq, and a file that is processed again stores
+ * its new rows under the ids of the old ones, so "still has none" is true of both. The time a row was written tells them apart (Q-982).
+ */
+export function atReadDerivedRow(id: string, doc: Record<string, unknown>): Record<string, unknown> {
+  return { ...atReadSeq(id, readSeqOf(doc)), updatedAt: doc['updatedAt'] ?? { $exists: false } };
+}

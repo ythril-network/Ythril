@@ -424,7 +424,7 @@ export async function storeConversionResults(
   let skippedCalls = 0;
   // Every record this run derives, committed together at the end — see the fence in the docblock.
   const derivedDocs: FileMetaDoc[] = [];
-  const imageJobs: Array<{ path: string; mimeType: string }> = [];
+  const writesBeside = convertedMarkdown !== null || extractedImages.length > 0;
 
   // Asked before a model is, and again before the write. A run that replaces something writes over what stands at the file's own sidecar, also over a copy that
   // a member sent: it goes with the rest of what is replaced.
@@ -559,92 +559,35 @@ export async function storeConversionResults(
   // The bytes below are written before the commit, so a run that lost its claim stops here: the run that has the file now writes at the same paths.
   await fenceOnClaim(spaceId, opts.claim);
   const before = opts.replaces ? await rowsLeftBy(spaceId, [originalId], owned) : undefined;
-  const stoodBefore = new Set(before?.derived);
 
-  // 2. Write the full converted Markdown to disk (binary formats only)
-  let convertedFileId: string | null = null;
-  if (convertedMarkdown !== null) {
-    await writeFile(spaceId, convertedPath, convertedMarkdown);
-    convertedFileId = toDocId(convertedPath);
-
-    // Insert a minimal filemeta record for the converted file so it's discoverable
-    const convertedSizeBytes = Buffer.byteLength(convertedMarkdown, 'utf8');
-    const convertedDoc: FileMetaDoc = {
-      _id: convertedFileId,
-      spaceId,
-      path: convertedFileId,
-      tags: [],
-      createdAt: now,
-      updatedAt: now,
-      sizeBytes: convertedSizeBytes,
-      author: authorRef(),
-      parentFileId: originalId,
-    };
-    derivedDocs.push(convertedDoc);
-  }
-
-  // 3. Write extracted image subfiles and enqueue for media pipeline.
-  const { pictures } = picturesToStore(extractedImages);
-  if (pictures.length < extractedImages.length) {
-    log.warn(`Conversion of ${peerText(spaceId)}/${peerText(originalId)} extracted ${extractedImages.length} images; storing only the first ${pictures.length} `
-      + `(at most ${MAX_EXTRACTED_IMAGES}, and ${MAX_EXTRACTED_IMAGE_BYTES} bytes together)`);
-  }
-  if (pictures.length > 0) {
-    for (const img of pictures) {
-      const imgPath = `${extractedTreeOf(originalId)}/image-${img.index}.${img.ext}`;
-      const imgId = toDocId(imgPath);
-      try {
-        const imgBytes = Buffer.from(img.base64, 'base64');
-        await writeFileBytes(spaceId, imgPath, imgBytes);
-
-        const imgDoc: FileMetaDoc = {
-          _id: imgId,
-          spaceId,
-          path: imgId,
-          tags: [],
-          createdAt: now,
-          updatedAt: now,
-          sizeBytes: imgBytes.length,
-          author: authorRef(),
-          parentFileId: originalId,
-        };
-        derivedDocs.push(imgDoc);
-        // Enqueued for the media pipeline (caption + face recognition) once the commit has landed — a job for a
-        // record the fence then refused would retry against metadata that was never written.
-        imageJobs.push({ path: imgPath, mimeType: `image/${img.ext === 'jpg' ? 'jpeg' : img.ext}` });
-      } catch (err) {
-        // A picture the document has is not given up for a fault of the storage: the run ends, and what is there stays.
-        if (stoodBefore.has(imgId)) throw err;
-        // Non-fatal: log and continue; other images and chunks still processed
-        log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
-      }
-    }
-    log.info(`Stored ${pictures.length} extracted image(s) from ${spaceId}/${originalId}`);
-  }
-
-  derivedDocs.push(...chunkDocs.filter(Boolean));
-
-  // The commit, through the one writer of a file's derived rows: it holds the claim and reads the PARENT in the same transaction, so
+  // 2. Write what stands beside the document: the converted text (binary formats only) and its pictures.
+  // 3. The commit, through the one writer of a file's derived rows: it holds the claim and reads the PARENT in the same transaction, so
   // a conversion that finishes after the file was deleted or moved stores nothing rather than leaving passages under a path that is
   // gone. The claim is the earlier, cheaper stop; the row's flag is the authoritative one (see that module).
+  let beside: Beside;
   let stored: DerivedWriteOutcome;
+  let commitBeganAt: string;
   try {
+    beside = await writeBeside(spaceId, originalId, { convertedPath, convertedMarkdown, extractedImages, now, stoodBefore: new Set(before?.derived) });
+    derivedDocs.push(...beside.rows, ...chunkDocs.filter(Boolean));
+    commitBeganAt = new Date().toISOString();
     stored = await replaceDerivedFileRows(spaceId, opts.claim, originalId, derivedDocs, {
-      batch: INSERT_BATCH, insteadOf: before?.derived ?? [], parts: { chunkCount: chunks.length, convertedFileId: convertedFileId ?? undefined },
+      batch: INSERT_BATCH, insteadOf: before?.derived ?? [], parts: { chunkCount: chunks.length, convertedFileId: beside.convertedFileId ?? undefined },
     });
   } catch (err) {
-    // The sidecar FILES were written before the commit, so a refused commit can leave them at a path whose file has
+    // The sidecar FILES are written before the commit, so a run that ends without one can leave them at a path whose file has
     // gone — moved or deleted mid-run — where sync would advertise them for ever. Only when the file is gone: under a
     // claim lost to stall recovery the file is still there, and the same paths now belong to the run that replaced us.
     // Gone means the path does not exist (`bytesPresentAt`). A failure to look is NOT gone: it keeps the sidecars, which
-    // is what every case but a deleted source wants (preship-4 P4-5).
+    // is what every case but a deleted source wants (preship-4 P4-5). What ended the run does not matter: a write of a sidecar fails too when its folder
+    // is removed with the file.
     let sourceGone = false;
     try {
       sourceGone = !(await bytesPresentAt(spaceId, originalId));
     } catch (lookErr) {
       log.warn(`Could not tell whether ${peerText(spaceId)}/${peerText(originalId)} is still here; its sidecars are kept: ${peerText(lookErr)}`);
     }
-    if (isLeaseLost(err) && sourceGone && (convertedFileId || extractedImages.length > 0)) {
+    if (sourceGone && writesBeside) {
       // For a caller with no failure to give: what cannot be looked at (a failure to tell whether a path is a directory means
       // "not known to be the file's", which keeps it) is logged and the sidecars stay.
       // Both steps inside the one catch: listing what the file owns can fail to look too, and must not replace `err`.
@@ -664,7 +607,7 @@ export async function storeConversionResults(
    * have no parent to belong to, and the count is honestly zero.
    */
   if (stored === 'gone') {
-    if (convertedFileId || extractedImages.length > 0) {
+    if (writesBeside) {
       await sidecarsOwnedBy(spaceId, originalId, 'file').then(owned => removeSidecarBytes(spaceId, owned)).catch(cleanupErr =>
         log.warn(`Could not remove the sidecars of ${peerText(spaceId)}/${peerText(originalId)}: ${peerText(cleanupErr)}`));
     }
@@ -674,15 +617,78 @@ export async function storeConversionResults(
   // Counted once they are stored, because a passage without a vector surfaces nowhere unless EVERY passage failed. Those that were not sent are not counted: the
   // run is handed back, and its rows do not last.
   conversionChunksUnembeddedTotal.inc(embedFailures - skippedCalls);
-  if (before) await removeWhatWasNotStoredAgain(spaceId, opts.claim, originalId, owned, before, new Set(derivedDocs.map(d => d._id)));
+  let notCleared: { readonly err: unknown } | undefined;
+  if (before) {
+    try {
+      await removeWhatWasNotStoredAgain(spaceId, opts.claim, originalId, owned, before, { ids: new Set(derivedDocs.map(d => d._id)), commitBeganAt });
+    } catch (err) {
+      if (isLeaseLost(err)) throw err;
+      notCleared = { err };
+    }
+  }
 
-  for (const job of imageJobs) {
+  // Behind the step above, which cancels every job of the document's pictures; and also when it failed, since this may have been the last try.
+  for (const job of beside.pictures) {
     await enqueueMediaJob(spaceId, job.path, job.mimeType, 'image').catch(err =>
       log.warn(`Failed to enqueue extracted image ${spaceId}/${job.path}: ${err instanceof Error ? err.message : String(err)}`),
     );
   }
+  if (notCleared) throw notCleared.err;
 
-  return { chunkCount: chunks.length, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
+  return { chunkCount: chunks.length, convertedFileId: beside.convertedFileId, embedFailures, unavailableFailures, skippedEmbeds: skippedCalls };
+}
+
+/** The files that a run wrote beside its document, by their rows, and which of them are pictures that somebody has to look at. */
+interface Beside {
+  readonly rows: readonly FileMetaDoc[];
+  readonly convertedFileId: string | null;
+  readonly pictures: readonly { readonly path: string; readonly mimeType: string }[];
+}
+
+/** Write a document's converted text and its pictures, up to the bounds of {@link picturesToStore}. Their rows are the caller's to store, all in its commit. */
+async function writeBeside(spaceId: string, originalId: string, { convertedPath, convertedMarkdown, extractedImages, now, stoodBefore }: {
+  convertedPath: string;
+  convertedMarkdown: string | null;
+  extractedImages: readonly ExtractedImage[];
+  now: string;
+  stoodBefore: ReadonlySet<string>;
+}): Promise<Beside> {
+  const rows: FileMetaDoc[] = [];
+  const jobs: { path: string; mimeType: string }[] = [];
+  /** A minimal record, so that the file can be found. */
+  const wrote = (id: string, sizeBytes: number): void => {
+    rows.push({ _id: id, spaceId, path: id, tags: [], createdAt: now, updatedAt: now, sizeBytes, author: authorRef(), parentFileId: originalId });
+  };
+
+  if (convertedMarkdown !== null) {
+    await writeFile(spaceId, convertedPath, convertedMarkdown);
+    wrote(toDocId(convertedPath), Buffer.byteLength(convertedMarkdown, 'utf8'));
+  }
+
+  const { pictures } = picturesToStore(extractedImages);
+  if (pictures.length < extractedImages.length) {
+    log.warn(`Conversion of ${peerText(spaceId)}/${peerText(originalId)} extracted ${extractedImages.length} images; storing only the first ${pictures.length} `
+      + `(at most ${MAX_EXTRACTED_IMAGES}, and ${MAX_EXTRACTED_IMAGE_BYTES} bytes together)`);
+  }
+  for (const img of pictures) {
+    const imgPath = `${extractedTreeOf(originalId)}/image-${img.index}.${img.ext}`;
+    const imgId = toDocId(imgPath);
+    try {
+      const imgBytes = Buffer.from(img.base64, 'base64');
+      await writeFileBytes(spaceId, imgPath, imgBytes);
+      wrote(imgId, imgBytes.length);
+      // Enqueued for the media pipeline (caption + face recognition) once the commit has landed — a job for a
+      // record the fence then refused would retry against metadata that was never written.
+      jobs.push({ path: imgPath, mimeType: `image/${img.ext === 'jpg' ? 'jpeg' : img.ext}` });
+    } catch (err) {
+      // A picture the document has is not given up for a fault of the storage: the run ends, and what is there stays.
+      if (stoodBefore.has(imgId)) throw err;
+      // Non-fatal: log and continue; other images and chunks still processed
+      log.warn(`Failed to store extracted image ${imgId}:`, err);   // as meta: a write's file-system fault says "see the log", and the log line is where its cause is
+    }
+  }
+  if (pictures.length > 0) log.info(`Stored ${jobs.length} extracted image(s) from ${spaceId}/${originalId}`);
+  return { rows, convertedFileId: convertedMarkdown === null ? null : toDocId(convertedPath), pictures: jobs };
 }
 
 /** Best-effort recursive delete of a space-relative path. Never throws (missing = success). */
@@ -776,22 +782,26 @@ export async function deleteConversionArtifactsUnderClaim(spaceId: string, claim
  * What an earlier run of the same bytes left and this one did not store again, once the new rows are in (the old ones went with that commit: `before`).
  *
  * The jobs of its pictures go first, so none of them makes more. Then the rows that such a job stored since `before` was read, and those that an arrival made.
- * Then the bytes: the converted copy when there is none now, and each picture that is not among the new ones. `stored`: the ids of the new rows.
+ * Then the bytes: the converted copy when there is none now, and each picture that is not among the new ones. `stored`: the ids of the new rows, and when the
+ * commit that stored them began.
  *
- * Each step stands behind the fence, as in {@link deleteConversionArtifactsUnderClaim}. A run that fails here is tried again and finds what is left.
+ * Each step stands behind the fence, as in {@link deleteConversionArtifactsUnderClaim}. A run that fails here is tried again while its job has tries left, and
+ * finds what is left. After the last one that stays until the file is processed again.
  */
 async function removeWhatWasNotStoredAgain(
-  spaceId: string, claim: JobClaim, fileId: string, owned: readonly Sidecar[], before: RowsLeft, stored: ReadonlySet<string>,
+  spaceId: string, claim: JobClaim, fileId: string, owned: readonly Sidecar[], before: RowsLeft,
+  stored: { readonly ids: ReadonlySet<string>; readonly commitBeganAt: string },
 ): Promise<void> {
   await fenceOnClaim(spaceId, claim);
   await cancelJobsOwnedBy(spaceId, fileId, 'file');
-  await removeSidecarRows(spaceId, [fileId], owned, claim, stored);
-  // Of every row that went, also where one of the same id is stored now: what its job waited for, or failed at, was the old text.
-  await retireEmbedWorkOfRemovedRows(spaceId, { ids: [...before.derived, ...before.arrived] });
+  await removeSidecarRows(spaceId, [fileId], owned, claim, stored.ids);
+  // Of every row that went, also where one of the same id is stored now: what its job waited for, or failed at, was the old text. A job that was queued since
+  // is the new row's.
+  await retireEmbedWorkOfRemovedRows(spaceId, { ids: [...before.derived, ...before.arrived], queuedBefore: stored.commitBeganAt });
   await fenceOnClaim(spaceId, claim);
-  const isStored = (at: string): boolean => stored.has(toDocId(at));
+  const isStored = (at: string): boolean => stored.ids.has(toDocId(at));
   for (const { path: at, shape } of owned) {
-    const inside = shape === 'tree' && [...stored].some(id => isAtOrUnder(id, toDocId(at)))
+    const inside = shape === 'tree' && [...stored.ids].some(id => isAtOrUnder(id, toDocId(at)))
       ? (await listDir(spaceId, at)).map(({ name }) => `${at}/${name}`)
       : [at];
     for (const p of inside) if (!isStored(p)) await rmArtifactPath(spaceId, p);

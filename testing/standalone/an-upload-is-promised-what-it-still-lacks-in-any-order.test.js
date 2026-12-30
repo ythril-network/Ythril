@@ -12,12 +12,15 @@
  *  - a file whose ranges all came is put together, whatever else is sent for it at that moment;
  *  - room is promised to nobody who is gone.
  *
+ * What a file brings can change while it comes: a version that lies here already is not stored, and between two ranges it can be gone. An upload that was
+ * promised nothing for that reason is asked for the whole when its last range is here. So however often that changes, the files never pass the limit.
+ *
  * ## How it is checked
  *
  * The upload door's own functions run over a real folder: ranges of two files from several senders, ranges whose write fails, a wipe, a discarded upload,
  * a cleaning of idle uploads and other saves. The operations come from a seed, in rounds of up to three at one moment, and each look at the file system
- * waits for its turn, which the seed draws too. The oracles read the folder and what each operation answered, and nothing of the server's own sums. A
- * failing run is cut down to the operations it needs and printed with its seed.
+ * waits for its turn, which the seed draws too. What a file brings changes between two rounds. The oracles read the folder and what each operation
+ * answered, and nothing of the server's own sums. A failing run is cut down to the operations it needs and printed with its seed.
  *
  * Each mix states the least share of its ranges that has to be taken and, where room is short, the least that has to be refused, so that a door which
  * refuses everything, or nothing, fails here.
@@ -45,10 +48,14 @@ const ROUNDS = 7;
 const PART = 100;
 const FILES = { 'film.bin': 4 * PART, 'book.bin': 3 * PART };
 
-/** `limit`: of the space, in bytes. `weights`: how often each kind of operation is drawn. `taken`, `refused`: the least share of the ranges, over all seeds. */
+/**
+ * `limit`: of the space, in bytes. `weights`: how often each kind of operation is drawn; `turn`: a file that brought nothing brings all of itself, or the
+ * other way round. `taken`, `refused`: the least share of the ranges, over all seeds.
+ */
 const MIXES = {
   'with room for everything': { limit: 100_000, weights: { range: 12, failing: 3, wipe: 1, discard: 1, idle: 2 }, taken: 0.6, refused: 0 },
   'with room for little more than one file': { limit: 650, weights: { range: 12, failing: 2, save: 5, wipe: 1, idle: 2 }, taken: 0.2, refused: 0.05 },
+  'while what a file brings changes': { limit: 650, weights: { range: 14, failing: 1, save: 4, wipe: 1, turn: 4 }, taken: 0.2, refused: 0.05 },
 };
 
 /** The operations of one run, drawn from its seed. */
@@ -107,34 +114,42 @@ describe('an upload is promised what it still lacks', () => {
     const folderOf = (name) => up.folderOf(space, name, FILES[name]);
     let wrong = null, taken = 0, refused = 0;
     const fault = (text) => { wrong ??= text; };
-    /** The uploads that were answered as going on, and had none of their ranges removed since. */
-    const going = new Set();
+    /** The uploads that were answered as going on, and had none of their ranges removed since, with what each brought at its first range: it was taken for that. */
+    const going = new Map();
+    /** The files whose bytes lie here already, so that they are not stored again. */
+    const here = new Set();
+    const brings = (name) => (here.has(name) ? 0 : FILES[name]);
 
     for (let round = 0; round < ROUNDS && !wrong; round++) {
-      const beside = ops.filter((op) => op.round === round);
+      const beside = ops.filter((op) => op.round === round && op.kind !== 'turn');
       const at = `round ${round + 1}`;
+      for (const { name } of ops.filter((op) => op.round === round && op.kind === 'turn')) if (!here.delete(name)) here.add(name);
       const failing = new Set(beside.filter((op) => op.kind === 'failing').map((op) => path.join(folderOf(op.name), `${op.part * PART}-${PART}.bin`)));
       const removes = (name) => beside.some((op) => op.kind === 'wipe' || (op.kind === 'discard' && op.name === name));
       const cleans = beside.some((op) => op.kind === 'idle');
-      const answered = [], finished = new Set(), goingBefore = new Set(going);
+      const answered = [], finished = new Set(), turnedAway = new Set();
+      /** The uploads that may not be refused in this round: each was taken for all it brings now. */
+      const owed = new Set([...going].filter(([name, takenFor]) => takenFor >= brings(name)).map(([name]) => name));
 
       const doing = {
         range: async ({ name, part, kind }) => {
           let stored;
           try {
-            stored = await chunks.storeChunk(space, name, Buffer.alloc(PART), part * PART, FILES[name]);
+            stored = await chunks.storeChunk(space, name, Buffer.alloc(PART), part * PART, FILES[name], { growth: () => ({ files: brings(name) }) });
           } catch (err) {
             if (err.name === 'QuotaError') {
               refused++;
-              if (goingBefore.has(name) && !finished.has(name) && !removes(name) && !cleans) fault(`${at}: ${name} was taken before, and its range ${part} is refused: ${err.message}`);
+              turnedAway.add(name);
+              if (owed.has(name) && !finished.has(name) && !removes(name) && !cleans) fault(`${at}: ${name} was taken before, and its range ${part} is refused: ${err.message}`);
               going.delete(name);
             } else if (err.code !== 'EIO' && !removes(name) && !finished.has(name)) fault(`${at}: range ${part} of ${name} failed: ${err.stack}`);
             return;
           }
           taken++;
-          if (!stored.complete) { answered.push({ name, part, kind }); going.add(name); return; }
+          if (!stored.complete) { answered.push({ name, part, kind }); going.set(name, going.get(name) ?? brings(name)); return; }
           finished.add(name); going.delete(name);
           // As the door ends an upload. Nobody else works on it until then, but a wipe asks no upload.
+          if (brings(name) === 0) { await stored.room.discard(); stored.room.end(); return; }
           await chunks.assembleChunks(space, name, FILES[name], path.join(tree, name), undefined, stored.room)
             .catch((err) => { if (!removes(name)) fault(`${at}: ${name} was complete and could not be put together: ${err.message}`); });
           stored.room.end();
@@ -162,11 +177,12 @@ describe('an upload is promised what it still lacks', () => {
       await inDrawnOrder(r, fails, beside.map((op) => () => doing[op.kind](op)));
 
       // Answered before its ranges were removed, or old enough for the next cleaning: nothing is owed to it.
-      for (const name of going) if (cleans || filesBelow(folderOf(name)).length === 0) going.delete(name);
-      const stored = bytesBelow(tree) + bytesBelow(staging);
+      for (const name of [...going.keys()]) if (cleans || filesBelow(folderOf(name)).length === 0) going.delete(name);
+      // The ranges of a file that was promised nothing are above the limit until the last one is here.
+      const stored = bytesBelow(tree) + (mix.weights.turn ? 0 : bytesBelow(staging));
       if (stored > mix.limit) fault(`${at}: ${stored} bytes are stored under a limit of ${mix.limit}`);
       for (const { name, part } of answered) {
-        if (removes(name) || finished.has(name)) continue;
+        if (removes(name) || finished.has(name) || (mix.weights.turn && turnedAway.has(name))) continue;
         if (!fs.existsSync(path.join(folderOf(name), `${part * PART}-${PART}.bin`))) fault(`${at}: range ${part} of ${name} was answered as staged and is gone`);
       }
       if (mix.refused === 0) {

@@ -275,6 +275,20 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.equal(await saysItWaits(), false);
     });
 
+    it('a file that a member sent and that was refused waits also while bytes of it that no record names are taken back, until it has come', async () => {
+      const { notePushedFile } = await import('../../server/dist/sync/waits-for-room.js');
+      const bytes = Buffer.from('what an earlier arrival left without a record');
+      door.seedPeerFile(FULL, 'half-here.bin', bytes);
+      door.writeLocalFile(FULL, 'half-here.bin', bytes);
+      notePushedFile(FULL, PEER, bytes.length, true);
+      await cycle();
+      assert.equal(door.localFileExists(FULL, 'half-here.bin'), false, 'fixture: the bytes were not taken back');
+      assert.equal(await saysItWaits(), true, 'the member listed the file, and it is not here');
+      assertCounted(await cycle(), WENT_WELL);
+      assert.ok(door.localFileExists(FULL, 'half-here.bin'), 'fixture: the file did not come');
+      assert.equal(await saysItWaits(), false);
+    });
+
     it('the repair read of the file records waits like every other page, and is told', async () => {
       await door.seedPeerRecords(FULL, 'filemeta', [build.filemeta(FULL, 'lost.md', 5, { author: PEER_AUTHOR, sizeBytes: 11, sha256: 'a'.repeat(64) })]);
       assertCounted(await cycle(), WENT_WELL);
