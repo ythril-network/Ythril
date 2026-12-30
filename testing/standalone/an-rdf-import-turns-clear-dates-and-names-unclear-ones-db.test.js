@@ -43,7 +43,8 @@ const ENTRIES = {
   dots: { field: 'startsAt', sent: text('24.12.2026'), stored: '2026-12-24' },
   name: { field: 'endsAt', sent: text('31 grudnia 2026'), stored: '2026-12-31' },
   until: { field: 'until', sent: text('Dec 31, 2026'), stored: '2026-12-31' },
-  noZone: { field: 'startsAt', sent: typed('2026-12-24T10:00:00', 'dateTime'), unclear: true },
+  // Not the time that the reason's own text gives as its example.
+  noZone: { field: 'startsAt', sent: typed('2026-12-24T08:15:00', 'dateTime'), unclear: true },
   twoReadings: { field: 'endsAt', sent: text('03/04/2026'), unclear: true },
   noDate: { field: 'until', sent: text('some time in spring'), unclear: true },
 };

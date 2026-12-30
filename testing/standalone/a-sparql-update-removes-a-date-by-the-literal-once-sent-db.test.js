@@ -108,7 +108,8 @@ describe('the dates of a SPARQL Update', { skip, timeout: 240_000 }, () => {
       });
 
       it('an unclear one refuses the Update whole and names the statement, not its text', async () => {
-        for (const literal of [typed('2026-12-24T10:00:00', 'dateTime'), '"03/04/2026"', '"some time in spring"']) {
+        // Not the time that the refusal's own text gives as its example.
+        for (const literal of [typed('2026-12-24T08:15:00', 'dateTime'), '"03/04/2026"', '"some time in spring"']) {
           await store({ startsAt: STORED.startsAt });
           const answer = await update(`INSERT DATA { ${ENTRY} ${LABEL} "renamed" } ; DELETE DATA { ${ENTRY} ${LABEL} "Meeting" } ; INSERT ${says(END, literal)}`);
           assert.equal(answer.code, 'sparql_update_refused', answer.said);

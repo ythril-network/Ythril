@@ -127,7 +127,8 @@ const MIXES = {
   'restored and moved back': { read: 5, carry: 5, edit: 3, restore: 2, back: 2 },
 };
 const SEEDS = 5;
-const STEPS = 14;
+/** So many steps, and passes of up to all entries at once, that both members have ended theirs and exchange a page or two before the schedule does. */
+const STEPS = 24;
 
 /** Numbers from 0 to 1, the same ones for the same seed (mulberry32). */
 function randomFrom(seed) {
@@ -148,7 +149,7 @@ function scheduleOf(seed, mix) {
   return Array.from({ length: STEPS }, () => {
     const kind = pick(kinds);
     const at = pick(NAMES);
-    if (kind === 'read') return { kind, at, rows: 1 + Math.floor(random() * 4) };
+    if (kind === 'read') return { kind, at, rows: 1 + Math.floor(random() * ENTRIES.length) };
     // The first entry is left alone where it has two contents: a new title on one of them would be a third.
     if (kind === 'edit' || kind === 'back') return { kind, entry: pick(ENTRIES.slice(1)).id };
     return { kind, at };

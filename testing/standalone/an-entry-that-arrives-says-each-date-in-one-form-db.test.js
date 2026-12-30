@@ -138,16 +138,21 @@ describe('a chrono entry that arrives', { skip }, () => {
     assert.deepEqual(await rows(), once);
   });
 
-  it('a copy whose content is held in a text from before 7.0 is not refused at the most open versions an entry may have', async () => {
-    const [{ pair: [held, arriving, before7] }] = await pairsThatStay();
-    await stored(entry('P', { startsAt: held }));
-    await stored({ ...version(before7), seq: SEQ + 1 });
-    for (let i = 1; i < maxOpenVersions; i++) await stored({ ...version('2026-12-31', { title: `title ${i}` }), seq: SEQ + 1 });
-    const before = await idsOf();
-    const { forked, forkDepthRefused } = await page(entry('P', { startsAt: arriving }));
-    assert.deepEqual({ forked, forkDepthRefused }, { forked: 1, forkDepthRefused: 0 });
-    assert.deepEqual(await idsOf(), before);
-  });
+  const ARRIVES_AS = { 'a copy of the entry': arriving => entry('P', { startsAt: arriving }), 'an open version': arriving => version(arriving) };
+  for (const [what, copy] of Object.entries(ARRIVES_AS)) {
+    it(`${what} whose content is held in a text from before 7.0 is not refused at the most open versions an entry may have`, async () => {
+      const [{ pair: [held, arriving, before7] }] = await pairsThatStay();
+      await stored(entry('P', { startsAt: held }));
+      await stored({ ...version(before7), seq: SEQ + 1 });
+      for (let i = 1; i < maxOpenVersions; i++) await stored({ ...version('2026-12-31', { title: `title ${i}` }), seq: SEQ + 1 });
+      assert.equal((await page(copy(arriving))).forkDepthRefused, 0);
+      assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, held);
+      const versions = (await rows()).filter(r => r.forkOf === 'P').map(r => (r.startsAt === before7 ? arriving : r.startsAt));
+      assert.deepEqual(versions.sort(), [arriving, ...Array(maxOpenVersions - 1).fill('2026-12-31')].sort());
+      // Any other content still finds no room.
+      assert.equal((await page(version('2027-01-01'))).forkDepthRefused, 1);
+    });
+  }
 
   for (const [held, arriving, before7] of PAIRS) {
     it(`a copy that says ${arriving} meets an entry that says ${held} and has it as ${before7}: each content stands once`, async () => {
@@ -193,11 +198,12 @@ describe('a chrono entry that arrives', { skip }, () => {
     'that was redacted': version => version('25 Dec 2026', { contentRedacted: true, contentRedactedAt: '2026-09-02T00:00:00.000Z' }),
   };
   for (const [what, make] of Object.entries(STAYS)) {
-    it(`an open version ${what} stays`, async () => {
-      const open = make(version);
+    // Alone, and beside one in a text from before 7.0 that says something else: only then are the versions of the entry compared at all.
+    for (const beside of [[], ['31 Dec 2026']]) it(`an open version ${what} stays${beside.map(text => `, beside one of ${text}`).join('')}`, async () => {
+      const open = make(version), others = beside.map(text => version(text));
       await stored(entry('P', { startsAt: '2026-12-25' }, open.contentRedacted ? { contentRedacted: true, contentRedactedAt: open.contentRedactedAt } : {}));
-      await page(open);
-      assert.deepEqual(await idsOf(), [open._id]);
+      await page(...others, open);
+      assert.deepEqual(await idsOf(), [...others, open].map(v => v._id).sort());
     });
   }
 });
