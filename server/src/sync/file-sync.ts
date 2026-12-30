@@ -42,7 +42,9 @@ import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './wat
 import { TransferPlaces } from './file-tombstone-place.js';
 import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
-import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
+import { transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
+import { isShuttingDown } from '../lifecycle.js';
+import { warnOnce } from '../util/warn-once.js';
 import { adoptAllLegacyRows } from '../files/legacy-file-keys.js';
 import { peerUnreadableOf, UnreadablePaths } from '../files/unreadable-paths.js';
 import { FileLegAccumulator } from './file-legs.js';
@@ -126,6 +128,29 @@ function carrying<T extends object>(answer: T | null, field: keyof T & string): 
   return answer;
 }
 
+/**
+ * What became of the file deletions of one direction in this cycle. It decides whether files follow: a deletion comes to a member before the files do, so
+ * that a deleted file is neither fetched from it nor given to it.
+ */
+type DeletionLeg =
+  | 'whole'    // exchanged as far as one cycle goes. Also when it failed HERE: the member answered, and waiting for it would mend nothing
+  | 'passes'   // the member did not answer, or not with its own answer, and that passes by waiting: no file goes in this cycle
+  | 'lasting'  // the member refuses the request itself, which waiting does not change: the files go
+  | 'ended';   // held, declined, or cut by an act or a shutdown: the turn decides, as for every leg
+
+/** A `4xx` is the member's word about the request itself, except `429`. Everything else that is not the answer asked for passes. */
+function refusedLeg(verdict: TransferRefusal, status: number): DeletionLeg {
+  if (verdict !== 'failed' && verdict !== 'family-held') return 'ended';
+  const aboutTheRequest = status >= 400 && status < 500 && status !== 429;
+  return aboutTheRequest ? 'lasting' : 'passes';
+}
+
+/** A request that threw: no connection, a timeout, an answer nobody can read. It says nothing of the member when this side cut it. */
+const brokenLeg = (turn: ExchangeTurn | undefined): DeletionLeg => (turn && !turn.mayContinue()) || isShuttingDown() ? 'ended' : 'passes';
+
+/** The members whose files wait for the deletions, by space and member: said once for as long as it lasts, so without a window. */
+const filesWaitSaid = warnOnce<string>();
+
 /** Where the push and the pull of file deletions go on after a cycle that the page bound stopped. */
 const pushPlaces = new TransferPlaces<IsoPosition>(ISO_READ_START);
 const pullPlaces = new TransferPlaces<string>(ISO_START_CURSOR);
@@ -139,8 +164,8 @@ export interface FileSyncResult {
   pulledPaths: string[];
   /**
    * The requests of the leg itself (the file list, the file deletions both ways) that the member refused without a hold or a decline, or answered with
-   * a body nobody can read. They fail the member as a refused record page does (Q-1125). Neither a timeout nor a broken connection is here, nor a single
-   * file: those are logged, and tried again next cycle.
+   * a body nobody can read. They fail the member as a refused record page does (Q-1125). A timeout or a broken connection is here for the deletions,
+   * because the files of the cycle wait for them, and not for the file list. A single file never is: it is logged, and tried again next cycle.
    */
   stoppedEarly: string[];
 }
@@ -171,16 +196,11 @@ export async function syncFiles(
     // ── 1. Apply peer's file tombstones (deletions) first ─────────────────
     // Fetch tombstones before the manifest so that files deleted on the peer
     // are removed locally before the manifest comparison runs.
-    if (doPull) try {
-      if (await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, turn) === 'refused') stoppedEarly.push('file deletions pull');
-    } catch (err) {
-      if (answerIsUnreadable(err)) stoppedEarly.push('file deletions pull');
-      // Tombstone fetch is best-effort; continue with manifest sync.
-      log.warn(`File tombstone fetch from ${peerText(member.label)}: ${peerText(err)}`);
-    }
+    const pulled = doPull ? await pullFileTombstones(member, spaceId, remoteSpaceId, networkId, opts, turn) : 'whole';
 
     // ── 1b. Push our file tombstones to the peer ──────────────────────────
     // Files we deleted locally must be propagated to the peer so they disappear there too.
+    let pushed: DeletionLeg = 'whole';
     let refused = 0;
     let declined = 0;
     if (doPush) try {
@@ -211,6 +231,7 @@ export async function syncFiles(
           continue;
         }
         requests++;
+        pushed = 'passes';   // until the member's own answer is read: a throw in between leaves it so
         const ackInit = opts();
         const ackResp = await peerSafeFetch(endpoint, {
           ...ackInit,
@@ -238,13 +259,14 @@ export async function syncFiles(
           // receiver's authority, `fileTargetOf`, Q-405, so the origin's deletion of it is applied.)
           const body = await boundedJson<{ applied?: unknown; refused?: unknown; declined?: unknown } | null>(ackResp, 'sync peer');
           if (typeof body?.applied !== 'number') throw new UnreadableAnswerError('the answer does not say that the deletions were taken');
+          pushed = 'whole';
           refused += refusedCountOf(body);
           declined += declinedCountOf(body);
           recordFileTombstoneAck(member.instanceId, spaceId, ackedPositionFrom(ourTombstones));
         } else {
           const verdict = await transferRefusal(ackResp);
           turn?.refusedBy(verdict);
-          if (verdict === 'failed') stoppedEarly.push('file deletions push');
+          pushed = refusedLeg(verdict, ackResp.status);
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
@@ -255,7 +277,7 @@ export async function syncFiles(
         }
       }
     } catch (err) {
-      if (answerIsUnreadable(err)) stoppedEarly.push('file deletions push');
+      if (pushed === 'passes') pushed = brokenLeg(turn);
       log.warn(`Push file tombstones to ${peerText(member.label)}: ${peerText(err)}`);
     } finally {
       // Also when a later page failed: what the peer refused before it stays true, and a page that fails in every cycle would keep it unsaid.
@@ -263,11 +285,25 @@ export async function syncFiles(
       sayPeerDeclined('file tombstones', member.label, spaceId, declined);
     }
 
+    if (pulled === 'passes' || pulled === 'lasting') stoppedEarly.push('file deletions pull');
+    if (pushed === 'passes' || pushed === 'lasting') stoppedEarly.push('file deletions push');
+
     // ── 2. Fetch peer manifest and download new/changed files ─────────────
     // Only fetch the peer manifest if we need to pull or push (manifest comparison
     // drives both directions). When neither direction needs manifest, skip entirely.
     if (!doPull && !doPush) return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
     if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly }; }
+    // A deletion comes before the files. A member that holds one without the file's hash cannot refuse the bytes, and applies a deletion it holds no second
+    // time: given the deleted file, it would keep it.
+    const waiting = JSON.stringify([spaceId, member.instanceId]);
+    if (pulled === 'passes' || pushed === 'passes') {
+      leg.refused('deletions_not_exchanged');
+      stoppedEarly.push('files left out until the file deletions are exchanged');
+      filesWaitSaid(waiting, () => log.warn(`Space '${peerText(spaceId)}': no files are exchanged with ${peerText(member.label)} `
+        + 'until its file deletions can be; tried again next cycle.'));
+      return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
+    }
+    filesWaitSaid.forget(waiting);
     const manifestInit = opts();
     const resp = await peerSafeFetch(`${member.url}/api/sync/manifest?spaceId=${encodeURIComponent(remoteSpaceId)}&networkId=${encodeURIComponent(networkId)}`,
       { ...manifestInit, signal: turnSignal(manifestInit.signal, turn) });
@@ -650,7 +686,7 @@ export async function syncFiles(
  */
 async function pullFileTombstones(
   member: NetworkMember, spaceId: string, remoteSpaceId: string, networkId: string, opts: () => RequestInit, turn?: ExchangeTurn,
-): Promise<'refused' | void> {
+): Promise<DeletionLeg> {
   const peer = peerText(member.label);
   const delivery = deliveryOfMember(spaceId, member);
   const where = `sync pull file-tombstones from ${member.label}`;
@@ -658,28 +694,40 @@ async function pullFileTombstones(
   const ends = { memberId: member.instanceId, spaceId, remoteSpaceId };
   let cursor = pullPlaces.from(ends);
   for (let pages = 1; ; pages++) {
-    if (turn && !turn.mayContinue()) return;
+    if (turn && !turn.mayContinue()) return 'ended';
     const init = opts();
-    const tsResp = await peerSafeFetch(
-      `${member.url}/api/sync/file-tombstones?spaceId=${encodeURIComponent(remoteSpaceId)}&networkId=${encodeURIComponent(networkId)}&cursor=${cursor}`,
-      { ...init, signal: turnSignal(init.signal, turn) },
-    );
-    if (!tsResp.ok) {
-      const verdict = await transferRefusal(tsResp);
-      await tsResp.body?.cancel().catch(() => {});
-      // Only the first page can carry our own kept place; a cursor that the member just named is refused as any page is. The start is never given up.
-      if (verdict === 'failed' && tsResp.status === UNKNOWN_CURSOR_STATUS && pages === 1 && cursor !== ISO_START_CURSOR) {
-        pullPlaces.ended(ends);
-        cursor = ISO_START_CURSOR;
-        continue;
+    let answer: { tombstones: unknown[]; nextCursor?: unknown };
+    try {
+      const tsResp = await peerSafeFetch(
+        `${member.url}/api/sync/file-tombstones?spaceId=${encodeURIComponent(remoteSpaceId)}&networkId=${encodeURIComponent(networkId)}&cursor=${cursor}`,
+        { ...init, signal: turnSignal(init.signal, turn) },
+      );
+      if (!tsResp.ok) {
+        const verdict = await transferRefusal(tsResp);
+        await tsResp.body?.cancel().catch(() => {});
+        // Only the first page can carry our own kept place; a cursor that the member just named is refused as any page is. The start is never given up.
+        if (verdict === 'failed' && tsResp.status === UNKNOWN_CURSOR_STATUS && pages === 1 && cursor !== ISO_START_CURSOR) {
+          pullPlaces.ended(ends);
+          cursor = ISO_START_CURSOR;
+          continue;
+        }
+        turn?.refusedBy(verdict);
+        if (verdict === 'failed') log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
+        return refusedLeg(verdict, tsResp.status);
       }
-      turn?.refusedBy(verdict);
-      if (verdict !== 'failed') return;
-      log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
-      return 'refused';
+      answer = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');
+    } catch (err) {
+      log.warn(`File tombstone fetch from ${peer}: ${peerText(err)}`);
+      return brokenLeg(turn);
     }
-    const { tombstones: page, nextCursor } = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');
-    await applyPeerFileTombstones(spaceId, page, delivery, where);
+    const { tombstones: page, nextCursor } = answer;
+    // The member answered. What fails now fails here, and the page is asked for again next cycle.
+    try {
+      await applyPeerFileTombstones(spaceId, page, delivery, where);
+    } catch (err) {
+      log.warn(`File tombstones from ${peer} could not be applied: ${peerText(err)}`);
+      return 'whole';
+    }
     const next = serverCursorOf(nextCursor);
     // The end, an answer without pages, or a member that names the place it was asked for: none of them is a place to go on from.
     if (next === undefined || next === null || next === cursor) pullPlaces.ended(ends);
@@ -688,13 +736,13 @@ async function pullFileTombstones(
         log.warn(`File tombstones from ${peer}: a full answer of ${page.length} with no nextCursor — an older server's answer may be truncated, `
           + 'and the deletions past it are not read until it is upgraded.');
       }
-      return;
+      return 'whole';   // also when it was cut: no later cycle reads the rest either
     }
-    if (next === null) return;
-    if (next === cursor) { log.warn(`File tombstones from ${peer}: the peer answered the cursor it was given; stopped.`); return; }
+    if (next === null) return 'whole';
+    if (next === cursor) { log.warn(`File tombstones from ${peer}: the peer answered the cursor it was given; stopped.`); return 'whole'; }
     if (stopAtPageBound(outcome, (why) => log.warn(`File tombstones from ${peer} stopped: ${logSafe(why)}; the rest is read next cycle.`), pages, MAX_TRANSFER_PAGES)) {
       pullPlaces.stoppedAt(ends, next);
-      return;
+      return 'whole';
     }
     cursor = next;
   }

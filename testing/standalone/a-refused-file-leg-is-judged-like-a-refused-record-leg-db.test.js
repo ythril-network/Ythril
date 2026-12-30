@@ -9,7 +9,8 @@
  * ## The rule
  *
  * Every row asks the record leg and the file leg the SAME answer and compares what each cycle came to, so neither expectation is written by hand. A timeout
- * or a broken connection inside the file leg is not a refusal and stays a warning: a member with many files can need longer for its list than one request has.
+ * or a broken connection on the file list is not a refusal and stays a warning: a member with many files can need longer for its list than one request has.
+ * On the file deletions it fails the member: `no-file-travels-past-a-deletion-that-was-not-taken-db`.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/a-refused-file-leg-is-judged-like-a-refused-record-leg-db.test.js
  */

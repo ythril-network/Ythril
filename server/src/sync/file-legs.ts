@@ -31,6 +31,7 @@ import type { PeerUnreadable } from '../files/unreadable-paths.js';
 export const LEG_EXITS = [
   'not_pulled',        // the leg does not pull from this member (push only)
   'turn_stopped',      // the space's turn ended before the leg did (an act registered, shutdown)
+  'deletions_not_exchanged', // the file deletions could not be exchanged for a moment, and the files wait for them
   'manifest_refused',  // the peer's manifest could not be read
   'outside',           // an entry of the peer's manifest names a path outside the space
   'unreadable_here',   // a path this side could not look at was left alone

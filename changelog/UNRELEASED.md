@@ -62,6 +62,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | After each start a space answers members `503 positions_building` until its stored dates were read; members read that as "wait" | None |
 | While a member still runs 6.x, an entry whose date was put into the standard form can show an open version; nothing is lost | Settle it like any other, and upgrade every member |
 | Chunks of an upload that leave a gap or overlap answer `409 upload_parts_do_not_fit`, not `400`, and are dropped | Send the file again from its first chunk |
+| No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or `5xx`, or not at all; it reads `failed` for that cycle | None when it passes; else look at that member's server |
 
 ### Added
 
@@ -447,6 +448,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** after a restore, a rename of a space or a reload of `config.json`, a member is sent every new record and file deletion. Before, some were passed over.
 - **Sync:** a member's version of a file that is kept as a conflict copy is stored once. Before, every sync and every upload of that version added one more copy.
 - **Sync:** a member is offered a file again when it lost it, holds another version of it by now, or refused it over chunks of an earlier try that were cut to another size. Before, its earlier answer held until the file changed here or the server restarted.
+- **Sync:** the files of a space wait while its file deletions cannot be exchanged with a member. Before, a deleted file could reach a member that had the deletion already, and stay there.
 - **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.

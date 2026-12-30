@@ -177,6 +177,10 @@ leaving the request hanging; this brain keeps its place and sends the page again
 stopped until the peer's database recovers. The peer's own Server Log names the stalled write
 (`record position held …`).
 
+**Files wait while file deletions cannot be exchanged.** A cycle exchanges the deletions of files first. When a member cannot answer
+that for a moment, the cycle leaves all files of the space out for that member, says so in its errors (*files left out until the file
+deletions are exchanged*), and the next cycle tries again. If it says so on every cycle, look at the server of that member.
+
 Each member row in the expanded card also shows its **last successful sync** (or *Never synced*) and, when a peer's recent sync attempts have been failing, a red **Failing (N)** badge counting the consecutive cycles in which the peer did not answer, or answered with an error — so you can spot a stuck peer without opening the full history. A **Local store failing (N)** badge counts the consecutive cycles in which this brain's own database failed while it stored what the peer sent; the network's status chip turns *degraded* at 3. It is about this brain, not the peer: look at this brain's database and Server Log, not at the peer.
 
 **A *Version too old* badge is a different thing from *Failing (N)*, and telling them apart saves an
