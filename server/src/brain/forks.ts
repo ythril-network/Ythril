@@ -807,9 +807,11 @@ export async function resolveFork(spaceId: string, raw: Readonly<Record<string, 
   if (!written) throw new ForkRefusal(409, `the parent '${peerText(parentId)}' of ${word.toLowerCase()} fork '${peerText(forkId)}' changed while it was being resolved; list again`);
 
   // ── 2. Siblings of the same body, what named the forks, and the forks behind tombstones issued here ─────────────────────────────────────
-  const forkHash = contentOf(family, fork).hash;
+  // A redacted one has none and is none: two that read alike now can have said different things.
+  const said = (row: Record<string, unknown> & { _id: string }): string | undefined => (row['contentRedacted'] === true ? undefined : contentOf(family, row).hash);
+  const forkSaid = said(fork);
   const siblings = (await coll.find(asFilter<{ _id: string }>({ forkOf: parentId, _id: { $ne: forkId } }), { projection: NEVER_RETURNED_PROJECTION }).toArray() as Array<Record<string, unknown> & { _id: string; seq?: number }>)
-    .filter(s => contentOf(family, s).hash === forkHash);
+    .filter(s => forkSaid !== undefined && said(s) === forkSaid);
   const gone = [fork, ...siblings];
   const before = await referencesTo(spaceId, kind, gone.map(g => g._id));
   const now = new Date().toISOString();

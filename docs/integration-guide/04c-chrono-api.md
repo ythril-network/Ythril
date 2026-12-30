@@ -129,7 +129,7 @@ An offset is not kept: `2026-12-25T00:30+01:00` is stored as `2026-12-24T23:30:0
 day itself is what matters, send the day alone.
 
 A date without one clear meaning is a `400` that names the field and what to send, on every door that writes an entry. A bulk write refuses
-that item alone, with the same words in `errors`, and names each date it stored in another form in `normalised`:
+that item alone, with the same words in `errors`, and says in `normalised` what was sent for each date it stored in another form:
 
 | you send | why it is refused |
 |---|---|

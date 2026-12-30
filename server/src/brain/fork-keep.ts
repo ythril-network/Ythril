@@ -25,6 +25,7 @@ import { NEVER_RETURNED_PROJECTION } from './read-projection.js';
 import { writeFilterFor } from './write-precondition.js';
 import { writeAtReadVersion } from './write-at-read-version.js';
 import { BODY_FIELDS_OF } from '../sync/authored-content.js';
+import { equalSeqSwapGuard } from '../sync/upsert-plan.js';
 import { turnWrittenDates } from './stated-dates.js';
 import { ABSENT_KEEPS_STORED } from '../sync/incoming-schemas.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, type MetaForWrite } from '../spaces/schema-stamp.js';
@@ -85,8 +86,9 @@ async function classifyKeep(
 
 /**
  * Write `kept`'s whole body onto `parent` as a local edit stamped above `aboveVersion` (both versions), filtered by the parent's listed version
- * (`ifMatchSeq`). One `$set`/`$unset` over the family's body (`BODY_FIELDS_OF`); `blank` (a redaction's fields) is not written. Returns the parent as
- * stored, or null when it moved since it was listed. Throws a {@link SchemaViolationError} when the space's schema refuses the body it would leave.
+ * (`ifMatchSeq`) and by the content `parent` was read with. One `$set`/`$unset` over the family's body (`BODY_FIELDS_OF`); `blank` (a redaction's
+ * fields) is not written. Returns the parent as stored, or null when it moved since it was listed or its content was replaced since it was read.
+ * Throws a {@link SchemaViolationError} when the space's schema refuses the body it would leave.
  */
 export async function writeKeptBody(
   spaceId: string, family: BrainCollection, parent: Record<string, unknown> & { _id: string }, kept: Record<string, unknown>,
@@ -139,7 +141,9 @@ export async function writeKeptBody(
     // The restamp sets each guard the edge now earns and drops every other one in the same write.
     const unset = restamp ? { ...$unset, ...Object.fromEntries(Object.keys(UNSET_GUARD).filter(f => !(f in restamp)).map(f => [f, ''])) } : $unset;
     if (Object.keys(unset).length > 0) update['$unset'] = unset;
-    return coll.findOneAndUpdate(asFilter<{ _id: string }>(writeFilterFor(parent._id, { readSeq: at.readSeq, ifMatchSeq })), update as never,
+    // Its version alone does not name the parent that was read: an arriving copy that wins a tie replaces a record at the same one.
+    const asRead = equalSeqSwapGuard(family, parent._id, ifMatchSeq, parent);
+    return coll.findOneAndUpdate(asFilter<{ _id: string }>({ $and: [writeFilterFor(parent._id, { readSeq: at.readSeq, ifMatchSeq }), asRead] }), update as never,
       { returnDocument: 'after', projection: NEVER_RETURNED_PROJECTION }) as Promise<Record<string, unknown> | null>;
   }, 'fork.resolve', aboveVersion));
 }
