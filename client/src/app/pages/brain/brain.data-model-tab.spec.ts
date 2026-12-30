@@ -237,19 +237,31 @@ describe('the Data model tab (C1)', () => {
     expect(page.spaceMeta.failed()).toBe(false);
   });
 
-  it('the description is read again when the open space is saved in its settings, and not when another space is', () => {
-    const { page, read } = mountOnWork(of(described('work'))), spaceOf = (id: string) => page.spaces().find((s) => s.space.id === id)!.space;
+  /** The settings pop-up of the open space: opened, with a save in it, and closed. */
+  const settingsOf = (page: BrainComponent) => {
+    const work = page.spaces().find((s) => s.space.id === 'work')!.space;
+    return {
+      savedIn: (): void => { page.openSpaceSettings(); TestBed.tick(); page.onSpaceSaved(work); TestBed.tick(); },
+      closed: (): void => { page.spaceSettings.closeSettings(); TestBed.tick(); },
+    };
+  };
+
+  // a save that converts records leaves the pop-up open while they are converted: a model read before that shows them half done
+  it('the description is read again when the settings pop-up closes, and not while it stands', () => {
+    const { page, read } = mountOnWork(of(described('work'))), settings = settingsOf(page), mode = (): string | undefined => page.store.spaceMeta()?.validationMode;
     read.answer = of(described('work', 'strict'));
-    page.onSpaceSaved(spaceOf('home'));
-    expect(page.store.spaceMeta()?.validationMode, 'it was read again for another space').toBe('off');
-    page.onSpaceSaved(spaceOf('work'));
-    expect(page.store.spaceMeta()?.validationMode).toBe('strict');
+    settings.savedIn();
+    expect(page.spaceSettings.settingsSpace()?.id, 'premise: the pop-up stands').toBe('work');
+    expect(mode(), 'it was read at the save').toBe('off');
+    settings.closed();
+    expect(mode()).toBe('strict');
   });
 
   it('a description that cannot be read again after a save stays, and nothing is said of it; of a space it holds none of, the page says so', async () => {
-    const { page, read } = mountOnWork(of(described('work')));
+    const { page, read } = mountOnWork(of(described('work'))), settings = settingsOf(page);
     read.answer = throwError(() => new Error('down'));
-    page.onSpaceSaved(page.spaces().find((s) => s.space.id === 'work')!.space);
+    settings.savedIn();
+    settings.closed();
     expect([page.store.spaceMeta()?.spaceId, page.spaceMeta.failed()], 'the forms lost the types of the open space').toEqual(['work', false]);
     await page.selectSpace('home');
     expect([page.store.spaceMeta(), page.spaceMeta.failed()]).toEqual([null, true]);
