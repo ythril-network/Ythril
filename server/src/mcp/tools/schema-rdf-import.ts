@@ -39,7 +39,7 @@ export const import_schema_rdfTool: ToolHandler = {
     + 'the file does not name is left as it is; only type schemas are built, never the space\'s purpose, validation mode, strict linkage or '
     + 'rules. Every statement is answered as taken (the field it set) or not taken (why), named up to '
     + `${SCHEMA_RDF_ENTRIES_NAMED_MAX} of each and all counted; an entry leaves out a value of more than ${ENTRY_VALUE_MAX} characters and names its `
-    + 'field in leftOut (typeSchemas holds it whole). A file that contradicts itself, a name collision, an address clash or a reference to a missing library entry refuses the whole file and writes nothing; run with dryRun first to see what it would build. '
+    + 'field in leftOut (the file holds it whole, and typeSchemas where the import adds or changes the type). A file that contradicts itself, a name collision, an address clash or a reference to a missing library entry refuses the whole file and writes nothing; run with dryRun first to see what it would build. '
     + 'Same as POST /api/spaces/:id/schema-rdf.\n\n'
     + 'COST: needs `schema: write`, for a dry run too, and a file whose shapes give a type rules `schema: admin`. A space in a '
     + 'network is refused: there a schema change is the network\'s to vote on through schema_update, and the refusal '

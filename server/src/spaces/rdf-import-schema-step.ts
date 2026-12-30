@@ -44,7 +44,7 @@ import {
   proposeSchemaFromRdf, judgeSchemaProposal, schemaBoundRefusal, writeSchemaProposal, proposedBodyOf, SCHEMA_RDF_FROM_DEFAULT, SCHEMA_RDF_RUNG,
   type InferStep, type SchemaProposal,
 } from './schema-rdf-import-act.js';
-import { namedChange } from './schema-rdf-entries.js';
+import { namedChange, namedInferred } from './schema-rdf-entries.js';
 
 /** The statuses this step answers with, each named. */
 const HTTP = { BAD_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, TOO_LARGE: 413, UNPROCESSABLE: 422 } as const;
@@ -186,7 +186,7 @@ const declaringOf = (from: readonly ImportSchemaSource[]): SchemaSource[] => fro
  * the inference. The step file keeps the changes themselves.
  */
 function stepNamesOf(from: readonly ImportSchemaSource[], changes: readonly SchemaChange[], inferred: InferredBlock | undefined): Pick<RdfImportSchemaReport, 'from' | 'changes' | 'changesCount' | 'inferred'> {
-  return { from: [...from], changes: changes.slice(0, SCHEMA_TYPES_NAMED_MAX).map(namedChange), changesCount: changes.length, ...(inferred ? { inferred } : {}) };
+  return { from: [...from], changes: changes.slice(0, SCHEMA_TYPES_NAMED_MAX).map(namedChange), changesCount: changes.length, ...(inferred ? { inferred: namedInferred(inferred) } : {}) };
 }
 
 /** The inference's thresholds as a door sends them (Q-755); each needs `data` in `from`. */

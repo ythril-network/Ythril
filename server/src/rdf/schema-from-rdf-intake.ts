@@ -19,7 +19,7 @@ export interface SchemaBound { name: string; limit: number }
 /** What a file past the bound of work is refused with, whether its statements were read or not even taken in: what was counted, the limit, and what helps. */
 export const schemaReadsText = (limit: number): string =>
   `reading it counts more than ${limit} units, the most for one schema file (its statements, the length of their texts, and what is looked at or kept for each type and property): `
-  + 'split the file by type, and import the parts one after the other';
+  + 'split the file by type, and import the parts one after the other with expand';
 
 /** The characters of the texts a term holds. */
 function charactersOf(term: Term): number {
