@@ -5,8 +5,10 @@
  *
  * `keep-both` with a `rename` and `save-to-space` put a file where none was. Such a file is a person's new file, so what an upload leaves
  * behind is there when the resolution answers `200`: a record with this instance as its author, the hash and size of the bytes that stand
- * at the name, the time of the choice, a queued analysis, and the event `file.created`. Held on both doors
- * (`POST /api/conflicts/:id/resolve` and `POST /api/conflicts/bulk-resolve`), by comparing with a real upload and by values written here.
+ * at the name, the time of the choice, a queued analysis, and the event `file.created`. Held on both routes
+ * (`POST /api/conflicts/:id/resolve` and `POST /api/conflicts/bulk-resolve`) and both MCP tools, by comparing with a real upload and by
+ * values written here. `keep-both` without a name leaves the copy where it lies, and the file it then is has the same record. A conflict
+ * that holds several copies does all this for each copy it keeps.
  *
  * ## The order, and what each failure leaves
  *
@@ -34,7 +36,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
-import { openFileActDoors } from './_file-act-doors.mjs';
+import { openFileActDoors, RESOLUTION_DOORS } from './_file-act-doors.mjs';
 import { caseInsensitiveAt } from './_move-destination.mjs';
 import { injectStoreFault, parkWrites, setWriteBoundForTest, settleWithin, STORE_WRITE_METHODS, withValidator } from './_write-faults.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
@@ -75,14 +77,7 @@ async function conflict({ content = `the member's version ${seq}`, conflict: cop
 /** A person's upload of `content` through the file router. */
 const upload = (p, content) => acts.post('upload', { query: { path: p }, body: Buffer.from(content), headers: { 'content-type': 'application/octet-stream' } });
 
-/** The two doors of a resolution, answering alike: whether it was done, and the status of what refused it. */
-const DOORS = [
-  { door: 'single', resolve: async (id, action, opts) => { const res = await acts.conflicts.resolve(id, action, opts); return { done: res.code === 200, status: res.code, res }; } },
-  { door: 'bulk', resolve: async (id, action, opts) => {
-    const res = await acts.conflicts.bulk([id], action, opts);
-    return { done: res.code === 200 && res.body?.resolved === 1, status: res.body?.failed?.[0]?.status ?? res.code, res };
-  } },
-];
+const DOORS = RESOLUTION_DOORS.map(({ door, resolve }) => ({ door, resolve: (...choice) => resolve(acts, ...choice) }));
 const [SINGLE] = DOORS;
 
 /** Each choice that puts the copy where no file was: where the kept file then stands. */
@@ -212,6 +207,88 @@ describe('a conflict copy that is kept under a name has the record of an upload'
         stored.resetStoredKeyCacheForTests();
       }
     });
+  });
+
+  describe('a copy that is kept where it lies', () => {
+    for (const { door, resolve } of DOORS) {
+      it(`${door}: the file at the copy's own name has the record and the analysis of an upload`, async () => {
+        const { id, content } = await conflict();
+        const file = inode(S, COPY);
+        const answer = await resolve(id, 'keep-both', {});
+        assert.ok(answer.done, `the resolution was refused: ${say(answer.res)}`);
+        assert.deepEqual(await wrongWith(S, COPY, content), [], 'what stands at the copy\'s name');
+        assert.equal(inode(S, COPY), file, 'the copy was written anew');
+        assert.equal(await acts.conflicts.record(id), null, 'the conflict is still open');
+
+        const up = await upload('uploaded.txt', content);
+        assert.ok([201, 202].includes(up.code), `fixture: the upload was refused: ${say(up)}`);
+        assert.deepEqual(shapeOf(await rowOf(S, COPY)), shapeOf(await rowOf(S, 'uploaded.txt')), 'the record differs from an upload\'s');
+        assert.deepEqual(shapeOf(await jobOf(S, COPY)), shapeOf(await jobOf(S, 'uploaded.txt')), 'the queued analysis differs from an upload\'s');
+      });
+    }
+
+    it('the record is refused: the conflict stays open, nothing changed, and the same choice works later', async () => {
+      const { id, content } = await conflict();
+      const before = await snapshot();
+      const refused = await withValidator(acts.door.mongo.getDb(), `${S}_files`, { sha256: { $ne: sha(content) } }, () => SINGLE.resolve(id, 'keep-both', {}));
+      assert.ok(refused.status >= 500, `answered ${say(refused.res)} although the record was refused`);
+      assert.deepEqual(await snapshot(), before, 'a resolution that was not done changed something');
+      assert.ok((await SINGLE.resolve(id, 'keep-both', {})).done, 'the same choice was refused');
+      assert.deepEqual(await wrongWith(S, COPY, content), []);
+    });
+
+    it('a copy that is gone closes its conflict and leaves no record', async () => {
+      const { id } = await conflict();
+      fs.rmSync(abs(S, COPY));
+      const answer = await SINGLE.resolve(id, 'keep-both', {});
+      assert.ok(answer.done, say(answer.res));
+      assert.equal(await rowOf(S, COPY), null, 'a record names a file that is not there');
+      assert.equal(await acts.conflicts.record(id), null);
+    });
+  });
+
+  describe('a conflict that holds several copies', () => {
+    const OLDER = ['doc_2026-08-30T00-00-00-000Z_Peer.txt', 'doc_2026-08-29T00-00-00-000Z_Peer.txt'];
+
+    /** {@link conflict} with the copies that came before its newest one. */
+    async function withOlder() {
+      const { id, content } = await conflict({ content: 'the newest version' });
+      const older = OLDER.map((at, i) => ({ path: at, content: `older version ${i}` }));
+      for (const o of older) await acts.files.writeFile(S, o.path, o.content);
+      await acts.door.coll(S, 'conflicts').updateOne({ _id: id }, { $set: { olderCopies: older.map(o => (
+        { path: o.path, detectedAt: COPY_TIME.toISOString(), size: Buffer.byteLength(o.content), sha256: sha(o.content) })) } });
+      return { id, content, older };
+    }
+
+    for (const { way, action, opts, space, at } of [...WAYS, { way: 'keep-both without a name', action: 'keep-both', opts: {}, space: S, at: COPY }]) {
+      it(`${way}: every copy that is kept has the record of an upload`, async () => {
+        const { id, content, older } = await withOlder();
+        const res = await acts.conflicts.resolve(id, action, opts);
+        assert.equal(res.code, 200, say(res));
+        assert.equal(res.body?.status, 'resolved', say(res));
+        const wrong = [...await wrongWith(space, at, content)];
+        for (const o of older) wrong.push(...await wrongWith(space, o.path, o.content));
+        assert.deepEqual(wrong, []);
+        assert.equal(await acts.conflicts.record(id), null, 'the conflict is still open');
+      });
+    }
+
+    for (const { way, action, opts, space, at } of [WAYS[0], WAYS[1]]) {
+      it(`${way}: a copy whose record is refused stays open by itself, and the same choice finishes it`, async () => {
+        const { id, content, older: [first, second] } = await withOlder();
+        const res = await withValidator(acts.door.mongo.getDb(), `${space}_files`, { sha256: { $ne: sha(first.content) } }, () => acts.conflicts.resolve(id, action, opts));
+        assert.equal(res.body?.status, 'partial', say(res));
+        assert.deepEqual(res.body.olderFailed.map(f => f.path), [first.path], say(res));
+        assert.deepEqual([...await wrongWith(space, at, content), ...await wrongWith(space, second.path, second.content)], []);
+        assert.equal(read(S, first.path), first.content, 'the copy left its place');
+        assert.equal((await acts.conflicts.record(id))?.conflictPath, first.path, 'the copy that is not recorded is not the open one');
+
+        const again = await acts.conflicts.resolve(id, action, action === 'save-to-space' ? { targetSpaceId: T } : {});
+        assert.equal(again.code, 200, say(again));
+        assert.deepEqual(await wrongWith(space, first.path, first.content), []);
+        assert.equal(await acts.conflicts.record(id), null);
+      });
+    }
   });
 
   describe('the name', () => {
