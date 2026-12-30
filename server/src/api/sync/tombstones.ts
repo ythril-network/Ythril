@@ -14,7 +14,7 @@ import { sendCaughtFailure } from '../send-failure.js';
 import { withinWriteBound } from '../../db/write-bound.js';
 import { applyPeerTombstones, MAX_TOMBSTONES_PER_REQUEST } from '../../sync/tombstone-apply.js';
 import {
-  publishedFileTombstones, publishedFileTombstonePage, fileTombstoneOnTheWire, FILE_TOMBSTONE_PAGE, LEGACY_FILE_TOMBSTONE_LIMIT,
+  assertFileDeletionsPlaced, publishedFileTombstones, publishedFileTombstonePage, fileTombstoneOnTheWire, FILE_TOMBSTONE_PAGE, LEGACY_FILE_TOMBSTONE_LIMIT,
 } from '../../files/tombstones.js';
 import { applyPeerFileTombstones } from '../../files/peer-tombstone-apply.js';
 
@@ -129,7 +129,8 @@ syncTombstonesRouter.post('/tombstones', syncRateLimit, requireAuth, denyReadOnl
  * (an ISO instant, applied to the position) is still accepted there.
  *
  * Only published tombstones, and only their wire shape: a tombstone whose act has not happened is never served (bundle-30
- * I15), and a position or a local field never leaves this instance.
+ * I15), and a position or a local field never leaves this instance. A read that begins at the start answers `503 positions_building` while a deletion
+ * from before positions existed has none: it would not be in the answer.
  */
 syncTombstonesRouter.get('/file-tombstones', syncRateLimit, requireAuth, async (req, res) => {
   try {
@@ -141,11 +142,13 @@ syncTombstonesRouter.get('/file-tombstones', syncRateLimit, requireAuth, async (
     if (cursor !== undefined && cursor !== '') {
       const after = isoReadStart(cursor);
       if (after === undefined) { res.status(400).json({ error: BAD_ISO_CURSOR }); return; }
+      await assertFileDeletionsPlaced(spaceId, after);
       const page = await publishedFileTombstonePage(spaceId, after, FILE_TOMBSTONE_PAGE);
       res.json({ tombstones: page.rows.map(fileTombstoneOnTheWire), nextCursor: page.next });
       return;
     }
     if (since !== undefined && since !== '' && typeof since !== 'string') { res.status(400).json({ error: BAD_SINCE_INSTANT }); return; }
+    await assertFileDeletionsPlaced(spaceId, { at: (since as string | undefined) ?? '' });
     const rows = await publishedFileTombstones(spaceId, { ...(since ? { since: since as string } : {}), limit: LEGACY_FILE_TOMBSTONE_LIMIT });
     res.json({ tombstones: rows.map(fileTombstoneOnTheWire) });
   } catch (err) {

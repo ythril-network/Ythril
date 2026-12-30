@@ -167,7 +167,8 @@ export class VersionsTurnTimeout extends StoreTimeout {
 export const POSITIONS_BUILDING = 'positions_building';
 
 /**
- * A sync read or write met a space whose positions are not built yet (its first carry, or a repair, is owed: `sync/positions-owed.ts`). The doors
+ * A sync read or write met a space whose positions are not built yet (its first carry, or a repair, is owed: `sync/positions-owed.ts`), or a transfer of
+ * file deletions began in one that holds a deletion without a position (`files/tombstones.ts`). The doors
  * answer it `503` with `code: 'positions_building'`; the sender reads that code as HELD, not as a failed member, and tries again next cycle. A
  * housekeeping walk reads it as "not ready: skipped this tick" (`walkVerdict`), never as the space's failure.
  */

@@ -107,33 +107,28 @@ describe('a file tombstone position is held below an uncommitted stamp', { skip 
       + 'from a later tombstone while T1\'s write was uncommitted, so the deleted file returns from the one peer that holds it');
   });
 
-  // A transfer that begins places what has no place itself: a member that was not told of an old deletion offers its copy of the file as a new one. So there
-  // the pass may find nothing left to stamp, and the place the transfer gave is held below the parked one all the same.
-  for (const [which, after, stamps] of [['goes on behind its first page', { at: '2026-01-01T00:00:00.000Z' }, [1]], ['begins', undefined, [0, 1]]]) {
-    it(`the legacy pass, beside a transfer that ${which}: a position stamped by positionLegacyFileTombstones is held below the same way`, async () => {
-      const T1 = { _id: 'legacy-1', spaceId: S, path: 'legacy.txt', deletedAt: '2026-01-01T00:00:00.000Z' };
-      await acts.door.coll(S, 'file_tombstones').insertOne(T1);
-      const park = armStamp();
-      let pass;
-      let upTo = null;
-      let sent = [];
-      try {
-        pass = tombstones.positionLegacyFileTombstones(S);
-        await park.reached('the legacy pass');
-        await elapse(5, 'timestamps differ: the later position must differ from the parked stamp');   // the later position must differ from the stamp at millisecond resolution
-        const at = new Date().toISOString();
-        await acts.door.coll(S, 'file_tombstones').insertOne({ _id: 'later-1', spaceId: S, path: 'later.txt', deletedAt: at, positionAt: at });
-        ({ upTo, sent } = await sentThenAcknowledged(S, after));
-      } finally {
-        park.release();
-      }
-      assert.ok(stamps.includes(await pass), 'fixture: the legacy pass stamped no row');
-      const stamped = await rowOf('legacy.txt');
-      assert.ok(stamped && typeof stamped.positionAt === 'string', `fixture: the legacy row was never stamped: ${JSON.stringify(stamped)}`);
-      if (upTo !== null) await pruneAt(S, upTo);
-      assert.ok(sent.includes('legacy.txt') || await rowOf('legacy.txt'),
-        `the legacy row (position ${stamped.positionAt}) was pruned although no push was ever sent it: the acknowledgement at ${upTo} `
-        + 'covered a position the pass had stamped and not yet written');
-    });
-  }
+  it('the legacy pass: a position stamped by positionLegacyFileTombstones is held below the same way', async () => {
+    const T1 = { _id: 'legacy-1', spaceId: S, path: 'legacy.txt', deletedAt: '2026-01-01T00:00:00.000Z' };
+    await acts.door.coll(S, 'file_tombstones').insertOne(T1);
+    const park = armStamp();
+    let pass;
+    let upTo = null;
+    try {
+      pass = tombstones.positionLegacyFileTombstones(S);
+      await park.reached('the legacy pass');
+      await elapse(5, 'timestamps differ: the later position must differ from the parked stamp');   // the later position must differ from the stamp at millisecond resolution
+      const at = new Date().toISOString();
+      await acts.door.coll(S, 'file_tombstones').insertOne({ _id: 'later-1', spaceId: S, path: 'later.txt', deletedAt: at, positionAt: at });
+      ({ upTo } = await sentThenAcknowledged(S));
+    } finally {
+      park.release();
+    }
+    assert.equal(await pass, 1, 'fixture: the legacy pass stamped no row');
+    const stamped = await rowOf('legacy.txt');
+    assert.ok(stamped && typeof stamped.positionAt === 'string', `fixture: the legacy row was never stamped: ${JSON.stringify(stamped)}`);
+    if (upTo !== null) await pruneAt(S, upTo);
+    assert.ok(await rowOf('legacy.txt'),
+      `the legacy row (position ${stamped.positionAt}) was pruned although no push was ever sent it: the acknowledgement at ${upTo} `
+      + 'covered a position the pass had stamped and not yet written');
+  });
 });

@@ -669,7 +669,8 @@ answer is lost is read back while the hold is still held. On the serving instanc
   `cursor` is NOT that, it reads as none and answers the legacy way). After that a client only echoes `nextCursor` ([why it is a position](../sync-protocol.md#lastfiletombstoneackedat--the-same-bound-for-file-tombstones-from-acknowledgement)).
   **Without `cursor` it answers as it always did**, in one answer cut at a fixed ceiling, with no `nextCursor`;
   a client that never sends one cannot read past that ceiling, and a client that gets a full answer with no
-  `nextCursor` from an older server should treat it as possibly cut. **The sync engine deliberately omits `since`**: a file tombstone
+  `nextCursor` from an older server should treat it as possibly cut. In both modes a read from the beginning answers `503 positions_building`
+  ([Held spaces](#held-spaces)) while a deletion stored by a release before 6.0 has no position yet: ask again a minute later. **The sync engine deliberately omits `since`**: a file tombstone
   carries its original `deletedAt` and can be relayed onward long afterwards, so filtering by it would skip an older
   deletion arriving late and the file would stay. Use it only if you can tolerate that.
 - `POST /api/sync/file-tombstones` applies file delete tombstones (`{ spaceId, tombstones: [...] }`), at most as many

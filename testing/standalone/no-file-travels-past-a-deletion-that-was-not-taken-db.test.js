@@ -16,9 +16,9 @@
  *  3. One deletion that cannot be applied HERE holds up no other: the rest of its page and the pages behind it are applied, its path stays out in both
  *     directions, and every other file goes. A failure of this instance's database is not one deletion's, whether it meets the member's deletions or the
  *     page of our own: no file goes in that cycle, and the cycle counts it as this instance's failure and not as the member's.
- *  4. A deletion from before positions existed gets its place when a transfer of deletions begins, so the first page names it, to a member that asks
- *     with a cursor, to one that asks without, and in what this instance sends itself. A clock that is not read fails the page: rule 1 at the member,
- *     rule 3 here.
+ *  4. A deletion from before positions existed is never left out unsaid. A request writes nothing in the space it reads, so until such a deletion has its
+ *     place the answer is `503 positions_building`, with a cursor and without. It reads as "held": no file of the space goes, and no failure is counted. A
+ *     deletion that can get no place holds nothing up. This instance places its own before it sends them; a clock that is not read is rule 3.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/no-file-travels-past-a-deletion-that-was-not-taken-db.test.js
  */
@@ -80,21 +80,6 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
     await door.reset();
     door.seedPeerFile(S, NEW_THERE, 'made there');
     door.writeLocalFile(S, NEW_HERE, 'made here');
-  });
-
-  // The first case of the file on purpose: the clock of a space is read once per process, and every later case has the member read it.
-  it('the member cannot read the clock of its deletions: its page is an error, no file goes in that cycle, and the next one brings both', async () => {
-    await door.coll(door.peerSide(S), 'file_tombstones').insertOne(unplaced(GONE, 1));
-    await heldFromMember(GONE);
-    const restore = failTheSeedRead(door.mongo, door.peerSide(S), { field: 'positionAt' });
-    let first;
-    try { first = await door.logsDuring(() => door.cycle()); } finally { restore(); }
-    assert.ok(first.lines.some(l => /file tombstones from/i.test(l) && l.includes('503')), `control: the member answered its page: ${first.lines.join(' | ')}`);
-    assert.equal(await placeAt(door.peerSide(S), GONE), undefined, 'a deletion got a place from a clock that was not read');
-    assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [false, []], 'a file travelled past a deletion that was not taken');
-
-    await door.cycle();
-    assert.deepEqual([door.localFileExists(S, GONE), door.localFileExists(S, NEW_THERE), sentPaths()], [false, true, [NEW_HERE]]);
   });
 
   /** What passes by itself, on each of the two requests about deletions. */
@@ -337,37 +322,66 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
 
   describe('a deletion stored before deletions had a place', () => {
     const PLACED = 'deleted-with-a-place.txt';
+    const ours = (t) => ({ ...t, spaceId: S, issuer: door.instanceId });
+    /** What the member's own housekeeping does for it. */
+    const placeAtTheMember = async () => (await import('../../server/dist/files/tombstones.js')).positionLegacyFileTombstones(door.peerSide(S));
 
-    it('the member\'s first page names it beside one that was placed long ago, and both copies here go', async () => {
-      await door.coll(door.peerSide(S), 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
+    it('the member has not placed it yet: the space waits, no failure is counted, nothing is written there, and then the deletions come with the files', async () => {
+      const there = door.peerSide(S);
+      await door.coll(there, 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
       for (const p of [GONE, PLACED]) await heldFromMember(p);
+      door.member().consecutiveFailures = 0;
+      const { out, historyErrors, metric } = await door.cycle();
+      assert.equal(door.state.fileTombstoneRequests.length, 1, 'control: the member was not asked');
+      assert.equal(await placeAt(there, GONE), undefined, 'a request wrote in the space it reads');
+      assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [false, []], 'a file travelled past a deletion that the member did not name');
+      assert.deepEqual([door.member().consecutiveFailures ?? 0, metric.failed ?? 0], [0, 0], `the wait counts as a failure: ${JSON.stringify(historyErrors)}`);
+      assert.deepEqual((out.held ?? []).map(h => h.spaceId), [S], `the result does not say that the space waits: ${JSON.stringify(out)}`);
+
+      assert.equal(await placeAtTheMember(), 1);
       await door.cycle();
-      assert.equal(door.localFileExists(S, PLACED), false, 'control: the page was not applied');
-      assert.equal(door.localFileExists(S, GONE), false, 'the page left the old deletion out, and the copy stays');
+      assert.deepEqual([GONE, PLACED, NEW_THERE].map(p => door.localFileExists(S, p)), [false, false, true]);
       assert.deepEqual(sentPaths(), [NEW_HERE], 'a deleted file was offered to the member that deleted it');
     });
 
-    it('it is placed once: the next transfer leaves its place as it is, and that of the other one', async () => {
-      const there = door.peerSide(S);
-      await door.coll(there, 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
+    for (const [asked, cursored] of [['with the cursor of a first page', true], ['without a cursor, as an older release asks', false]]) {
+      it(`asked ${asked}: "not ready" and nothing written, and with its place the deletion is in the answer`, async () => {
+        const { ISO_START_CURSOR } = await import('../../server/dist/util/seq-keyset.js');
+        const query = new URLSearchParams({ spaceId: S, ...(cursored ? { cursor: ISO_START_CURSOR } : {}) });
+        const ask = async () => { const r = await fetch(`${door.url}/api/sync/file-tombstones?${query}`); return [r.status, await r.json()]; };
+        const there = door.peerSide(S);
+        await door.coll(there, 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
+        const [status, body] = await ask();
+        assert.deepEqual([status, body.code, await placeAt(there, GONE)], [503, 'positions_building', undefined]);
+
+        await placeAtTheMember();
+        const [then, page] = await ask();
+        assert.deepEqual([then, page.tombstones?.map(t => t._id)], [200, [`ft-${PLACED}`, `ft-${GONE}`]]);
+      });
+    }
+
+    it('one that can get no place, because it carries no date, holds nothing up: the files go', async () => {
+      const { deletedAt: _none, ...undated } = unplaced(GONE, 1);
+      await door.coll(door.peerSide(S), 'file_tombstones').insertMany([undated, tomb(PLACED, 2)]);
+      assert.equal(await placeAtTheMember(), 0, 'control: it got a place');
       await door.cycle();
-      const placed = await placeAt(there, GONE);
-      assert.ok(placed > at(2), `it was not placed behind the ones that have a place: ${placed}`);
-      await door.cycle();
-      assert.deepEqual([await placeAt(there, GONE), await placeAt(there, PLACED)], [placed, at(2)]);
+      assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [true, [NEW_HERE]]);
     });
 
     it('one of our own goes out with the first exchange, and the member\'s answer counts for it', async () => {
-      await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
+      await door.coll(S, 'file_tombstones').insertOne(ours(unplaced(GONE, 1)));
       await door.cycle();
       assert.deepEqual(door.state.fileTombstonesReceived.map(t => t._id), [`ft-${GONE}`], 'our own old deletion was not sent');
       assert.equal(door.member().lastFileTombstoneAckedAt?.[S], await placeAt(S, GONE));
     });
 
-    it('a member of an older release, which asks without a cursor, is given it too', async () => {
-      const { publishedFileTombstones } = await import('../../server/dist/files/tombstones.js');
-      await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
-      assert.deepEqual((await publishedFileTombstones(S, { limit: 5000 })).map(t => t._id), [`ft-${GONE}`]);
+    it('it is placed once: the next exchange leaves its place as it is, and that of the other one', async () => {
+      await door.coll(S, 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)].map(ours));
+      await door.cycle();
+      const placed = await placeAt(S, GONE);
+      assert.ok(placed > at(2), `it was not placed behind the ones that have a place: ${placed}`);
+      await door.cycle();
+      assert.deepEqual([await placeAt(S, GONE), await placeAt(S, PLACED)], [placed, at(2)]);
     });
   });
 });

@@ -16,7 +16,7 @@
  * - **The carry** (`'carry'`): a row with a version and no position takes the identity band (`pos = posAtSeq = seq`, which lies below every clock value), every row
  *   of the record families takes `writtenHere` from the one predicate (`sync/written-here.ts`), and a poisoned counter is brought back to the highest version the
  *   space holds below the cap. Chunked by the `(seq, _id)` keyset, 1,000 rows a unit, under the housekeeping bound; every filter says `pos` is ABSENT, so a record
- *   that landed meanwhile keeps the clock position it took.
+ *   that landed meanwhile keeps the clock position it took. The file deletions stored before positions existed get their position with it.
  * - **The repair** (`'repair'`): a row with no position, or whose `posAtSeq` is not its `seq` (a 5.6 build changed it without one), takes a FRESH clock position
  *   (never the identity band: after a rollback, peers' marks for this instance are in the clock band) and a recomputed `writtenHere`.
  * - **The detector** (`detectReupgrade`): once per boot, marks what needs the above. The first 6.0 boot marks every counter document with neither field `'carry'`,
@@ -24,7 +24,8 @@
  *   `positionsSince` is written), a ready space whose counter moved under a 5.6 allocation (`seq != seqSeenBy6`), and every space of a member whose `lastSyncAt`
  *   differs from `lastSyncAtBy6` (a 5.6 build synced with it and can replace rows without moving a counter, P23).
  * - **The job** (`positionsOwedJob`): every 60 s, the work of every space that owes, indexes first. Not a boot step: a failed index build, an interrupted carry and a
- *   space renamed or restored at runtime all finish here, within a tick and not at the next boot.
+ *   space renamed or restored at runtime all finish here, within a tick and not at the next boot. So does the place of an old file deletion in a space that
+ *   owes nothing else, which the start passed over ({@link placeFileDeletions}).
  *
  * ## What the owed space answers meanwhile
  *
@@ -46,6 +47,7 @@ import { snapshotKeyedMove } from '../db/keyed-move-undo.js';
 import { getConfig, saveConfig } from '../config/loader.js';
 import type { SpaceCounterDoc } from '../config/types.js';
 import { configuredSpaceIds } from '../spaces/space-lookup.js';
+import { positionLegacyFileTombstones } from '../files/tombstones.js';
 import { POSITION_WORK_INDEXES, buildSpaceIndex, spaceIndexUnit, type SpaceIndex } from '../spaces/space-indexes.js';
 import { spaceActsRegisteredOn, spaceActStands } from '../spaces/space-act-runner.js';
 import { spaceActInScope } from '../spaces/space-act-scope.js';
@@ -53,6 +55,7 @@ import { SEQ_CARRYING } from '../util/seq.js';
 import { tieThenRange } from '../util/seq-keyset.js';
 import { repairPoisonedCounter } from '../util/version-stamp.js';
 import { backfillSpaceOnce, type SpaceBackfillResult } from '../util/space-backfill-pass.js';
+import { eachSpace } from '../util/housekeeping-walk.js';
 import { intervalJob } from '../util/interval-job.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { log, peerText } from '../util/log.js';
@@ -180,16 +183,17 @@ interface Row {
   deliveredBy?: unknown;
 }
 
-/** The units of a space's work, in the order they are done: its indexes first (a carry finds rows without a position through them), then each collection, then the counter. */
-type Unit = { kind: 'index'; ix: SpaceIndex } | { kind: 'rows'; part: SpacePart } | { kind: 'counter' };
+/** The units of a space's work, in the order they are done: its indexes first (a carry finds rows without a position through them), then each collection, then the counter and the file deletions. */
+type Unit = { kind: 'index'; ix: SpaceIndex } | { kind: 'rows'; part: SpacePart } | { kind: 'counter' } | { kind: 'file deletions' };
 
 const unitsOf = (kind: PositionsOwed): Unit[] => [
   ...POSITION_WORK_INDEXES.map((ix): Unit => ({ kind: 'index', ix })),
   ...SEQ_CARRYING.map((part): Unit => ({ kind: 'rows', part })),
-  ...(kind === 'carry' ? [{ kind: 'counter' } as Unit] : []),
+  ...(kind === 'carry' ? [{ kind: 'counter' }, { kind: 'file deletions' }] as Unit[] : []),
 ];
 
-const unitName = (u: Unit): string => (u.kind === 'index' ? spaceIndexUnit(u.ix) : u.kind === 'rows' ? `rows of ${SPACE_COLLECTIONS[u.part]}` : 'version counter');
+const unitName = (u: Unit): string => (u.kind === 'index' ? spaceIndexUnit(u.ix) : u.kind === 'rows' ? `rows of ${SPACE_COLLECTIONS[u.part]}`
+  : u.kind === 'counter' ? 'version counter' : 'file deletions without a position');
 
 /**
  * The rows of a collection that carry a numeric version, `CHUNK` at a time in `(seq, _id)` order, each chunk after the last row of the one before: the tie at the
@@ -272,6 +276,7 @@ export async function repairRows(spaceId: string, part: SpacePart): Promise<numb
 async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise<number> {
   if (unit.kind === 'index') { await buildSpaceIndex(spaceId, unit.ix); return 0; }
   if (unit.kind === 'counter') { await repairPoisonedCounter(spaceId); return 0; }
+  if (unit.kind === 'file deletions') return positionLegacyFileTombstones(spaceId);
   return kind === 'carry' ? carryRows(spaceId, unit.part) : repairRows(spaceId, unit.part);
 }
 
@@ -425,15 +430,31 @@ export async function detectReupgradeAtBoot(): Promise<void> {
 
 // ── the job ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The spaces whose file deletions the job has looked through since this process started. A restore looks through its own ({@link unitsOf}). */
+const deletionsPlaced = new Set<string>();
+
+/**
+ * Give the file deletions stored before positions existed one, in each space once per process. The start does it too and passes a space over whose clock was
+ * not read in time; members wait for such a space (`assertFileDeletionsPlaced`), so it is done here within a tick and not at the next prune.
+ */
+async function placeFileDeletions(): Promise<void> {
+  await eachSpace(STEP, configuredSpaceIds().filter(id => !deletionsPlaced.has(id)), async (id) => {
+    await positionLegacyFileTombstones(id);
+    if (spaceActStands(getConfig(), id) === null) deletionsPlaced.add(id);   // a space that an act owns was passed over: a later tick
+  }, { when: 'next tick' });
+}
+
 /**
  * One tick of the owed job, to its end: the detector first while it is still held, then the work of every space that owes, one after another (a space's work is
- * a walk of its own under the housekeeping bound). A store that is not answering stops the loop. Awaited by the tests, which trigger a tick rather than wait for one.
+ * a walk of its own under the housekeeping bound), then the file deletions without a position. A store that is not answering stops the loop. Awaited by the
+ * tests, which trigger a tick rather than wait for one.
  */
 export async function runPositionsOwedTick(): Promise<void> {
   if (positionsHeldUntilDetected()) await detectReupgrade();
   for (const { spaceId } of await owingSpaces()) {
     if ((await finishPositionsOf(spaceId)).stop) break;
   }
+  await placeFileDeletions();
   await refreshBuildingGauge();
 }
 
