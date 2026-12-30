@@ -33,7 +33,8 @@ import { peerSafeFetch, transferInit } from './peer-fetch.js';
 import { PEER_TRANSFER_TIMEOUT_MS } from './peer-timeouts.js';
 import { ackedPositionFrom, confirmedPosition, recordFileTombstoneAck } from './file-tombstone-ack.js';
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
-import { heldConflictCopies, recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
+import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
+import { noteSent } from './sent-unconfirmed.js';
 import { peerFileSpaceId } from './space-map.js';
 import { deliveryOfMember } from './deletion-authority.js';
 import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from './decline-report.js';
@@ -387,7 +388,7 @@ export async function syncFiles(
     // space converges on its first cycle, lazily (on this read, never at boot), and its row then reaches the peers that refused it (Q-413).
     await adoptAllLegacyRows(spaceId);
     const held = await heldRowsFor(spaceId, { peerId: member.instanceId, baseKey: syncBasePath(member.instanceId) });
-    const bases = { get: (path: string): string | undefined => held.get(path)?.syncBase?.[member.instanceId] };
+    const bases = { get: await agreedVersions(spaceId, member.instanceId, manifest, path => held.get(path)?.syncBase?.[member.instanceId]) };
     // Bytes this cycle has written, for the quota question of the next fetch: a cached measurement does not see them yet.
     let pulledBytes = 0;
     let repairs = 0;
@@ -678,7 +679,10 @@ export async function syncFiles(
           return { status: pushResp.status, json: json !== null && typeof json === 'object' ? json : {} };
         };
         // Plaintext on the wire, whatever this instance keeps at rest: the peer applies its own rules (F-43).
-        const outcome = await pushStoredFile({ peerId: member.instanceId, abs: absPath, size: localEntry.size, sha256: localEntry.sha256, send });
+        const outcome = await pushStoredFile({
+          peerId: member.instanceId, abs: absPath, size: localEntry.size, sha256: localEntry.sha256, send,
+          onSent: sha256 => noteSent(member.instanceId, spaceId, localPath, sha256),
+        });
         if (outcome.kind === 'tombstoned') {
           // `200 { tombstoned: true }`: the peer holds a tombstone for exactly these bytes and stored nothing. Not a failure
           // (an older sender would read one as such and upload again), and not a delivery either — remembered, so the

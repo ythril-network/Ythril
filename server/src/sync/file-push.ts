@@ -25,10 +25,11 @@
  * It does not talk to the network: the caller hands it `send`, the one place that holds the endpoint, the credentials and the
  * transfer budget (`file-sync.ts`). That keeps the budget of a whole-file call in one spelling and lets this be run without a peer.
  */
-import { Readable } from 'node:stream';
+import { pipeline, Readable } from 'node:stream';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { openStoredRead } from '../files/stored-bytes.js';
 import { LruMap } from '../util/lru-map.js';
+import { sha256Tap } from '../util/sha256-tap.js';
 import { PATH_UNREADABLE_CODE } from '../files/unreadable-paths.js';
 
 /** One request to the peer's upload door: what `send` is given. */
@@ -175,30 +176,40 @@ function settled(answer: UploadAnswer, sha256: string): PushOutcome {
 }
 
 /**
- * Push the stored file at `abs` (`size` plaintext bytes, hash `sha256`) to `peerId`'s upload door through `send`.
+ * Push the stored file at `abs` (`size` plaintext bytes, hash `sha256`) to `peerId`'s upload door through `send`. `onSent` is told the hash of what the peer
+ * may store from now on, before its answer is known: of the bytes that left, which are not the listed ones where the file changed since.
  * Throws only what `send` throws (a transport failure) or `openStoredRead` does (a file that cannot be read): the outcome of a
  * peer's answer is a value.
  */
-export async function pushStoredFile(args: { peerId: string; abs: string; size: number; sha256: string; send: SendUpload }): Promise<PushOutcome> {
-  const { peerId, abs, size, sha256, send } = args;
+export async function pushStoredFile(args: {
+  peerId: string; abs: string; size: number; sha256: string; send: SendUpload; onSent?: (sha256: string) => void;
+}): Promise<PushOutcome> {
+  const { peerId, abs, size, sha256, send, onSent = () => {} } = args;
   const known = peerBodyLimits.get(peerId);
   if (size <= (known ?? PROBE_BYTES)) {
-    const whole = await sendWhole(abs, size, send);
+    const whole = await sendWhole(abs, size, send, onSent);
     if (whole.status !== 413) return settled(whole, sha256);
     // The peer's limit is lower than what it last announced (or than the probe): forget it and go through the chunked door,
     // which answers with the limit in force now.
     peerBodyLimits.delete(peerId);
   }
+  // The peer takes no other assembly than this hash, and any range can complete one: it may hold ranges of an earlier try.
+  onSent(sha256);
   return sendRanges(peerId, abs, size, sha256, send);
 }
 
 /** One streamed body, never held whole: the stored file's plaintext as the request body, its length as the `Content-Length`. */
-async function sendWhole(abs: string, size: number, send: SendUpload): Promise<UploadAnswer> {
+async function sendWhole(abs: string, size: number, send: SendUpload, onSent: (sha256: string) => void): Promise<UploadAnswer> {
   const source = await openStoredRead(abs);
+  const tap = sha256Tap();
+  // A failure to read reaches the request through the tap, and the request is what fails: nothing is left to do with it here.
+  const body = pipeline(source, tap, () => {});
   try {
-    return await send({ headers: { 'Content-Length': String(size) }, body: Readable.toWeb(source) as WebReadableStream<Uint8Array> });
+    return await send({ headers: { 'Content-Length': String(size) }, body: Readable.toWeb(body) as WebReadableStream<Uint8Array> });
   } finally {
+    if (tap.writableFinished) onSent(tap.hex());
     source.destroy();
+    tap.destroy();
   }
 }
 

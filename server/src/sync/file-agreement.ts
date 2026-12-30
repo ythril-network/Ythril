@@ -31,6 +31,7 @@ import { toDocId } from '../util/paths.js';
 import { assertSpaceTakesWrites, isActRefusal } from '../spaces/space-write-gate.js';
 import { decideFilePull, type FilePullAction } from './file-conflict.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
+import { forgetSent, sentAnythingTo, sentTo } from './sent-unconfirmed.js';
 import { emitNetworkWebhookEvent } from '../webhooks/dispatcher.js';
 import { eventText } from '../webhooks/event-text.js';
 
@@ -45,12 +46,38 @@ export function syncBasePath(peerId: string): string {
   return `syncBase.${peerId}`;
 }
 
-/** Record that this instance and `peerId` now both hold `sha256` for the file at `filePath`. A space an act holds is left alone. */
+/**
+ * Record that this instance and `peerId` now both hold `sha256` for the file at `filePath`, and forget what was sent there before. A space an act holds is
+ * left alone, and so are the notes when the write fails: the next cycle asks them again.
+ */
 export async function recordSyncBase(spaceId: string, filePath: string, peerId: string, sha256: string): Promise<void> {
   try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return; throw err; }
   await col<SyncedFileMeta>(spaceCollection(spaceId, 'files'))
     .updateOne(asFilter<SyncedFileMeta>({ _id: filePath }), asUpdate<SyncedFileMeta>({ $set: { [syncBasePath(peerId)]: sha256 } }))
-    .catch(err => log.warn(`recordSyncBase ${peerText(filePath)}: ${peerText(err)}`));
+    .then(() => forgetSent(peerId, spaceId, filePath), err => log.warn(`recordSyncBase ${peerText(filePath)}: ${peerText(err)}`));
+}
+
+/**
+ * The hash that this instance and `peerId` last both held of each file, as one cycle reads it, for the pull and for the push: the recorded one, or a version
+ * the member lists that was sent to it and never confirmed (`sync/sent-unconfirmed.ts`), which is recorded here.
+ */
+export async function agreedVersions(
+  spaceId: string, peerId: string, manifest: readonly { path: string; sha256: string }[], recorded: (path: string) => string | undefined,
+): Promise<(path: string) => string | undefined> {
+  const confirmed = new Map<string, string>();
+  if (sentAnythingTo(peerId, spaceId)) for (const { path, sha256 } of manifest) {
+    if (typeof path !== 'string') continue;   // the pull reports such an entry
+    const key = toDocId(path);
+    const sent = sentTo(peerId, spaceId, key);
+    if (sent.length === 0) continue;
+    if (sent.includes(sha256)) {
+      confirmed.set(key, sha256);
+      await recordSyncBase(spaceId, key, peerId, sha256);
+    } else if (sha256 !== recorded(key)) {
+      forgetSent(peerId, spaceId, key);   // it holds a version of its own now
+    }
+  }
+  return path => confirmed.get(path) ?? recorded(path);
 }
 
 /**
