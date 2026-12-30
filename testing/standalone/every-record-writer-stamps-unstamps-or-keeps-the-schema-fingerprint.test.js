@@ -121,6 +121,10 @@ const KEEP = {
   ...keep('removes rows (a delete, a tombstone\'s row, a whole collection): no row is left whose stamp could be wrong', [
     'brain/candidate-prune.ts:pruneCandidateCollection', 'brain/tombstones.ts:removeWithTombstones', 'spaces/lifecycle.ts:wipeSpaceUnqueued',
     'sync/tombstone-apply.ts:applyPeerTombstones', 'sync/tombstone-apply.ts:cascadeToForks', 'sync/positions-rollback.ts:rollBackForks',
+    'sync/repeated-versions.ts:dropRepeatedVersions',
+  ]),
+  ...keep('puts a stored date into the standard form, the same day or moment (Q-631): what a rule reads of an entry (`recordViewOf`) holds none of its dates', [
+    'sync/stored-dates.ts:turnRows',
   ]),
   ...keep('writes a retention stamp, a local-only date no schema declares', [
     'brain/chrono-redaction.ts:backfillTypedExpiry', 'brain/retention-stamp-heal.ts:healStoredStamps',
@@ -145,7 +149,7 @@ const KEEP = {
   ]),
   ...keep('writes landing positions, a decline mark or who delivered a row: local stamps, never body', [
     'sync/delivered-by-backfill.ts:stampCollection', 'sync/positions-owed.ts:carryRows', 'sync/positions-owed.ts:repairRows',
-    'sync/positions-rollback.ts:rollBackPositions', 'sync/resolved-elsewhere.ts:writeResolvedElsewhere',
+    'sync/positions-rollback.ts:rollBackPositions', 'sync/resolved-elsewhere.ts:writeResolvedElsewhere', 'sync/stored-dates.ts:offerAgain',
   ]),
   ...keep('writes the triple index\'s own collections (statements and terms derived from records), passed in by the caller; it never writes a record row', [
     'rdf/triple-index/store.ts:applyRecordChanges', 'rdf/triple-index/terms.ts:termIds',

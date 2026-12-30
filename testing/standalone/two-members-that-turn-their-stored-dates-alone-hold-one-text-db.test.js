@@ -106,6 +106,12 @@ const STARTS = {
     const mine = rowOf(FIRST), theirs = rowOf(FIRST, SECOND_CONTENT);
     return { a: [mine, versionOf(mine, theirs), ...rest], b: [theirs, ...rest], contents: FIRST_CONTENTS };
   },
+  // Which content is the entry goes by the texts, and turned texts can order the other way round: the start above with the contents exchanged.
+  'one member holds both versions of the contents exchanged, the other has its own alone': () => {
+    const rest = ENTRIES.slice(1).map(e => rowOf(e));
+    const mine = rowOf(FIRST, SECOND_CONTENT), theirs = rowOf(FIRST);
+    return { a: [mine, versionOf(mine, theirs), ...rest], b: [theirs, ...rest], contents: FIRST_CONTENTS };
+  },
 };
 
 /** How often each kind of step is drawn. */

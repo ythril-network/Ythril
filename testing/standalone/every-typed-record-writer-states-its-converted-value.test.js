@@ -58,6 +58,7 @@ const EXEMPT = {
   'server/src/brain/tombstones.ts:removeWithTombstones': 'delete: rows deleted by id, each with its tombstone',
   'server/src/sync/tombstone-apply.ts:applyPeerTombstones': 'delete: a peer\'s tombstones remove their records',
   'server/src/sync/tombstone-apply.ts:cascadeToForks': 'delete: an applied tombstone removes its subject\'s forks',
+  'server/src/sync/repeated-versions.ts:dropRepeatedVersions': 'delete: open versions of a chrono entry that say what stands beside them',
   'server/src/brain/candidate-prune.ts:pruneCandidateCollection': 'delete: prunes candidate rows (a computed collection name)',
   'server/src/spaces/lifecycle.ts:wipeSpaceUnqueued': 'delete: the space wipe',
   // In place, with neither properties nor type changed.
@@ -67,6 +68,7 @@ const EXEMPT = {
   'server/src/brain/schema-convert-record.ts:stampQuietly': 'the schema stamp alone on a conforming record; a meta change restamps through the sweep',
   'server/src/brain/retyped-entity-edges.ts:unstampEdgesOfRetypedEntity': 'removes the schema stamp of edges whose end was re-typed; an edge\'s value reads its own label and properties only',
   'server/src/brain/chrono-redaction.ts:redactLapsedChronoContent': 'clears content text of a lapsed window; properties and type stay',
+  'server/src/sync/stored-dates.ts:turnRows': 'the dates of a stored chrono entry in the standard form; properties and type stay',
   // Local-only fields of rows already held.
   'server/src/brain/chrono-redaction.ts:backfillTypedExpiry': 'a retention stamp (local-only)',
   'server/src/brain/retention-stamp-heal.ts:healStoredStamps': 'a retention stamp (local-only)',
@@ -75,6 +77,7 @@ const EXEMPT = {
   'server/src/sync/delivered-by-backfill.ts:stampCollection': 'the delivery stamp (local-only)',
   'server/src/sync/positions-owed.ts:carryRows': 'positions (local-only)',
   'server/src/sync/positions-owed.ts:repairRows': 'positions and the written-here bit (local-only)',
+  'server/src/sync/stored-dates.ts:offerAgain': 'positions (local-only)',
   'server/src/sync/positions-rollback.ts:rollBackPositions': 'the rollback tool removes local fields; no instance is up',
   'server/src/sync/positions-rollback.ts:rollBackForks': 'the rollback tool discards forks 5.6 cannot read; no instance is up',
   'server/src/sync/resolved-elsewhere.ts:writeResolvedElsewhere': 'the decision mark on a fork row (local-only)',

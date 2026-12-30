@@ -196,6 +196,8 @@ export async function runShutdown(opts: ShutdownOptions): Promise<void> {
   stopTripleIndexUpkeep();
   const { stopPositionsOwedJob } = await import('./sync/positions-owed.js');
   stopPositionsOwedJob();
+  const { stopStoredDatesJob } = await import('./sync/stored-dates.js');
+  stopStoredDatesJob();
   const { stopEdgeIdentityOwedJob } = await import('./spaces/edge-identity-owed.js');
   stopEdgeIdentityOwedJob();
   const { stopContradictionScanner } = await import('./brain/contradiction-scanner.js');

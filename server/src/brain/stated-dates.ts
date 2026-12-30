@@ -45,6 +45,14 @@ export function turnDates<T extends object>(entry: T): { entry: T; turned?: Turn
   return { entry: read, ...(Object.keys(turned).length > 0 ? { turned } : {}), ...(unclear === null ? {} : { unclear }) };
 }
 
+/**
+ * `doc`, a chrono entry of another member or of a backup, as it is stored here. Nothing is refused: a date with no clear meaning stays, an open version
+ * keeps the text its id is made from, and what is no document at all is the next check's to refuse.
+ */
+export function withArrivedDates<T>(doc: T): T {
+  return typeof doc !== 'object' || doc === null || (doc as { forkOf?: unknown }).forkOf !== undefined ? doc : turnDates(doc).entry;
+}
+
 /** `fields` as a door that writes one entry stores them; throws the refusal of the first date that is not clear. */
 export function statedDates<T extends object>(fields: T): T {
   const { entry, unclear } = turnDates(fields);

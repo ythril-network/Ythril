@@ -47,6 +47,7 @@ const ALLOWED = Object.freeze({
 /** A writer outside both, with its reason. A row here is a counter write nobody put behind the mark: each says why it cannot lower or recreate the counter. */
 const EXEMPT = Object.freeze({
   'server/src/sync/positions-rollback.ts': 'the offline 6.0 to 5.6 rollback tool: a raise only (max of the counter and the highest version held), run with no instance running, so no stamp can follow it before the next start',
+  'server/src/sync/stored-dates.ts': 'how far the pass over the stored dates has read (Q-631): it sets that one field of a document that is there, never makes, replaces or removes one, and never names the version',
 });
 
 const WRITE_METHODS = 'findOneAndUpdate|findOneAndReplace|findOneAndDelete|updateOne|updateMany|replaceOne|insertOne|insertMany|deleteOne|deleteMany|bulkWrite|drop|rename';

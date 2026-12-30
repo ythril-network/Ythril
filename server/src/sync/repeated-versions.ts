@@ -1,0 +1,56 @@
+/**
+ * Open versions of a chrono entry that became a second copy of what stands beside them, because dates were turned, are removed (Q-631).
+ *
+ * ## Where they come from
+ *
+ * The id of an open version is made from its text, so one that was set aside before 7.0 keeps the text it was sent with, `25 Dec 2026`. The entries
+ * themselves are turned. When two members that had not met since then compare their entries, the copy that loses is set aside as `2026-12-25`, under
+ * another id, beside the old one; and the copy that wins can be the one that the old open version holds.
+ *
+ * ## What it prevents
+ *
+ * A person asked to choose between two versions that say the same, one of which nobody wrote.
+ *
+ * ## The rule, and why members agree on it
+ *
+ * - **Of several open versions that say the same, the one with the lowest id stays.** The answer is the same in whichever order they arrive, and
+ *   the one that stays is offered to the others like any row.
+ * - **An open version in a text from before 7.0 goes when its entry says the same at the same version.** Only such a text. An open version in the
+ *   standard form that says what the entry says is an ordinary state: the sender's entry has moved on, and the newer version of it is on its way.
+ *
+ * Asked after a page that set a copy aside or brought an open version, and never by the pass over the stored dates: what was open before the upgrade
+ * stays open until somebody decides, and a member whose entry has moved on meanwhile would keep what another one removed.
+ *
+ * No tombstone: nothing goes that is not still said here, and each member does it for itself. A redacted version is left alone, because a member
+ * that still holds its full text would bring it back.
+ */
+import { col, asFilter } from '../db/mongo.js';
+import { spaceCollection } from '../db/space-collection.js';
+import { turnDates } from '../brain/stated-dates.js';
+import { authoredContentHash, bodyProjectionOf } from './authored-content.js';
+import { forkIdFor, MAX_FORKS_PER_RECORD } from './upsert-plan.js';
+
+type Row = Record<string, unknown> & { _id: string; seq?: number; forkOf?: string; forkAt?: number };
+const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
+
+/** What `row` says of the entry `parent` at version `at`: the id an open version has that says it with its dates in the standard form. */
+const saidOf = (parent: string, at: number, row: Row): string => forkIdFor(parent, at, authoredContentHash('chrono', turnDates(row).entry).text);
+
+/** Remove what is said twice under the entries `parents`, by the rule above. */
+export async function dropRepeatedVersions(spaceId: string, parents: readonly string[]): Promise<void> {
+  if (parents.length === 0) return;
+  const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
+  const rows = await chrono.find(asFilter<Row>({ forkOf: { $in: parents }, forkAt: { $type: 'number' }, contentRedacted: { $ne: true } }), { projection: READ })
+    .limit(parents.length * MAX_FORKS_PER_RECORD).toArray();
+  const versions = rows.map(v => ({ id: v._id, says: saidOf(v.forkOf!, v.forkAt!, v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  if (versions.every(v => v.says === v.id)) return;
+  const entries = await chrono.find(asFilter<Row>({ _id: { $in: parents } }), { projection: READ }).limit(parents.length).toArray();
+  const byEntry = new Set(entries.flatMap(e => (e.seq === undefined ? [] : [saidOf(e._id, e.seq, e)])));
+  const kept = new Set<string>();
+  const repeated = versions.filter(({ id, says }) => {
+    if (kept.has(says) || (says !== id && byEntry.has(says))) return true;
+    kept.add(says);
+    return false;
+  });
+  if (repeated.length > 0) await chrono.deleteMany(asFilter<Row>({ _id: { $in: repeated.map(v => v.id) }, forkOf: { $exists: true } }));
+}
