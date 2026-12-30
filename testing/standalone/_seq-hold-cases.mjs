@@ -79,6 +79,8 @@ export async function loadHolderModules() {
     owed: await import('../../server/dist/sync/positions-owed.js'),
     // The fork module (Q-624): Review's resolve of an orphan and the re-mint a merge or a re-key runs both land rows under their own hold.
     forks: await import('../../server/dist/brain/forks.js'),
+    // The new position of a chrono entry that stayed the entry when another copy of it was set aside (Q-631).
+    offeredAgain: await import('../../server/dist/sync/offered-again.js'),
   };
 }
 
@@ -216,6 +218,11 @@ export function holderCases(ctx, S) {
       // does not end the lock.
       lock: async () => holdForkLock(mongo(), ctx.mods.plan, S, F),
       run: () => ctx.door.push('/facts', build.fact(S, F, 3, { fact: DIVERGENT }), { spaceId: S }),
+    }],
+    // An entry offered to the members again (Q-631): only its position is written, so a lock on the entry stalls the write inside the hold.
+    'server/src/sync/offered-again.ts:offerAgain': [{
+      label: 'a chrono entry given a new position, inside its landing hold', collection: `${S}_chrono`, lock: recordLock('chrono', C),
+      run: () => ctx.mods.offeredAgain.offerAgain(S, [C]),
     }],
     // A peer's tombstone this instance keeps (a deletion it holds for a record it never had): its stored row lands under a hold too.
     'server/src/sync/tombstone-apply.ts:applyPeerTombstones': [{

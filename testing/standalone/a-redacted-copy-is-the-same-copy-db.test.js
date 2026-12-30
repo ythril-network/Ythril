@@ -88,7 +88,8 @@ describe('a redacted copy is the same copy', { skip }, () => {
   /*
    * The control, INVERTED (Q-624, test 12). It used to say that a copy at one seq differing by a field outside the redaction list
    * leaves the stored row alone, "chrono never forks at one seq". Every kind forks now (D-23): a copy that differs in the title is a
-   * DIVERGENCE even when redaction is also on one side, so it is kept as a fork beside the stored row, which stays exactly as it was.
+   * DIVERGENCE even when redaction is also on one side, so it is kept as a fork beside the stored row. The stored row stays as it was but
+   * for its position: it is offered to the members again, because the sender of the other copy can have read past it (Q-631).
    * "A redacted copy of the same entry is the same copy. A redacted copy that also differs in `title` forks" (design section 2).
    */
   for (const via of Object.keys(deliver)) {
@@ -96,14 +97,16 @@ describe('a redacted copy is the same copy', { skip }, () => {
       ['a stored redacted copy meets an arriving full copy that also differs in its title', redacted, full],
       ['a stored full copy meets an arriving redacted copy that also differs in its title', full, redacted],
     ]) {
-      it(`${via}: ${what} — it forks, and the stored row is untouched`, async () => {
+      it(`${via}: ${what} — it forks, and the stored row has a new position and is untouched otherwise`, async () => {
         await door.reset();
         const held = { ...stored('c', 5), ...LOCAL };
         await door.coll(S, 'chrono').insertOne(held);
         await door.raiseVersionTo(S, 5);
         await deliver[via]([{ ...arriving('c', 5), title: 'another title' }]);
         await door.settled();
-        assert.deepEqual(await door.coll(S, 'chrono').findOne({ _id: 'c' }), held, `${via}: the stored copy changed`);
+        const now = await door.coll(S, 'chrono').findOne({ _id: 'c' });
+        assert.deepEqual({ ...now, pos: held.pos }, held, `${via}: the stored copy changed`);
+        assert.ok(now.pos > held.pos, `${via}: the entry was not offered again, so a member that has read past it keeps its own copy for good`);
         const forks = await door.coll(S, 'chrono').find({ forkOf: 'c' }).toArray();
         assert.equal(forks.length, 1, `${via}: a copy that differs in its title was not kept as a fork (${forks.length} fork rows); redaction hides detail, never a different title`);
         assert.equal(forks[0].title, 'another title');
