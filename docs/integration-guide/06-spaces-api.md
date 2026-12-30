@@ -13,9 +13,8 @@ GET /api/spaces
 GET /api/spaces?counts=true
 ```
 
-Returns spaces accessible to the requesting token. Tokens with a `spaces`
-scope restriction only receive spaces in their allowlist; full-access tokens
-receive all spaces. **A personal view is not listed here, because it is not a space** — `GET /api/views` lists yours
+Returns the spaces the requesting token's `rights` reach: every space for a token
+with a floor or `instanceAdmin`, the named spaces for any other. **A personal view is not listed here, because it is not a space** — `GET /api/views` lists yours
 ([Personal views](06d-personal-views.md)). Instance administrators also receive `retiredSpaceIds`, the ids the 6.0 upgrade
 reserved ([Upgrading](02b-upgrading.md)); no one else sees the field. A space set to refuse unknown write fields carries `"unknownWriteFields": "refuse"` ([below](#unknown-top-level-fields-on-a-brain-write-unknownwritefields)).
 
@@ -752,7 +751,7 @@ and a read after a write shows that write. The declared schema is read fresh eve
 once. A restore (Settings → Database) empties the kept answers, as it does every other thing derived from the
 old database.
 
-**Requires the token to be scoped to that space.** A token whose `spaces` allowlist excludes the space is refused with
+**Requires a token whose `rights` reach that space.** Any other token is refused with
 `403` — as are `GET /api/spaces/:id/completeness` and the single-type
 `GET /api/spaces/:id/meta/typeSchemas/:knowledgeType/:typeName`. Before 2.8.0 these three answered `200` for any
 authenticated token, which is a fixed defect rather than a behaviour to rely on: a space's `purpose`, `usageNotes` and

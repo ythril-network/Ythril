@@ -74,7 +74,7 @@ describe('minting with a rights matrix', () => {
      * caller they are wrong and not what to do — on the endpoint an integrator meets first.
      */
     const mint = code.slice(code.indexOf("tokensRouter.post('/',"), code.indexOf("tokensRouter.patch('/:id'"));
-    assert.match(mint, /removedScopeRefusal\(req\.body\)/,
+    assert.match(mint, /refusedForRemovedScope\(req\.body, res\)/,
       'nothing refuses the older scope fields by name');
     /*
      * A TOP-LEVEL declaration, anchored to the start of a line at exactly two spaces.

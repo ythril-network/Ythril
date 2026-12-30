@@ -347,7 +347,7 @@ POST /api/tokens
 | Field | Notes |
 |---|---|
 | `name` | Required. Human-readable label. |
-| `rights` | The per-space permission matrix. **This is how scope, admin and read-only are all expressed** — see *The three fields 4.0 removed* below. |
+| `rights` | The per-space permission matrix. **This is how scope, admin and read-only are all expressed** — see [The three removed scope fields](#the-three-removed-scope-fields). |
 | `expiresAt` | ISO 8601 expiry timestamp. Omit for non-expiring. |
 | `peerInstanceId` | Bind this token to a network peer (UUID). Required for tokens a peer will present on the `/api/sync/*` **data-write** endpoints in manually-configured networks — the invite handshake sets it automatically. **Only an instance administrator may send it**; any other caller is answered `403`, and the `token.create` audit entry records the bound peer id. A token bound to a peer is that peer to every sync door, so the administrator of one space cannot hand one out, and cannot rotate, edit or revoke one either (`403`). |
 | `schemaLibrary` | `true` to issue a **library access token**. See below. |
@@ -451,7 +451,7 @@ Use cases:
 - The remote instance's `/public` endpoint is behind an auth proxy (Cloudflare Access, nginx auth, etc.) that requires a Bearer token.
 - A consumer instance adds a foreign catalog and stores this token as the catalog's `accessToken`. It is forwarded as `Authorization: Bearer` on every catalog browse request.
 
-Constraints: its `rights`, if sent, may hold no `instanceAdmin`, no `floor` and no `perSpace` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). The token never holds a write rung — this cannot be overridden. Multiple library access tokens may coexist.
+Constraints: its `rights`, if sent, may hold no `instanceAdmin`, no `floor` and no `perSpace` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). Every route outside the library answers it `403`, whatever its `rights` say. Multiple library access tokens may coexist.
 
 ---
 
@@ -563,8 +563,11 @@ Changing one of those fields is a `400` that names it, rather than being silentl
 { "error": "Cannot change `peerInstanceId` on this route. `peerInstanceId` is set when the token is minted. Sending these fields UNCHANGED is fine — a token you read back round-trips." }
 ```
 
-They are `createdAt`, `lastUsed`, `lastUsedIp`, `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId`: set
-by the server, at minting or on use, and not editable on any route.
+They are `createdAt`, `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId`: set when the token is minted, and
+not editable on any route.
+
+**What the server itself keeps is ignored, not compared:** `id`, `hash`, `prefix`, `rateLimitEffective`, `lastUsed` and `lastUsedIp`.
+A token may be used between your read and your edit, so an older `lastUsed` does not stop the edit.
 
 A field name this route has never heard of is still a `400` — a mis-spelled `spaceIds` must not be accepted
 and dropped.

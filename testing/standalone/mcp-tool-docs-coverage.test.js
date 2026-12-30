@@ -2,7 +2,7 @@
  * The documented split of MCP tools into mutating / read-only matches what the code enforces.
  *
  * Slice 4c of the pre-release documentation audit — the security-posture class. The doc tells an
- * integrator exactly which tools a `readOnly` token loses, and the enforcement reads a `mutating` flag
+ * integrator exactly which tools a read-only token loses, and the enforcement reads a `mutating` flag
  * on each tool definition. Those are two independent lists of the same fact, which is the shape that
  * drifts.
  *
@@ -50,8 +50,8 @@ function fromCode() {
 
 function fromDocs() {
   const guide = readGuide();
-  const line = guide.split(/\r?\n/).find(l => l.includes('mutating tools (') && l.includes('readOnly'));
-  assert.ok(line, 'expected the integration guide to describe what a readOnly token loses');
+  const line = guide.split(/\r?\n/).find(l => l.includes('mutating tools (') && l.includes('read-only token'));
+  assert.ok(line, 'expected the integration guide to describe what a read-only token loses');
 
   // Both lists live on the SAME line ("mutating tools (…) … Read-only tools (…) work normally"), so
   // each must be read from its own parenthetical. Taking every backticked name off the line captures

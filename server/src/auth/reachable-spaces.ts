@@ -49,7 +49,7 @@ import type { TokenRights, SpaceArea, Rung } from '../config/rights-shape.js';
  *
  * This used to end *"the legacy fields are NOT removed — still on the record type, still written, still
  * returned by the tokens API"*. None of it is true any more: `spaces`, `admin` and `readOnly` left
- * `TokenRecord` in 3.1 (`D-8d`), and since 7.0 no answer carries them either.
+ * `TokenRecord` in 3.1, and since 7.0 no answer carries them either.
  *
  * The distinction is what a reader does with it: a sentence saying the field is written invites
  * `if (token.spaces)`, and three separate scoping holes in this codebase were exactly that line.

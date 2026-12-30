@@ -178,7 +178,9 @@ describe('a token answer carries rights and no older scope field (real app)', { 
 
     // The administrator of a space reads the row without the address, so what it sends back differs from the stored one.
     const manager = await mint(shapes['the administration of one space']);
-    const own = await mint({ rights: { ...shapes['rows in two spaces'].rights, perSpace: { qa: shapes['rows in two spaces'].rights.perSpace.work } } });
+    // Administering a space does not cover `networks`, so the row of the managed token leaves that area out.
+    const { rights: twoRows } = shapes['rows in two spaces'];
+    const own = await mint({ rights: { ...twoRows, perSpace: { qa: { ...twoRows.perSpace.work, networks: 'none' } } } });
     await call('GET', '/api/tokens/me', undefined, own.plaintext);
     const seen = (await call('GET', '/api/tokens', undefined, manager.plaintext)).body.tokens.find(t => t.id === own.token.id);
     assert.equal(seen?.lastUsedIp, null, `fixture check: ${JSON.stringify(seen)}`);

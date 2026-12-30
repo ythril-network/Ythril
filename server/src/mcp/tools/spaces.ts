@@ -869,12 +869,9 @@ export const list_tokensTool: ToolHandler = {
     + 'surface. If a token\'s value is lost the answer is to rotate it, never to look it up.\n\n'
     + 'THE `prefix` IS HOW YOU IDENTIFY A TOKEN FROM A LOG. Audit entries and error reports carry the prefix '
     + 'rather than the secret, so matching one to a row here is how you find out who did something.\n\n'
-    + 'READ `rights`, NOT THE LEGACY FLAGS. `rights` is the matrix that actually governs access: a `floor` '
-    + 'applying to every space including ones created later, a `perSpace` row per space, and `instanceAdmin` / '
-    + '`createSpaces`. The older `admin` and `readOnly` booleans still appear on records that predate the '
-    + 'matrix and are on their way out — a token showing `legacy scope` has no matrix and is governed by its '
-    + '`spaces` allowlist instead. That distinction matters for an audit: the two are not different spellings '
-    + 'of the same thing.\n\n'
+    + '`rights` SAYS ALL A TOKEN MAY DO: a `floor` applying to every space including ones created later, a '
+    + '`perSpace` row per space, `spaceAdmin` for the spaces it administers, and `instanceAdmin` / '
+    + '`createSpaces`. No other field widens or narrows it, and a token without `rights` reaches nothing.\n\n'
     + 'An expired token is still LISTED. Expiry is enforced when the token is used, not by removing the row, '
     + 'so seeing it here does not mean it works — check `expiresAt` before concluding anything about who has '
     + 'access.\n\n'
@@ -884,7 +881,7 @@ export const list_tokensTool: ToolHandler = {
     + 'token, then YTHRIL_RATE_LIMIT_PER_MINUTE, then the 1200/minute default. Read the effective one to '
     + 'answer "why is this client getting 429"; read the stored one to answer "did somebody set this".\n\n'
     + 'RESPONSE: one row per token with its id, name, prefix, expiry, last use (`lastUsed`, and `lastUsedIp`: the address of the LAST use only, '
-    + 'not a history; behind a proxy, the client only when TRUST_PROXY trusts it), whether it carries a rights matrix or legacy scope, the matrix itself, and both quota fields. Use it to answer "which tokens reach this '
+    + 'not a history; behind a proxy, the client only when TRUST_PROXY trusts it), the rights matrix, and both quota fields. Use it to answer "which tokens reach this '
     + 'space, and at what level" — the question the rights editor answers one token at a time.',
   admin: true,
   inputSchema: () => ({
@@ -907,7 +904,7 @@ export const list_tokensTool: ToolHandler = {
         // which also makes it correct for a token that was never given the flag but holds only `read`.
         canWriteAnywhere(t.rights as TokenRights | undefined) ? null : 'read-only',
         t.expiresAt ? `expires ${t.expiresAt}` : 'no expiry',
-        t.rights ? 'rights matrix' : 'legacy scope',
+        t.rights ? 'rights matrix' : 'no rights, reaches nothing',
       ].filter(Boolean).join(', ');
       return `- ${t.name} (${t.id}) — ${bits}`;
     });

@@ -12,7 +12,7 @@
  * | `find_entities_by_name` | exact and case-sensitive, and an empty list does not mean the thing is absent |
  * | `network_peers` | one row per peer PER NETWORK, not per machine |
  * | `network_sync` | returns when the cycle STARTS; an unreachable peer does not make it fail |
- * | `list_tokens` | an expired token is still listed, and `rights` is not the legacy `admin` flag |
+ * | `list_tokens` | an expired token is still listed, and a token without `rights` reaches nothing |
  *
  * The `list_chrono` one is the sharpest: "list entries between two dates" is the obvious reading, the
  * parameters are named `after` and `before`, and they filter the wrong field for that question. Confirmed
@@ -149,9 +149,13 @@ describe('list_tokens: what an audit would get wrong', () => {
       'expiry is enforced at use, so presence in this list is not proof of access');
   });
 
-  it('says to read `rights`, not the legacy flags', () => {
-    assert.match(TOKENS, /legacy/i, 'the two are not different spellings of one thing');
-    assert.match(TOKENS, /instanceAdmin/, 'and name what actually governs');
+  it('says that `rights` is all a token may do, and what a token without it reaches', () => {
+    assert.match(TOKENS, /`rights` SAYS ALL A TOKEN MAY DO/, 'a row holds other fields too, and none of them is about reach');
+    for (const part of ['floor', 'perSpace', 'spaceAdmin', 'instanceAdmin', 'createSpaces']) {
+      assert.ok(TOKENS.includes(`\`${part}\``), `the description does not name \`${part}\`, so an audit would not read it`);
+    }
+    assert.match(TOKENS, /without `rights` reaches nothing/, 'a missing matrix could be read as no limit');
+    assert.doesNotMatch(TOKENS, /legacy|`admin`|`readOnly`|`spaces`/, 'the row carries no older scope field, so the description promises none');
   });
 
   it('says the prefix is the identifier that appears in logs', () => {

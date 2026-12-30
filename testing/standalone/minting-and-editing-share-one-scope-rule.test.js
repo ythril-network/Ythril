@@ -182,7 +182,7 @@ describe('the legacy mint options are refused, and say what to use instead', () 
      * between a 400 somebody can act on and one they open an issue about.
      */
     const src = code(TOKENS);
-    assert.match(src, /legacy|no longer accepted|use `rights`|use rights/i,
+    assert.match(src, /'use `rights\.\w+`/,
       'nothing in the mint route explains what replaced the legacy options');
   });
 });

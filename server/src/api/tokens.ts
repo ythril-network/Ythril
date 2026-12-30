@@ -28,13 +28,14 @@ import { withInstanceAdminGrants } from '../auth/instance-admin-grants.js';
  * `migrateToken` — and an empty legacy record is the WIDEST thing that function can be handed.
  */
 const NO_RIGHTS = { instanceAdmin: false, createSpaces: false, floor: null, perSpace: {} } as const;
+import { OLDER_SCOPE_FIELDS, withoutOlderScope, type OlderScopeField } from '../auth/older-scope-fields.js';
 import type { TokenRights } from '../config/rights-shape.js';
 
 export const tokensRouter = Router();
 
 // GET /api/auth/me — returns the current token's metadata (used by the Angular SPA to verify a PAT)
 tokensRouter.get('/me', globalRateLimit, requireAuth, (req, res) => {
-  res.json(req.authToken);
+  res.json(req.authToken && withoutOlderScope(req.authToken));
 });
 
 /**
@@ -101,7 +102,9 @@ tokensRouter.get('/rights-catalog', globalRateLimit, requireAuth, (_req, res) =>
 // it is round-tripping, and being told "unknown key" for a field we ourselves emitted is a worse answer than
 // ignoring it. Without this the new field would 400 every round-trip — the defect this list was created for,
 // reintroduced by the next response field somebody adds.
-const SERVER_OWNED_TOKEN_FIELDS = ['id', 'hash', 'prefix', 'rateLimitEffective'] as const;
+// `lastUsed` and `lastUsedIp` are written by every use of the token, and the address is kept from most callers (`last-use-address-view.ts`),
+// so the value a client read is seldom the value stored: comparing the two would refuse the token of whoever used it in between.
+const SERVER_OWNED_TOKEN_FIELDS = ['id', 'hash', 'prefix', 'rateLimitEffective', 'lastUsed', 'lastUsedIp'] as const;
 
 function stripServerOwnedToken(body: unknown): unknown {
   if (body == null || typeof body !== 'object' || Array.isArray(body)) return body;
@@ -318,33 +321,31 @@ tokensRouter.get('/', requireAdminOrSpaceAdmin, (req, res) => {
   res.json({ tokens: visible });
 });
 
-// POST /api/tokens — create a new PAT — admin + MFA
-// admin:true may only be set when the calling token is itself admin (enforced by requireAdminMfa above)
-/**
- * The scope fields from before the rights matrix, and what to send instead. No answer carries them and neither door takes them.
- */
-const REMOVED_SCOPE_FIELDS: Record<string, string> = {
+/** What to send instead of each scope field from before the rights matrix. No answer carries them and neither door takes them. */
+const REMOVED_SCOPE_FIELDS: Record<OlderScopeField, string> = {
   spaces: 'use `rights.perSpace`, keyed by space id',
   admin: 'use `rights.instanceAdmin`',
   readOnly: 'use `rights.floor` with read rungs',
 };
 
 /**
- * The refusal of a create or an edit body that carries one of {@link REMOVED_SCOPE_FIELDS}, or null when it carries none.
+ * True when a create or an edit body carries one of {@link REMOVED_SCOPE_FIELDS}. The caller has then been answered, with a `400`.
  *
  * `.strict()` alone would answer `Unrecognized key(s) in object: 'spaces'`, which tells a caller they are wrong and not what to do.
  * Asked of the RAW body before parsing, so the message names the field and its replacement.
  */
-function removedScopeRefusal(body: unknown): { error: string; removed: string[] } | null {
-  const removed = Object.keys(REMOVED_SCOPE_FIELDS).filter(k => (body as Record<string, unknown> | undefined)?.[k] !== undefined);
-  if (removed.length === 0) return null;
-  return {
+function refusedForRemovedScope(body: unknown, res: Response): boolean {
+  const removed = OLDER_SCOPE_FIELDS.filter(k => (body as Record<string, unknown> | undefined)?.[k] !== undefined);
+  if (removed.length === 0) return false;
+  res.status(400).json({
     error: 'What a token may do is said by its `rights`; the older scope fields were removed: '
       + removed.map(k => `\`${k}\` — ${REMOVED_SCOPE_FIELDS[k]}`).join('; ') + '.',
     removed,
-  };
+  });
+  return true;
 }
 
+// POST /api/tokens — create a new PAT — admin + MFA
 tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, res) => {
   // A token made for one purpose (a peer's sync, the schema library) never mints another: a peer token whose rights were raised would
   // otherwise hand out unbound tokens with its own matrix (Q-597). Asked before the body is read, so no input shapes the answer.
@@ -353,11 +354,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
     res.status(403).json({ error: specialPurpose });
     return;
   }
-  const removed = removedScopeRefusal(req.body);
-  if (removed) {
-    res.status(400).json(removed);
-    return;
-  }
+  if (refusedForRemovedScope(req.body, res)) return;
   const parsed = CreateTokenBody.safeParse(stripServerOwnedToken(req.body));
   if (!parsed.success) {
     res.status(400).json(refusalOfParse(parsed.error));
@@ -376,7 +373,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
   /*
    * The both-descriptions refusal that stood here is GONE, and its absence is the point: there is only
    * one description of access on this route now. It refused a body carrying `rights` AND a legacy field,
-   * because whichever lost would lose silently. `removedScopeRefusal` above refuses the legacy fields
+   * because whichever lost would lose silently. `refusedForRemovedScope` above refuses the legacy fields
    * outright and earlier, so the ambiguity it guarded cannot be expressed.
    */
 
@@ -504,7 +501,7 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
 });
 
 /**
- * Fields `GET /api/tokens` emits that `PATCH` does not edit: they are set when the token is minted, or by its use.
+ * Fields `GET /api/tokens` emits that `PATCH` does not edit: they are set when the token is minted.
  *
  * ## Why this list exists at all
  *
@@ -521,8 +518,6 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
  */
 export const ECHOABLE_FIELDS: readonly string[] = [
   'createdAt',
-  'lastUsed',
-  'lastUsedIp',
   // `expiresAt` left this list in Q-122: it is edited on the token now (see `RenameTokenBody`), and its echo still round-trips there.
   'peerInstanceId',
   'schemaLibrary',
@@ -532,8 +527,9 @@ export const ECHOABLE_FIELDS: readonly string[] = [
 
 /** Is this the value already stored, or an attempted change? An unset field may come back as `null`. */
 export function isEcho(sent: unknown, stored: unknown): boolean {
-  // `schemaLibrary: false` and an absent `schemaLibrary` are the same token. Only the booleans get this reading.
-  if (typeof stored === 'boolean' || typeof sent === 'boolean') return !!sent === !!stored;
+  // `schemaLibrary: false` and an absent `schemaLibrary` are the same token. A boolean sent for a field that holds text is a change.
+  const isFlag = (v: unknown): boolean => v === undefined || v === null || typeof v === 'boolean';
+  if (isFlag(sent) && isFlag(stored)) return !!sent === !!stored;
   return JSON.stringify(sent ?? null) === JSON.stringify(stored ?? null);
 }
 
@@ -606,7 +602,7 @@ export const RenameTokenBody = z.object({
   //
   // These are declared so that echoing back a token you just read does not 400 on the first field the
   // schema had never heard of. They are NOT editable here; the handler compares each one it was sent
-  // against what is stored, and a DIFFERENT value is a 400 that names what to write instead. See
+  // against what is stored, and a DIFFERENT value is a 400 that names the field. See
   // `ECHOABLE_FIELDS` for why "ignore it" and "reject it" are both wrong answers on their own.
   // `.optional()`: an edit sends none of them, and a bare `z.unknown()` asks for the key to be there.
   ...Object.fromEntries(ECHOABLE_FIELDS.map(f => [f, z.unknown().optional()])),
@@ -628,11 +624,7 @@ function withoutEchoedExpiry(body: unknown, id: string): unknown {
 
 // PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption, rate-limit quota or expiry — admin + MFA
 tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
-  const removed = removedScopeRefusal(req.body);
-  if (removed) {
-    res.status(400).json(removed);
-    return;
-  }
+  if (refusedForRemovedScope(req.body, res)) return;
   const parsed = RenameTokenBody.safeParse(withoutEchoedExpiry(stripServerOwnedToken(req.body), req.params['id'] as string));
   if (!parsed.success) {
     res.status(400).json(refusalOfParse(parsed.error));

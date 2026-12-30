@@ -9,6 +9,7 @@ import type { Request } from 'express';
 import { requestAddress } from '../audit/request-address.js';
 import { migrateToken } from './rights-migration.js';
 import { withInstanceAdminGrants } from './instance-admin-grants.js';
+import { withoutOlderScope } from './older-scope-fields.js';
 import { resolveLimitFor } from '../rate-limit/per-token.js';
 import { joinRoundOf } from '../networks/round-state.js';
 import { tokenIsLive } from './token-liveness.js';
@@ -333,10 +334,10 @@ export async function createOAuthToken(opts: {
   return { record, plaintext };
 }
 
-/** List all token records (hashes excluded) */
+/** List all token records, without their hashes and without the older scope fields a record may still hold (`older-scope-fields.ts`). */
 export function listTokens(): (Omit<TokenRecord, 'hash'> & { rateLimitEffective: number })[] {
   return getConfig().tokens.map(({ hash: _h, ...rest }) => ({
-    ...rest,
+    ...withoutOlderScope(rest),
     /*
      * The limit that ACTUALLY applies, derived here rather than at either door.
      *
