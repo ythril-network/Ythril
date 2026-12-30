@@ -1,5 +1,5 @@
 /**
- * The upload door answers OUR refusals 400 and a runtime `RangeError` as the server fault it is (Q-541).
+ * The upload door answers OUR refusals in their own words and a runtime `RangeError` as the server fault it is (Q-541).
  *
  * ## The defect
  *
@@ -12,7 +12,8 @@
  * ## The rule
  *
  * A `RangeError` the runtime raised while an upload ran is the server's fault: `500`, in our words, never its message. One of our
- * chunk refusals stays `400` with its own sentence. Held on the single-request branch and on the chunked branch's last range.
+ * chunk refusals (`UploadPartsDoNotFit`) keeps its own sentence, with `409` and its code: `400` would say that the bytes are refused, and nothing is
+ * wrong with them. Held on the single-request branch and on the chunked branch's last range.
  *
  * The runtime error is injected into the act's own landing call (`rename` under the space's files root) as Node raises one
  * (`RangeError`, `code: 'ERR_OUT_OF_RANGE'`), with a poison marker in its message; the stub counts that it fired and is restored in
@@ -84,13 +85,14 @@ describe('the upload door refuses only its own RangeErrors (Q-541)', { skip }, (
     });
   }
 
-  it('one of our chunk refusals (ranges that overlap) stays 400 with its own sentence', async () => {
+  it('one of our chunk refusals (ranges that overlap) is 409 with its own sentence', async () => {
     const a1 = await send('u/three.bin', 'bytes 0-3/8', 'abcd');
     assert.equal(a1.code, 202, JSON.stringify(a1.body));
     const a2 = await send('u/three.bin', 'bytes 2-5/8', 'cdef');
     const a3 = a2.code === 202 ? await send('u/three.bin', 'bytes 6-7/8', 'gh') : a2;
     const wire = JSON.stringify(a3.body);
-    assert.equal(a3.code, 400, `an overlapping range answered ${a3.code}, not our refusal's 400 — ${wire}`);
+    assert.equal(a3.code, 409, `an overlapping range answered ${a3.code}, not our refusal's 409 — ${wire}`);
+    assert.equal(a3.body?.code, 'upload_parts_do_not_fit', wire);
     assert.match(String(a3.body?.error), /^Chunk coverage error /, `the refusal is not the chunk coverage refusal (files/chunks.ts): ${wire}`);
   });
 });

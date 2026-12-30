@@ -25,7 +25,9 @@ import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import { existingEntryUnreadable, PATH_UNREADABLE_CODE } from '../files/unreadable-paths.js';
 import { countFileArrival } from '../files/bytes-arrived.js';
 import { decodeContent } from '../files/content-encoding.js';
-import { parseContentRange, storeChunk, assembleChunks, stageAssembledChunks, hashStagedChunks, discardStagedChunks } from '../files/chunks.js';
+import {
+  parseContentRange, storeChunk, assembleChunks, stageAssembledChunks, hashStagedChunks, discardStagedChunks, UploadPartsDoNotFit,
+} from '../files/chunks.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
 import { checkQuota, QuotaError, REPEATED_CHECK_USAGE_WINDOW_MS } from '../quota/quota.js';
@@ -100,6 +102,8 @@ function expectedHashOf(req: Request): string | null | undefined {
 const PEER_COPY_DECIDED_STATUS = 200;
 /** The status of a write over the storage quota, the one `storeFile`'s own refusal is answered with. */
 const OVER_QUOTA_STATUS = 507;
+/** The answer to parts that do not fit together. Never `400`: it is about the parts, and a sending peer reads `400` as a refusal of the bytes. */
+const PARTS_DO_NOT_FIT_STATUS = 409;
 
 /** The longest an upload waits for the look at the copies kept already. It is short beside the ten minutes a sender waits for its whole answer. */
 const KEPT_COPY_LOOK_BOUND_MS = 30_000;
@@ -313,7 +317,7 @@ export function registerUploadRoute(router: Router): void {
                 await assertDestinationReachable(targetSpace, copy);
                 await assembleChunks(targetSpace, filePath, range.total, abs, expectedSha256);
               }, { size: range.total, networkId: senderNetworkOf(req) });
-              if (answered) { await discardStagedChunks(targetSpace, filePath, range.total).catch(() => undefined); return; }
+              if (answered) { await discardStagedChunks(targetSpace, filePath, range.total); return; }
             }
             // With a promised hash the assembly is verified BEFORE anything is staged (`stageAssembledChunks`): bytes that are not the file
             // that was promised store nothing, and the staged chunks that made them are dropped (below), so the next try starts clean.
@@ -343,14 +347,19 @@ export function registerUploadRoute(router: Router): void {
             res.status(202).json({ path: filePath, received, maxBodyBytes: uploadBodyLimit() });
           }
         } catch (err) {
-          // The answer is `sendCaughtFailure`'s (409); what this door owes is that the ranges the refused upload staged do not stay.
-          if (isPathBlocked(err)) await discardStagedChunks(targetSpace, filePath, range.total).catch(() => undefined);
+          // The ranges of an upload that is refused here do not stay, or the next try would meet them. A blocked path is answered by `sendCaughtFailure` (409).
+          if (isPathBlocked(err) || err instanceof UploadPartsDoNotFit || err instanceof StreamVerificationError) {
+            await discardStagedChunks(targetSpace, filePath, range.total);
+          }
+          if (err instanceof UploadPartsDoNotFit) {
+            res.status(PARTS_DO_NOT_FIT_STATUS).json({ error: `${err.message} Nothing was stored; send the file again from its first chunk.`, code: err.code });
+            return;
+          }
           if (err instanceof RequestRefusal) {
             res.status(400).json({ error: err.message });
             return;
           }
           if (err instanceof StreamVerificationError) {
-            await discardStagedChunks(targetSpace, filePath, range.total).catch(() => undefined);
             res.status(422).json({ error: `The assembled upload is not the file promised in ${EXPECTED_HASH_HEADER}; nothing was stored (${err.code})` });
             return;
           }
