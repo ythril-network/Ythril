@@ -184,7 +184,8 @@ export async function assertDestinationFree(spaceId: string, src: string, dst: s
  * `placing` is the absolute path of the stored file about to be placed, when the caller holds evidence that a half-made link of its own
  * placing may be at the destination (a conflict resolution retried after a crash between the link and the removal of the source's name:
  * the open conflict record is the evidence). The same file under both names is the placing's own work to finish and not an occupant, and
- * `placeIfFree` finishes it. Without `placing`, nothing is exempt.
+ * `placeIfFree` finishes it. A record at the destination is then not asked about: the bytes there are the copy's own, and the earlier try
+ * may have written that record before it stopped. Without `placing`, nothing is exempt.
  *
  * @throws DestinationExists (`standing`: `bytes` or `record`), in a resolution's words, naming the destination as requested.
  * @throws RangeError when the path leaves the space; PathBlocked/FileSystemFault for a path that cannot be looked at.
@@ -195,8 +196,8 @@ export async function assertNothingStandsAt(spaceId: string, dst: string, { plac
   const state: DestinationState = placing === undefined
     ? ((await lstatIfPresent(dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [requested], 'move'); })) === null ? 'free' : 'occupied')
     : await destinationStateAt(placing, dstAbs, { begun: true }).catch((err: unknown) => { throw fsRefusalOf(err, [requested], 'move'); });
-  // An alias is the placed file itself under another spelling of its name: its record, if any, is its own. A half-made link is not, so its
-  // destination's record is asked like any other.
+  if (state === 'half-linked') return;
+  // An alias is the placed file itself under another spelling of its name: its record, if any, is its own.
   await assertNeitherBytesNorRecord(state, requested, 'resolution', () => hasLiveFileRecordExactlyAt(spaceId, requested));
 }
 

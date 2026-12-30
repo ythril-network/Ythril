@@ -8,6 +8,8 @@ import { col, asFilter, asDoc } from '../db/mongo.js';
 import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
 import { deleteStoredIfPresent, lstatIfPresent, moveStored } from '../files/stored-bytes.js';
 import { placeIfFree } from '../files/files.js';
+import { recordOfAKeptCopy } from '../files/store-file.js';
+import { webhookToken } from './files-request.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
@@ -37,6 +39,9 @@ type ResolveAction = typeof VALID_ACTIONS[number];
  * `spacesWhereTokenMay` for a list, `findWhereTokenMay` for a record by id — and neither has a default (`Q-304`).
  */
 
+/** Who made the request, as the event of a file names them (`webhookToken`). */
+type Actor = ReturnType<typeof webhookToken>;
+
 /** What a resolution did: it did its action and closed the record, or there was no copy to place and it closed the record having touched no file. */
 type Resolution = 'resolved' | 'nothing-to-place';
 
@@ -59,10 +64,14 @@ type Resolution = 'resolved' | 'nothing-to-place';
  *     failed) closes the record and moves nothing. It comes before the next question, because the placement of an earlier attempt is
  *     standing at the destination and must not be refused against itself;
  *  5. nothing stands at the destination (`assertNothingStandsAt`), except this copy's own half-made link, which the placing finishes;
- *  6. the placing, which asks again under the locks (`placeIfFree`).
+ *  6. the placing, which asks again under the locks (`placeIfFree`) and records the file as an upload of the same bytes is recorded, before
+ *     the copy's old name goes (`recordOfAKeptCopy`). So a copy that is gone in step 4 was recorded, and a try that stopped or failed
+ *     before that is finished by the same choice: the conflict closes only after the placing.
+ *
+ * `actor` is who made the choice, as the event of the new file names them.
  */
 async function placeIncomingCopy(
-  srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose }: { callerChose: boolean },
+  srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose, actor }: { callerChose: boolean; actor: Actor },
 ): Promise<Resolution> {
   // One counted write unit from its check, in the DESTINATION's space (`admitSpaceWrite`): a deletion or wipe of that space registered while
   // the questions below are asked waits for the placing instead of deleting under it.
@@ -76,7 +85,8 @@ async function placeIncomingCopy(
     if (await lstatIfPresent(srcAbs) === null) return 'nothing-to-place';
     await assertNothingStandsAt(dstSpaceId, dstPath, { placing: srcAbs });
     // `begun`: the conflict record being open IS the evidence that a hard link of the copy at the destination is this placing's own.
-    await placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
+    await placeIfFree(srcAbs, dstAbs, toDocId(dstPath),
+      { begun: true, act: 'resolution', step: recordOfAKeptCopy(dstSpaceId, fileKeyOf(dstSpaceId, dstPath).key, actor) });
     return 'resolved' as const;
   });
 }
@@ -162,6 +172,7 @@ async function executeResolve(
   doc: AnyConflictDoc,
   spaceId: string,
   action: ResolveAction,
+  actor: Actor,
   rename?: string,
   targetSpaceId?: string,
 ): Promise<Resolution> {
@@ -191,12 +202,12 @@ async function executeResolve(
     case 'keep-both': {
       // Keep both files. If rename is provided, rename the conflict copy.
       // Without rename, both files stay as-is — nothing to do.
-      if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true });
+      if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true, actor });
       break;
     }
     case 'save-to-space': {
       // The move IS the save: the copy leaves this space for the target, then the conflict record is deleted.
-      outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || doc.conflictPath, { callerChose: !!rename });
+      outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || doc.conflictPath, { callerChose: !!rename, actor });
       break;
     }
   }
@@ -434,7 +445,7 @@ conflictsRouter.post('/bulk-resolve', globalRateLimit, requireAuth, denyReadOnly
           failed.push({ id, error: 'Conflict not found', status: 404 });
           continue;
         }
-        await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+        await executeResolve(found.doc, found.spaceId, action, webhookToken(req), rename, targetSpaceId);
         resolved++;
       } catch (err: unknown) {
         failed.push(failedResolution(id, err, 'POST /api/conflicts/bulk-resolve'));
@@ -510,7 +521,7 @@ conflictsRouter.post('/:id/resolve', globalRateLimit, requireAuth, denyReadOnly,
       return;
     }
 
-    const outcome = await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+    const outcome = await executeResolve(found.doc, found.spaceId, action, webhookToken(req), rename, targetSpaceId);
     res.status(200).json(resolvedBody(outcome));
   } catch (err) {
     // A path outside the space (or through a link out of it) is the request's: 400, as the file doors answer it.

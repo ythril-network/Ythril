@@ -76,7 +76,7 @@ function spaceFilesRoot(spaceId: string): string {
  * The sha256 and size of a file's PLAINTEXT, streamed. Peers compare what users stored, not what this instance
  * happens to keep on disk, so the hash is the same whether or not either side encrypts at rest (F-43).
  */
-async function hashFile(absPath: string): Promise<{ sha256: string; size: number }> {
+export async function hashStoredFile(absPath: string): Promise<{ sha256: string; size: number }> {
   return sha256OfStream(await openStoredRead(absPath));
 }
 
@@ -165,7 +165,7 @@ export async function buildFileManifest(
       plainSize = cached.plainSize ?? stat.size;
     } else {
       try {
-        ({ sha256, size: plainSize } = await hashFile(abs));
+        ({ sha256, size: plainSize } = await hashStoredFile(abs));
       } catch (err) {
         /*
          * ONE unreadable file is left out, never the manifest. A file under a foreign key or with altered
