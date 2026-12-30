@@ -38,6 +38,11 @@ const ops = {
   wipe: async () => { await door.wipe(SPACE); return true; },
   seed: async ({ family, rows }) => { await door.coll(SPACE, family).insertMany(rows); return true; },
   serve: async ({ family }) => (await door.coll(SPACE, family).find({}).sort({ seq: 1, _id: 1 }).toArray()).map(r => stripLocalOnly({ ...r })),
+  /** What a member that has read this one's stream up to `after` is served next, and how far it has read then. */
+  serveAfter: async ({ family, after }) => {
+    const rows = await door.coll(SPACE, family).find({ pos: { $gt: after } }).sort({ pos: 1, _id: 1 }).toArray();
+    return { docs: rows.map(r => stripLocalOnly({ ...r })), upTo: rows.at(-1)?.pos ?? after };
+  },
   serveTombstones: async () => (await door.coll(SPACE, 'tombstones').find({}).toArray()).map(t => Object.fromEntries(WIRE_TOMBSTONE.filter(k => t[k] !== undefined).map(k => [k, t[k]]))),
   receive: async ({ from, family, docs }) => { const r = await door.push('/batch-upsert', { [family]: docs }, { spaceId: SPACE, token: peerToken(from) }); return { code: r.code, body: r.body }; },
   receiveTombstones: async ({ from, tombs }) => { const r = await door.push('/tombstones', { tombstones: tombs }, { spaceId: SPACE, token: peerToken(from) }); return { code: r.code, body: r.body }; },

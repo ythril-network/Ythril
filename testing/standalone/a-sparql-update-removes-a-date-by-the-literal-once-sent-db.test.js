@@ -10,6 +10,7 @@
  * - `INSERT DATA` of the moment that is stored, in another spelling, is no change: the entry keeps its version;
  * - `INSERT DATA` of a clear date stores the standard form; an unclear one refuses the whole Update as `date-not-clear`, naming the statement;
  * - an unclear date that is stored already is removed by its own text, and an Update of another field leaves it alone;
+ * - a clear one that is stored in another form is written in the standard form by such an Update, which writes the whole entry back;
  * - the parts of one Update (`;`) see one date in every spelling: what one part removed is gone for the next, and a removal taken back by another
  *   spelling of the same moment removes nothing.
  *
@@ -128,6 +129,14 @@ describe('the dates of a SPARQL Update', { skip, timeout: 240_000 }, () => {
         const removed = await update(`DELETE ${says(END, '"03/04/2026"')}`);
         assert.equal(removed.status, 200, removed.said);
         assert.equal((await entry()).endsAt, undefined, removed.said);
+      });
+
+      it('a clear date that is stored in another form is written in the standard one by a change beside it', async () => {
+        await store({ startsAt: '2026-12-24T10:00+01:00', endsAt: '31.12.2026' });
+        const renamed = await update(`DELETE DATA { ${ENTRY} ${LABEL} "Meeting" } ; INSERT DATA { ${ENTRY} ${LABEL} "Renamed" }`);
+        assert.equal(renamed.status, 200, renamed.said);
+        const { title, ...dates } = await entry();
+        assert.deepEqual({ title, ...datesOf(dates) }, { title: 'Renamed', ...STORED }, renamed.said);
       });
 
       it('a part sees what an earlier one removed or inserted by another spelling', async () => {
