@@ -13,7 +13,9 @@
  *
  * The JOB SET is derived from the repository, never listed by hand: every tracked `server/src` module importing
  * `util/interval-job.js` or `util/housekeeping-walk.js`, plus the modules of {@link ALWAYS_JOB}, which a job reaches without
- * either import (floored, so a broken derivation fails instead of passing over nothing).
+ * either import (floored, so a broken derivation fails instead of passing over nothing). Such a module leaves the set only when no
+ * string in any server module names its file and it is no entry file of the server: then a script runs it, in a process of its own,
+ * and no housekeeping step waits for it. The modules that leave this way are listed (`SCRIPT_ONLY`), so one more of them fails.
  *
  * In a job module a LOOK is a call of one of {@link VERBS} (async or `Sync` form) on `fs` or `fs/promises` under any import alias
  * (default, namespace, named, `fs.promises`), or a call of an imported helper function (a function exported by a
@@ -319,15 +321,34 @@ export function bareLooks(file, text, { read, exists, memo = new Map(), wrappers
   return [...hits.values()];
 }
 
-/** The job set: tracked server/src modules importing the interval-job or housekeeping-walk module, plus the absent-bytes sweep. */
-export function jobSet(sources, read, exists) {
-  const out = [];
+/**
+ * The server/src files a source names in a string, whatever the string is for: an import or a re-export, a dynamic `import()`, the path of a
+ * worker or a child process, relative to the file (`./x.js`) or to the source root (`brain/embed-process`).
+ */
+function filesNamedIn(file, sf, exists) {
+  const named = new Set();
+  walkEveryNode(sf, (n) => {
+    if (!ts.isStringLiteralLike(n)) return;
+    const target = resolveSpec(file, n.text, exists) ?? resolveSpec('server/src/index.ts', `./${n.text}`, exists);
+    if (target !== null && target !== file) named.add(target);
+  });
+  return named;
+}
+
+/**
+ * The job set: tracked server/src modules importing the interval-job or housekeeping-walk module, plus the absent-bytes sweep. A module that no
+ * other server module names and no `entries` file is runs only in a script, a process of its own that no housekeeping step waits for: it is
+ * answered apart, in `scriptOnly`.
+ */
+export function jobSet(sources, read, exists, entries) {
+  const reached = new Set([...entries, ...ALWAYS_JOB]);
+  const walking = [];
   for (const file of sources) {
-    if (ALWAYS_JOB.includes(file)) { out.push(file); continue; }
-    const imports = importsOf(parseSource(file, read(file)));
-    if (imports.some(im => JOB_MODULES.includes(resolveSpec(file, im.spec, exists)))) out.push(file);
+    const sf = parseSource(file, read(file));
+    for (const target of filesNamedIn(file, sf, exists)) reached.add(target);
+    if (ALWAYS_JOB.includes(file) || importsOf(sf).some(im => JOB_MODULES.includes(resolveSpec(file, im.spec, exists)))) walking.push(file);
   }
-  return out.sort();
+  return { jobs: walking.filter(f => reached.has(f)).sort(), scriptOnly: walking.filter(f => !reached.has(f)).sort() };
 }
 
 const SOURCES = trackedSources(SERVER_CODE_ROOTS, { floor: 300, specs: false });
@@ -339,7 +360,11 @@ const read = (f) => {
 };
 const exists = (f) => TRACKED.has(f);
 const memo = new Map();
-const JOBS = jobSet(SOURCES, read, exists);
+/** The files the server package starts by themselves: each `node dist/….js` of its scripts. */
+const ENTRIES = [...readFileSync(join(REPO_ROOT, 'server/package.json'), 'utf8').matchAll(/node dist\/([\w/-]+)\.js/g)].map(m => `server/src/${m[1]}.ts`);
+/** The modules that use the housekeeping walk and run in a script only. One more of them is a decision, so it is named here. */
+const SCRIPT_ONLY = ['server/src/brain/links-conversion.ts'];
+const { jobs: JOBS, scriptOnly: LEFT_OUT } = jobSet(SOURCES, read, exists, ENTRIES);
 const SWEEP = JOBS.flatMap(file => bareLooks(file, read(file), { read, exists, memo }));
 const BASELINE = existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, 'utf8')).entries : [];
 const keyOf = (e) => `${e.file} :: ${e.function} :: ${e.verb}`;
@@ -350,6 +375,12 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
     for (const f of ['server/src/files/absent-bytes-sweep.ts', 'server/src/files/chunk-cleanup-job.ts', 'server/src/brain/ttl-sweep.ts']) {
       assert.ok(JOBS.includes(f), `the job set does not hold ${f}`);
     }
+  });
+
+  it('the modules that leave the rule because only a script runs them are the ones named here', () => {
+    assert.ok(ENTRIES.includes('server/src/index.ts') && ENTRIES.every(exists), `the server's entry files were not read: ${ENTRIES.join(', ')}`);
+    assert.deepEqual(LEFT_OUT, SCRIPT_ONLY,
+      'a module that uses the housekeeping walk is named by no server module any more, or a named one is again: read whether a server step can wait for it');
   });
 
   it('the detector sees today\'s bounded looks as bounded (the absent-bytes sweep and the space-act runner use withinFsBound)', () => {
@@ -407,6 +438,26 @@ describe('a housekeeping job looks at the filesystem only through withinFsBound'
       memo: new Map(),
     });
     const keys = (file, files, wrappers = new Map()) => bareLooks(file, files[file], { ...fake(files), wrappers }).map(s => `${s.function} :: ${s.verb}`).sort();
+
+    it('a walking module is a job when the server reaches it in any way, and leaves the rule only when nothing of the server names it', () => {
+      const WALK = 'server/src/util/housekeeping-walk.ts';
+      const JOB = 'server/src/brain/a-job.ts';
+      const ask = (naming, entries = [], namer = 'server/src/index.ts') => {
+        const files = { [WALK]: '', [JOB]: "import { eachSpace } from '../util/housekeeping-walk.js'; eachSpace();", [namer]: naming };
+        const { jobs, scriptOnly } = jobSet(Object.keys(files), f => files[f], f => f in files, entries);
+        return jobs.includes(JOB) ? 'job' : scriptOnly.includes(JOB) ? 'script only' : 'neither';
+      };
+      for (const [how, naming] of [
+        ['an import', "import { x } from './brain/a-job.js'; x();"],
+        ['a re-export', "export { x } from './brain/a-job.js';"],
+        ['a dynamic import', "export async function boot() { const { x } = await import('./brain/a-job.js'); x(); }"],
+        ['a worker started by its path', "new Worker(new URL('./brain/a-job.js', import.meta.url));"],
+        ['a child process named from the source root', "fork(resolveEntry('brain/a-job'));"],
+      ]) assert.equal(ask(naming), 'job', `${how} does not keep the module under the rule`);
+      assert.equal(ask('', [JOB]), 'job', 'an entry file of the server leaves the rule');
+      assert.equal(ask('// ./brain/a-job.js is a comment\nexport const x = 1;'), 'script only', 'a comment counts as a use');
+      assert.equal(ask("import { x } from './util/housekeeping-walk.js';"), 'script only');
+    });
 
     it('every import alias of fs and fs/promises, and sync forms, are looks', () => {
       const file = 'server/src/x/job.ts';
