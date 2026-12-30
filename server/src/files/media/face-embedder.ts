@@ -44,7 +44,7 @@ import type { Config as HumanConfig, Result } from '@vladmandic/human';
 import { detectFacesExternal, externalFaceReady, inProcessFallbackAllowed } from './face-external.js';
 import { facePixels, pictureSize, tooLargeForFaces, type PictureSize } from './face-picture.js';
 import { spaceCollection } from '../../db/space-collection.js';
-import { upsertDerivedFileRow } from '../derived-fields.js';
+import { markFileProcessing, upsertDerivedFileRow } from '../derived-fields.js';
 import { NOT_A_FLAGGED_ROW } from '../live-file-row.js';
 import { withoutAskingForRoom } from '../../quota/space-room.js';
 import { assertHoldsClaim, isAbandonment, stopIfLeaseLost, type JobClaim } from './lease.js';
@@ -492,6 +492,8 @@ export async function embedFaces(
     const tooLarge = tooLargeForFaces(picture);
     if (tooLarge) {
       log.warn(`Face recogniser: ${spaceId}/${fileId} is not searched for faces: ${tooLarge}`);
+      // The job still ends `complete`: the same bytes would be refused again, and any other end is run again when they are uploaded again.
+      await markFileProcessing(spaceId, opts.claim, { mediaJobError: `Not searched for faces: ${tooLarge}` });
       return;
     }
     // The local model is only loaded when no external provider answered — initialising it otherwise

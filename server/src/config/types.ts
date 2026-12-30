@@ -1732,7 +1732,10 @@ export interface FileMetaDoc {
   chunkOffsetMs?: number;
   /** For audio/video chunk records: duration covered by this chunk. */
   chunkDurationMs?: number;
-  /** Last error message from a failed media embedding job, when embeddingStatus="failed". */
+  /**
+   * What the last run of the media job did not do, in words: why it failed when embeddingStatus="failed", and with "complete" what was left out and
+   * would be left out again (a picture too large to be searched for faces). Cleared when the file is queued again.
+   */
   mediaJobError?: string;
   // ── Face recognition fields ───────────────────────────────────────────────
   /**

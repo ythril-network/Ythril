@@ -830,7 +830,7 @@ export interface FileMeta {
   progress?: { step: string; steps: string[]; done?: number; total?: number };
   /** ISO8601 of the job's last report — lets the UI tell "working" from "wedged". */
   progressAt?: string | null;
-  /** Error message when embeddingStatus is "failed". */
+  /** Why the analysis failed when embeddingStatus is "failed"; with "complete", what it left out (a picture too large to be searched for faces). */
   mediaJobError?: string;
   chunkCount?: number;
   /** For a converted binary document: the id of its `_converted/<id>.md` record. Its presence is one of

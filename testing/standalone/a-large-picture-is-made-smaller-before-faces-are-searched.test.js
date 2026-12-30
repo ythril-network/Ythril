@@ -7,13 +7,15 @@
  *    so a face stays at the same fraction of the picture. A smaller one is handed over pixel by pixel, never enlarged.
  *  - It always gets three values for each pixel, whatever the file holds.
  *  - What reading the WHOLE picture can take is known from the header, before a pixel is read. A picture over the limit is refused there,
- *    with a reason that names its size. Photos as cameras and phones make them, up to 200 megapixels, are under it; one that carries a
- *    brightness map for HDR screens counts twice, so there it is 133.
+ *    with a reason that names its size. Photos as cameras and phones make them, up to 200 megapixels, are under it. A format that nobody
+ *    measured counts like the one that needs the most.
+ *  - A photo that carries a brightness map for HDR screens is read as the ordinary JPEG it also is, with no file in the temporary folder.
  *  - Of a file with several frames or pages only the first one is measured and read. A header that says less than the file holds does not
  *    get more pixels to the recogniser than it says.
  *
  * What `embedFaces` does with the answer, and that a provider of its own needs no pixel at all, is asked in
- * `a-face-embedder-stores-exactly-what-it-stores-db.test.js`.
+ * `a-face-embedder-stores-exactly-what-it-stores-db.test.js`; what the file's record says, in
+ * `a-picture-too-large-for-the-face-search-says-so-on-its-record-db.test.js`.
  *
  * Run: node --test testing/standalone/a-large-picture-is-made-smaller-before-faces-are-searched.test.js
  * (requires a prior `npm run build:server`)
@@ -132,10 +134,30 @@ describe('a picture is read for the bundled recogniser', () => {
     }
   });
 
-  it('reading a large picture never holds all its pixels', () => {
+  const child = (args, env = {}) => execFileSync(process.execPath, [CHILD, ...args], { encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } });
+
+  it('reading a large photo never holds all its pixels', () => {
     // 64 megapixels are 192 MB in three channels and 256 MB in four; 3840 x 3840 are 44 MB.
-    const grewMb = Number(execFileSync(process.execPath, [CHILD, scratch], { encoding: 'utf8', timeout: 60_000 }));
+    const { grewMb } = JSON.parse(child(['peak', scratch, 'jpeg']));
     assert.ok(grewMb > 20 && grewMb < 150, `reading a picture of 64 megapixels took ${grewMb} MB more than reading a small one`);
+  });
+
+  it('an AVIF takes no more than is counted for it, beside the picture that comes out', () => {
+    const { grewMb, countedMb } = JSON.parse(child(['peak', scratch, 'avif']));
+    const comesOut = Math.ceil(3840 * 2400 * 3 / 1024 / 1024);
+    assert.ok(grewMb > comesOut, `reading 10 megapixels took ${grewMb} MB more than a small picture, so the case shows nothing`);
+    assert.ok(grewMb <= countedMb + comesOut, `reading 10 megapixels took ${grewMb} MB, counted are ${countedMb}`);
+  });
+
+  it('a photo with a brightness map is read without a file in the temporary folder, however large it is', async () => {
+    const [plain, mapped] = ['plain', 'mapped'].map((name) => path.join(scratch, `no-folder-${name}`));
+    await flat(60, 40, RED).jpeg().toFile(plain);
+    fs.writeFileSync(mapped, await withBrightnessMap(flat(60, 40, RED).jpeg()));
+    // Every picture over one byte is large here, and the folder does not exist.
+    const nowhere = { TMPDIR: path.join(scratch, 'no-such-folder'), VIPS_DISC_THRESHOLD: '1' };
+    assert.match(child(['read', mapped, 'map-reader'], nowhere), /^not read: .*unable to write/, 'the library writes no file here, so the case shows nothing');
+    assert.equal(child(['read', plain], nowhere), '60 x 40', 'an ordinary photo');
+    assert.equal(child(['read', mapped], nowhere), '60 x 40', 'a photo with a brightness map');
   });
 });
 
@@ -143,20 +165,23 @@ describe('what reading the whole picture can take is known from its header', () 
   const MP = 1_000_000;
   const header = (over) => ({ format: 'jpeg', width: 1000, height: 1000, channels: 3, depth: 'uchar', isProgressive: false, ...over });
 
-  it('it counts the values of a pixel, their width, and the formats that are held twice while they are read', () => {
+  it('it counts the values of a pixel, their width, and how often a format is held while it is read', () => {
     for (const [what, over, perPixel] of [
       ['a photo, JPEG', {}, 3],
       ['a grey photo', { channels: 1 }, 1],
       ['a JPEG for print', { channels: 4 }, 4],
       ['a progressive JPEG', { isProgressive: true }, 6],
       ['a PNG', { format: 'png' }, 3],
-      ['an interlaced PNG', { format: 'png', isProgressive: true }, 3],
+      ['an interlaced PNG', { format: 'png', isProgressive: true }, 6],
       ['a transparent PNG', { format: 'png', channels: 4 }, 4],
       ['a transparent PNG with 16 bits a value', { format: 'png', channels: 4, depth: 'ushort' }, 8],
       ['a WebP', { format: 'webp' }, 6],
-      ['an AVIF', { format: 'heif' }, 6],
+      ['a GIF', { format: 'gif' }, 12],
+      ['an interlaced GIF', { format: 'gif', isProgressive: true }, 12],
+      ['an AVIF', { format: 'heif' }, 21],
+      ['a format that is new to us', { format: 'something' }, 21],
       ['a TIFF of floating-point numbers', { format: 'tiff', depth: 'float' }, 24],
-      ['a kind of value that is new to us', { format: 'tiff', depth: 'something' }, 48],
+      ['a kind of value that is new to us', { format: 'tiff', depth: 'something' }, 96],
     ]) assert.equal(wholeBytes(header(over)), perPixel * MP, what);
   });
 
@@ -166,6 +191,7 @@ describe('what reading the whole picture can take is known from its header', () 
       ['a phone, 200 megapixels', { width: 16320, height: 12240 }],
       ['a camera, 151 megapixels', { width: 14204, height: 10652 }],
       ['a screenshot', { format: 'png', channels: 4, width: 7680, height: 4320 }],
+      ['an AVIF, 38 megapixels', { format: 'heif', width: 7600, height: 5000 }],
     ]) assert.equal(tooLargeForFaces(sized(over)), null, what);
     const said = tooLargeForFaces(sized({ format: 'png', channels: 4, depth: 'ushort', width: 12000, height: 10000 }));
     assert.match(said, /12000 x 10000/);
@@ -173,20 +199,18 @@ describe('what reading the whole picture can take is known from its header', () 
     assert.match(said, /800 MB/);
   });
 
-  it('a photo with a brightness map counts twice: the library calls it not progressive, whatever it is', async () => {
+  it('a photo with a brightness map counts and is read as the ordinary JPEG it also is', async () => {
     for (const progressive of [false, true]) {
       const file = path.join(scratch, `brightness-map-${progressive}`);
       fs.writeFileSync(file, await withBrightnessMap(flat(60, 40, RED).jpeg({ progressive })));
-      const said = await sharp(file).metadata();
-      assert.ok(said.gainMap, 'the library sees no brightness map in the fixture, so the case shows nothing');
-      assert.deepEqual(await pictureSize(file), { width: 60, height: 40, wholeBytes: 60 * 40 * 3 * 2 }, `progressive: ${progressive}`);
+      assert.deepEqual(await pictureSize(file), { width: 60, height: 40, wholeBytes: 60 * 40 * 3 * (progressive ? 2 : 1) }, `progressive: ${progressive}`);
       const read = await facePixels(file);
       assert.deepEqual([read.width, read.height], [60, 40]);
       assert.ok(near(at(read, 0.5, 0.5), [200, 20, 20]), `the photo came as ${at(read, 0.5, 0.5)}`);
+      const mapReader = { operation: ['VipsForeignLoadUhdr'] };
+      sharp.unblock(mapReader);
+      try { assert.ok((await sharp(file).metadata()).gainMap, 'the library sees no brightness map in the fixture, so the case shows nothing'); } finally { sharp.block(mapReader); }
     }
-    const phone = { width: 12000, height: 9000 };
-    assert.equal(tooLargeForFaces({ ...phone, wholeBytes: wholeBytes(header({ ...phone, gainMap: { image: Buffer.alloc(0) } })) }), null,
-      'a phone, 108 megapixels with a brightness map');
   });
 
   it('the limit itself is allowed, one byte more is not', async () => {
@@ -214,7 +238,7 @@ describe('what reading the whole picture can take is known from its header', () 
       assert.equal((await sharp(file).metadata()).pages, 3, `the ${kind} fixture has not three frames`);
       const { wholeBytes: bytes, ...size } = await pictureSize(file);
       assert.deepEqual(size, { width: 60, height: 40 }, `a ${kind} of three frames`);
-      assert.ok(bytes <= 60 * 40 * 4 * 2, `a ${kind} of three frames counts as ${bytes} bytes, more than one frame can take`);
+      assert.ok(bytes <= 60 * 40 * 4 * 4, `a ${kind} of three frames counts as ${bytes} bytes, more than one frame can take`);
       const read = await facePixels(file);
       assert.deepEqual([read.width, read.height], [60, 40], `a ${kind} of three frames`);
       assert.ok(near(at(read, 0.5, 0.5), [200, 20, 20]), `a ${kind} came with another frame than its first: ${at(read, 0.5, 0.5)}`);
@@ -242,7 +266,10 @@ describe('what reading the whole picture can take is known from its header', () 
     const huge = sharp({ create: { width: 17_000, height: 16_000, channels: 3, background: '#789' }, limitInputPixels: false });
     const file = await fileOf(huge.toColourspace('b-w').jpeg());
     await assert.rejects(sharp(file).stats(), /pixel limit/, 'the library reads it, so the case shows nothing');
-    assert.deepEqual(await pictureSize(file), { width: 17_000, height: 16_000, wholeBytes: 272_000_000 });
+    const size = await pictureSize(file);
+    assert.deepEqual(size, { width: 17_000, height: 16_000, wholeBytes: 272_000_000 });
+    assert.match(tooLargeForFaces(size) ?? 'let through', /17000 x 16000 pixels are more than the 268 megapixels/, 'its bytes are under the limit, and it still cannot be read');
+    assert.equal(tooLargeForFaces({ width: 0x3fff, height: 0x3fff, wholeBytes: 1 }), null, 'the most pixels the library reads');
   });
 
   it('a file that is no picture has no size', async () => {

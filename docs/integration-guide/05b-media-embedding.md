@@ -88,7 +88,7 @@ While processing, the filemeta record on the file reflects the current status. R
 |---|---|
 | `"pending"` | Waiting in queue |
 | `"processing"` | Currently being processed by the worker, or waiting for an embedder that was unavailable (below) |
-| `"complete"` | Embedding finished successfully |
+| `"complete"` | Embedding finished successfully. `mediaJobError` is absent, except on a picture that was [too large to be searched for faces](05c-face-recognition.md#which-size-a-picture-is-searched-at): there it says so |
 | `"failed"` | All retry attempts exhausted; see `mediaJobError` field for details (`[key]` stands there for a configured model key) |
 
 #### When the embedder is unavailable
