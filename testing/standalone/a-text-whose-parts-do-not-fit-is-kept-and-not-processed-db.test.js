@@ -11,46 +11,62 @@
  *    retry reads the same text. The file itself is kept, and processed when somebody asks for it again after there is room.
  *  - **Room:** what the space counted for the waiting text is replaced by what it became. A text whose parts were foreseen is never refused for them,
  *    also in a space that was filled meanwhile.
- *  - **Processed again:** what the document becomes takes the place of what was made of it. That stays until the new parts are ready to be stored and have
- *    room, so a document that is refused, cannot be read this time, or gets no vectors since the model is away, can be found as before; and the run after
- *    it still asks for nothing but the difference. The room of what goes is kept for what comes. What was made of other bytes at the same path goes first:
- *    a file that was replaced is not found by its old text.
+ *  - **Processed again:** what the document becomes takes the place of what was made of it, in one step. Until then the old parts stand with their vectors,
+ *    and it is at no moment without any. So a document that is refused, cannot be read this time, gets no vectors since the model is away, or cannot be
+ *    stored, can be found as before, and the run after it still asks for nothing but the difference. What it was counts once. What was made of other bytes
+ *    at the same path goes first: a file that was replaced is not found by its old text.
+ *  - **The record of the file** names the parts that are stored, whatever became of the run.
+ *  - **A run whose file was written again meanwhile** writes no converted text and no picture over those of the run after it.
  *
  * Run: node --test testing/standalone/a-text-whose-parts-do-not-fit-is-kept-and-not-processed-db.test.js (server build and the test MongoDB)
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
+import { elapse } from '../_shared/sleep.mjs';
+import { isLeaseLost, revoke, seedClaim } from './_media-claim.mjs';
+import { metricSeries } from './_metric-series.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 
 const PICTURE = Buffer.alloc(64 * 1024, 7);
-/** The service that reads a PDF: one line and one picture, whatever it is sent. */
-const reader = { fails: false };
+/** The service that reads a PDF: one line and `pictures` pictures, whatever it is sent. */
+const reader = { fails: false, pictures: 1 };
 const readerServer = http.createServer((req, res) => {
   req.resume().on('end', () => {
     res.writeHead(reader.fails ? 500 : 200, { 'content-type': 'application/json' });
     res.end(JSON.stringify([
       { type: 'NarrativeText', text: 'The one line of this document.' },
-      { type: 'Image', metadata: { image_base64: PICTURE.toString('base64'), image_mime_type: 'image/png' } },
+      ...Array.from({ length: reader.pictures }, () => ({ type: 'Image', metadata: { image_base64: PICTURE.toString('base64'), image_mime_type: 'image/png' } })),
     ]));
   });
 });
-/** The model that makes the vectors, for the cases whose space has some. `onCall` runs while a run waits for its answer. */
+/**
+ * The model that makes the vectors, for the cases whose space has some. `onCall` gets what was sent, runs while a run waits for its answer, and may give it
+ * another status.
+ */
 const ANSWERS = 200, REFUSES = 400, IS_AWAY = 503;
-const model = { status: ANSWERS, onCall: async () => {} };
+/** How often a call is sent to a model that is away (`EMBED_RETRY_DELAYS_MS`, `brain/embedding.ts`). */
+const TRIES = 3;
+const model = { status: ANSWERS, onCall: async () => undefined };
 const modelServer = http.createServer((req, res) => {
-  req.resume().on('end', async () => {
-    await model.onCall();
-    res.writeHead(model.status, { 'content-type': 'application/json' });
+  let sent = '';
+  req.setEncoding('utf8').on('data', (piece) => { sent += piece; }).on('end', async () => {
+    const status = await model.onCall(sent) ?? model.status;
+    res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ data: [{ embedding: [0.1, 0.2, 0.3, 0.4] }] }));
   });
 });
+/** Run `work` while each call of the model does `onCall`. */
+async function whileModel(onCall, work) {
+  model.onCall = onCall;
+  try { return await work(); } finally { model.onCall = async () => undefined; }
+}
 for (const server of [readerServer, modelServer]) {
   await listenOnLoopback(server);
   // Without a database nothing here runs, and nothing closes it.
@@ -80,7 +96,8 @@ const SHORT = { mime: 'text/html', format: 'html', text: `<html><body>${Array.fr
 const PLAIN = { rel: 'plain.md', mime: 'text/markdown', format: 'md', text: `${'word '.repeat(398)}\n\n`.repeat(20) };
 
 describe('a document whose parts do not fit its space', { skip, timeout: 240_000 }, () => {
-  let d, worker, queue, measure, storedWithoutAsking, withRoom, conversionGrowth;
+  let d, worker, queue, measure, storedWithoutAsking, withRoom, conversionGrowth, storeConversionResults, embedConcurrency;
+  const { Collection } = createRequire(path.resolve('server/package.json'))('mongodb');
   before(async () => {
     d = await openMediaJobDoor({ suite: 'text_parts_room', media: { documentProcessing: { mode: 'ocr' } } });
     worker = await import('../../server/dist/files/media/worker.js');
@@ -88,6 +105,8 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
     ({ measureSpaceFigure: measure } = await import('../../server/dist/spaces/space-figure.js'));
     ({ storedWithoutAsking, withRoom } = await import('../../server/dist/quota/space-room.js'));
     ({ conversionGrowth } = await import('../../server/dist/files/file-growth.js'));
+    ({ storeConversionResults } = await import('../../server/dist/files/converters/pipeline.js'));
+    ({ embedConcurrency } = await import('../../server/dist/files/converters/embed-concurrency.js'));
   });
   after(async () => {
     await d?.close();
@@ -104,8 +123,8 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
   const inTree = (...at) => path.join(d.dataRoot, 'files', d.space, ...at);
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   /** Store the document as an upload leaves it, set the limit once it waits, and let the worker run. */
-  const process_ = ({ rel, mime, format, text }, room) => d.runJob({
-    rel, mime, mediaType: 'text', source: Buffer.from(text),
+  const process_ = ({ rel, mime, format, text }, room, until) => d.runJob({
+    rel, mime, mediaType: 'text', source: Buffer.from(text), ...(until ? { until } : {}),
     beforeWorker: async () => {
       await d.door.coll(d.space, 'media_jobs').updateOne({ _id: rel }, { $set: { resolvedFormat: format, sha256: sha256(text) } });
       // No door stored this document, so nobody asked for its room: without this the space still counts as free what it takes.
@@ -118,6 +137,15 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
   const processAgain = async (id, until) => {
     assert.equal(await queue.retryJob(d.space, id), 'ok');
     return runUntil(id, until);
+  };
+  /** The job failed once and is tried again by itself, or waits for the model. */
+  const isTried = (job) => job?.status !== 'processing' && job?.attempts > 0;
+  const waitsForModel = (job) => job?.status === 'pending' && job.outageFailures > 0;
+  /** Its next try, at once. */
+  const nextTry = async (id) => {
+    await d.door.coll(d.space, 'media_jobs').updateOne({ _id: id }, { $set: { claimableAfter: new Date(Date.now() - 1_000).toISOString() } });
+    queue.markSpaceMayHaveWork(d.space);
+    return runUntil(id);
   };
 
   for (const doc of SECTIONS) {
@@ -159,8 +187,11 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
   });
 
   describe('when it is processed again', () => {
-    /** What was made of it: how many parts, and is there a converted text? */
-    const madeOf = async (rel) => ({ parts: await partsOf(rel), converted: fs.existsSync(inTree('_converted', `${rel}.md`)) });
+    const convertedText = (rel) => inTree('_converted', `${rel}.md`), pictures = (rel) => inTree('_extracted', rel);
+    /** What was made of it: how many parts, is there a converted text, and which pictures? */
+    const madeOf = async (rel) => ({
+      parts: await partsOf(rel), converted: fs.existsSync(convertedText(rel)), pictures: fs.existsSync(pictures(rel)) ? fs.readdirSync(pictures(rel)) : [],
+    });
     /** A document that was processed, in a space that is over its limit by now. */
     const processedThenFull = async (doc) => {
       const { job, abs } = await process_(doc, async () => await holdsNow() + 1000 * KiB);
@@ -174,9 +205,13 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
     it('it takes the place of what it was, so a space that is full by now has room for it', async () => {
       const doc = { ...SECTIONS[1], rel: 'once-more.html' };
       const { made } = await processedThenFull(doc);
+      // An earlier passage that the model refused as too long: to process the file again is what its job tells to do.
+      const part = `${doc.rel}#chunk0`, embedJobs = d.door.coll(d.space, 'embed_jobs');
+      await embedJobs.insertOne({ _id: `file:${part}`, recordType: 'file', recordId: part, status: 'failed', attempts: 99, lastError: 'over the ceiling' });
       const job = await processAgain(doc.rel);
       assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
       assert.deepEqual(await madeOf(doc.rel), made);
+      assert.equal(await embedJobs.findOne({ _id: `file:${part}` }), null, 'the failure of the part it replaced is still listed');
     });
 
     it('what was made of it stays when it becomes more than there is room for', async () => {
@@ -196,7 +231,7 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       const { made } = await processedThenFull(doc);
       reader.fails = true;
       try {
-        const job = await processAgain(doc.rel, (row) => row?.status !== 'processing' && row?.attempts > 0);
+        const job = await processAgain(doc.rel, isTried);
         assert.match(job.lastError, /HTTP 500/);
       } finally { reader.fails = false; }
       assert.deepEqual(await madeOf(doc.rel), made, 'its parts are gone, and nothing took their place');
@@ -211,31 +246,38 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       await d.door.coll(d.space, 'media_jobs').updateOne({ _id: doc.rel }, { $set: { sha256: sha256(text) } });
       const job = await processAgain(doc.rel);
       assert.equal(job.status, 'failed', `the job: ${JSON.stringify(job)}`);
-      assert.deepEqual(await madeOf(doc.rel), { parts: 0, converted: false }, 'the text of the file that was replaced can still be found');
+      assert.deepEqual(await madeOf(doc.rel), { parts: 0, converted: false, pictures: [] }, 'the text of the file that was replaced can still be found');
+      const { chunkCount, convertedFileId } = await row(doc.rel);
+      assert.deepEqual({ chunkCount, convertedFileId }, { chunkCount: undefined, convertedFileId: undefined }, 'its record names parts that are gone');
     });
 
-    it('the room of what was made of it is not given away before the new parts are stored', async () => {
-      const doc = { ...SECTIONS[1], rel: 'between.html' };
+    it('what it was counts once, so what a member sends right after it finds the room that is free', async () => {
+      const doc = { ...SECTIONS[1], rel: 'counted-once.html' };
       await processedThenFull(doc);
-      assert.equal(await queue.retryJob(d.space, doc.rel), 'ok');
-      limit(await holdsNow() + 4 * KiB);
-      // Once the old parts are gone, somebody else saves half as much as they took.
-      const somebodyElse = AsyncLocalStorage.snapshot();
-      const { Collection } = createRequire(path.resolve('server/package.json'))('mongodb');
-      const real = Collection.prototype.deleteMany;
-      let answer;
-      Collection.prototype.deleteMany = async function deleteMany(...args) {
-        const done = await real.apply(this, args);
-        if (answer === undefined && await partsOf(doc.rel) === 0) {
-          answer = 'asked';
-          answer = await somebodyElse(() => withRoom(d.space, { files: 60 * KiB }, async () => 'taken')).catch((err) => err.name);
-        }
-        return done;
-      };
-      let job;
-      try { job = await runUntil(doc.rel); } finally { Collection.prototype.deleteMany = real; }
-      assert.equal(answer, 'QuotaError', 'a save took the room the new parts need (nothing: the old parts were never gone)');
+      limit(await holdsNow() + 10 * KiB);
+      // By a figure begun after the first run: what that one was promised is stored, and no longer counted beside it.
+      storedWithoutAsking(d.space);
+      await withRoom(d.space, { files: 1 }, async () => {});
+      const job = await processAgain(doc.rel);
       assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+      // The kept figure decides about what arrives, with what was promised since.
+      const page = await withRoom(d.space, { files: 5 * KiB }, async () => 'taken', { arriving: true }).catch((err) => err.message);
+      assert.equal(page, 'taken');
+    });
+
+    it('a picture that is no longer in it goes, with what was made of the picture and the job that was to make more', async () => {
+      const doc = { rel: 'one-picture-less.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF that has a picture once' };
+      const { made } = await processedThenFull(doc);
+      const picture = `_extracted/${doc.rel}/${made.pictures[0]}`, now = new Date().toISOString();
+      await d.door.coll(d.space, 'files').insertOne({ _id: `${picture}#media-chunk0`, spaceId: d.space, path: `${picture}#media-chunk0`, tags: [], createdAt: now, updatedAt: now, sizeBytes: 7, parentFileId: picture, content: 'a caption' });
+      assert.ok(await d.jobOf(picture), 'fixture: the picture has no job');
+      reader.pictures = 0;
+      try {
+        const job = await processAgain(doc.rel);
+        assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+      } finally { reader.pictures = 1; }
+      assert.deepEqual(await madeOf(doc.rel), { parts: made.parts - 1, converted: true, pictures: [] });
+      assert.deepEqual([await row(picture), await row(`${picture}#media-chunk0`), await d.jobOf(picture)], [null, null, null], 'its row, its caption, its job');
     });
 
     describe('and its parts have vectors', () => {
@@ -244,6 +286,81 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       after(() => hasVectors(false));
       const files = () => d.door.coll(d.space, 'files');
       const vectorsOf = (rel) => files().countDocuments({ parentFileId: rel, 'embedding.0': { $exists: true } });
+      const stateOf = async (rel) => ({ ...await madeOf(rel), vectors: await vectorsOf(rel) });
+      /** How many parts were counted as stored without a vector. */
+      const countedWithout = async () => (await metricSeries('ythril_conversion_chunks_unembedded_total')).reduce((n, { value }) => n + value, 0);
+
+      /** What can fail once its vectors are there. Each makes it fail for the document at `rel`, and answers how to end that. */
+      const cannotWrite = (...at) => {
+        const real = fsp.rename;
+        fsp.rename = async (from, to) => {
+          if (String(to).endsWith(path.join(...at))) throw Object.assign(new Error('EIO: i/o error, rename'), { code: 'EIO' });
+          return real.call(fsp, from, to);
+        };
+        return () => { fsp.rename = real; };
+      };
+      const FAILS = {
+        'its parts cannot be stored': (rel) => {
+          const real = Collection.prototype.insertMany;
+          Collection.prototype.insertMany = async function insertMany(docs, ...rest) {
+            if (docs.some((doc) => doc.parentFileId === rel)) throw new Error('the store takes no parts');
+            return real.call(this, docs, ...rest);
+          };
+          return () => { Collection.prototype.insertMany = real; };
+        },
+        'its converted text cannot be written': (rel) => cannotWrite('_converted', `${rel}.md`),
+        'its picture cannot be written': (rel) => cannotWrite('_extracted', rel, 'image-0.png'),
+      };
+      for (const [i, [what, makeFail]] of Object.entries(FAILS).entries()) {
+        it(`${what}: it keeps all it has, and its next try asks for nothing but the difference`, async () => {
+          const doc = { rel: `not-stored-${i}.pdf`, mime: 'application/pdf', format: 'pdf', text: `a PDF that is processed twice, ${i}` };
+          await processedThenFull(doc);
+          const before = await stateOf(doc.rel);
+          assert.deepEqual([before.vectors, before.pictures.length], [1, 1], 'fixture: it has no vector or no picture');
+          const works = makeFail(doc.rel);
+          try {
+            const job = await processAgain(doc.rel, isTried);
+            assert.equal(job.status, 'pending', `the job: ${JSON.stringify(job)}`);
+          } finally { works(); }
+          assert.deepEqual(await stateOf(doc.rel), before, 'what it had is gone, and nothing took its place');
+          const job = await nextTry(doc.rel);
+          assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+          assert.deepEqual(await stateOf(doc.rel), before);
+        });
+      }
+
+      it('a run whose file was written again while it waited for the model writes nothing over what the run after it made', async () => {
+        const rel = 'written-again.pdf', now = new Date().toISOString();
+        const bodyOf = (id) => ({ _id: id, spaceId: d.space, path: id, tags: [], createdAt: now, updatedAt: now, sizeBytes: 5 });
+        const write = (at, text) => { fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text); };
+        write(inTree(rel), 'the new bytes');
+        await files().insertOne({ ...bodyOf(rel), seq: 1 });
+        const claim = await seedClaim(d.space, rel, { mediaType: 'text', sha256: sha256('the old bytes') });
+        const beside = [convertedText(rel), path.join(pictures(rel), 'image-0.png')];
+        let early;
+        const lost = await whileModel(async () => {
+          early = beside.filter((at) => fs.existsSync(at));
+          await revoke(d.space, rel);
+          await files().insertOne({ ...bodyOf(`_converted/${rel}.md`), parentFileId: rel });
+          for (const at of beside) write(at, 'of the new run');
+        }, () => storeConversionResults(d.space, rel, [{ chunkIndex: 0, headingText: null, content: 'the one line' }], '# of the old run',
+          [{ index: 0, ext: 'png', base64: PICTURE.toString('base64'), caption: null }], { claim }).catch((err) => err));
+        assert.ok(isLeaseLost(lost), `it ended with ${lost}`);
+        assert.deepEqual(early, [], 'it wrote them before it had the vectors');
+        assert.deepEqual(beside.map((at) => fs.readFileSync(at, 'utf8')), ['of the new run', 'of the new run']);
+      });
+
+      it('when it is stored without vectors, since the model is away, the record of the file names what is stored', async () => {
+        const doc = { ...SHORT, rel: 'first-without.html' };
+        model.status = IS_AWAY;
+        try {
+          await process_(doc, async () => await holdsNow() + 1000 * KiB, waitsForModel);
+        } finally { model.status = ANSWERS; }
+        const parts = await files().countDocuments({ parentFileId: doc.rel, chunkIndex: { $gte: 0 } });
+        assert.ok(parts >= 12, `fixture: ${parts} parts`);
+        const { chunkCount, convertedFileId } = await row(doc.rel);
+        assert.deepEqual({ chunkCount, convertedFileId }, { chunkCount: parts, convertedFileId: `_converted/${doc.rel}.md` });
+      });
 
       it('while the model is away they keep those they have, and it is complete once the model answers', async () => {
         const doc = { ...SHORT, rel: 'model-away.html' };
@@ -252,15 +369,38 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
         assert.ok(vectors >= 12, `${vectors} vectors`);
         model.status = IS_AWAY;
         try {
-          await processAgain(doc.rel, (job) => job?.status === 'pending' && job.outageFailures > 0);
+          await processAgain(doc.rel, waitsForModel);
         } finally { model.status = ANSWERS; }
-        assert.deepEqual({ ...await madeOf(doc.rel), vectors: await vectorsOf(doc.rel) }, { ...made, vectors }, 'they were given up for parts without any');
+        assert.deepEqual(await stateOf(doc.rel), { ...made, vectors }, 'they were given up for parts without any');
 
-        await d.door.coll(d.space, 'media_jobs').updateOne({ _id: doc.rel }, { $set: { claimableAfter: new Date(Date.now() - 1_000).toISOString() } });
-        queue.markSpaceMayHaveWork(d.space);
-        const job = await runUntil(doc.rel);
+        const job = await nextTry(doc.rel);
         assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
         assert.equal(await vectorsOf(doc.rel), vectors);
+      });
+
+      it('and when the model goes away while they are made, they keep those they have, although some came', async () => {
+        const doc = { ...SECTIONS[1], rel: 'cut-short.html' };
+        await processedThenFull(doc);
+        const before = await stateOf(doc.rel);
+        const atOnce = embedConcurrency(d.loader.getEmbeddingConfig());
+        assert.ok(before.vectors > 3 * atOnce, `fixture: ${before.vectors} parts, and ${atOnce} calls at one moment`);
+        // As many parts as run at one moment are refused at every try, so the run sends no more. Those that it sent meanwhile are answered after that.
+        const refused = new Set(), answered = new Set();
+        let refusals = 0, isAway;
+        const allRefused = new Promise((resolve) => { isAway = resolve; });
+        await whileModel(async (part) => {
+          if (refused.has(part) || refused.size < atOnce) {
+            refused.add(part);
+            if (++refusals === atOnce * TRIES) isAway();
+            return IS_AWAY;
+          }
+          answered.add(part);
+          await allRefused;
+          await elapse(300, 'simulated latency: the run hears of the last refusal before this answer');
+          return ANSWERS;
+        }, () => processAgain(doc.rel, waitsForModel));
+        assert.ok(answered.size > 0 && answered.size < atOnce, `fixture: ${answered.size} vectors came beside ${refused.size} refused parts`);
+        assert.deepEqual(await stateOf(doc.rel), before, 'they were given up for a set of which most have no vector');
       });
 
       it('a model that refuses every new one leaves them as they are, and also what the record of the file says of them', async () => {
@@ -270,25 +410,22 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
         await files().deleteMany({ parentFileId: doc.rel, chunkIndex: { $gte: 3 } });
         await files().updateOne({ _id: doc.rel }, { $set: { chunkCount: 3 } });
         limit(await holdsNow() + 1000 * KiB);
-        const stateOf = async () => ({ ...await madeOf(doc.rel), vectors: await vectorsOf(doc.rel), chunkCount: (await row(doc.rel)).chunkCount });
-        const before = await stateOf();
+        const said = async () => ({ ...await stateOf(doc.rel), chunkCount: (await row(doc.rel)).chunkCount, countedWithout: await countedWithout() });
+        const before = await said();
         model.status = REFUSES;
         try {
-          const job = await processAgain(doc.rel, (job) => job?.status !== 'processing' && job?.attempts > 0);
+          const job = await processAgain(doc.rel, isTried);
           assert.match(job.lastError, /failed to embed/);
         } finally { model.status = ANSWERS; }
-        assert.deepEqual(await stateOf(), before, 'they were given up for parts without any, or the record speaks of parts that are not stored');
+        assert.deepEqual(await said(), before, 'they were given up for parts without any, or the record or the counter speaks of parts that are not stored');
       });
 
       it('it can be found as before while the new ones are made, so a run that ends there has taken nothing', async () => {
         const doc = { ...SHORT, rel: 'meanwhile.html' };
         const { made } = await processedThenFull(doc);
         const seen = new Set();
-        model.onCall = async () => { seen.add(await partsOf(doc.rel)); };
-        try {
-          const job = await processAgain(doc.rel);
-          assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
-        } finally { model.onCall = async () => {}; }
+        const job = await whileModel(async () => { seen.add(await partsOf(doc.rel)); }, () => processAgain(doc.rel));
+        assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
         assert.deepEqual([...seen], [made.parts], 'how many parts it had whenever the model was asked');
       });
 

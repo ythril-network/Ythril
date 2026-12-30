@@ -666,7 +666,7 @@ export async function syncFiles(
         room?.end();
       }
     }
-    if (doPull) withoutRoom.ended('here', cameToAll);
+    if (doPull) withoutRoom.ended('here', cameToAll, leg.hasEveryFile ? Date.parse(listAskedAt) : undefined);
 
     // Said ONCE per window for the peer's files left alone above, with the count (the shared reporter keeps one line per window).
     if (leftAlone > 0) reportSpaceFailure(UNLOOKED_HERE_STEP, spaceId, new Error(`a file of the peer lies at a path this instance cannot look at, first '${peerText(firstLeftAlone ?? '')}'`), { unit: member.label ?? member.instanceId, count: leftAlone, when: 'when the path can be looked at' });

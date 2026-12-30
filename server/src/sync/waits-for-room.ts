@@ -62,7 +62,17 @@ export function notePushedFile(spaceId: string, memberId: string, size: number, 
   if (refused || size >= (waiting.peek(spaceId)?.get(keyOf(transfer))?.size ?? 0)) noteRoom(transfer, refused);
 }
 
-/** The same, read from how the transfer of a family ended. One that broke off for another reason says nothing about room, and the word before it stands. */
+/**
+ * Every file is here that a member held at `asOf`. One that it had sent before then and that was refused is among them, and the member does not send it again
+ * to say so. One that was refused since may be another.
+ */
+export function noteEveryFileIsHere(spaceId: string, memberId: string, asOf: number): void {
+  const transfer: RoomTransfer = { spaceId, memberId, side: 'here', door: 'push', what: 'bytes' };
+  const refused = waiting.peek(spaceId)?.get(keyOf(transfer));
+  if (refused && refused.since < asOf) noteRoom(transfer, false);
+}
+
+/** The last word of a transfer, read from how that of a family ended. One that broke off for another reason says nothing about room, and the word before it stands. */
 export function noteTransfer(transfer: RoomTransfer, { truncated, stoppedBy }: Pick<TransferOutcome, 'truncated' | 'stoppedBy'>): void {
   if (stoppedBy === 'room') noteRoom(transfer, true);
   else if (!truncated || stoppedBy === 'cap') noteRoom(transfer, false);

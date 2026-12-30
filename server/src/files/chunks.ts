@@ -25,7 +25,7 @@ import { toDocId } from '../util/paths.js';
 import { withinFsBound } from '../util/time-bound.js';
 import { invalidateUsageCache } from '../quota/quota.js';
 import type { RoomHold } from '../quota/room-ledger.js';
-import { countedIn, holdRoom } from '../quota/space-room.js';
+import { holdRoom } from '../quota/space-room.js';
 import { UploadRooms, type CompleteUpload, type StoredRange, type UploadToStage } from './upload-room.js';
 
 /**
@@ -128,7 +128,6 @@ async function stagedBytes(dir: string): Promise<number> {
 /** The uploads that go on: whose turn each is, and the room each is promised. */
 const uploadRooms = new UploadRooms({
   hold: holdRoom,
-  countedIn,
   stagedBytes: ({ spaceId, id }) => orMissing(stagedBytes(uploadDir(spaceId, id)), 0),
   removeStaged: ({ spaceId, id }) => removeStagedFolder(uploadDir(spaceId, id)),
 });

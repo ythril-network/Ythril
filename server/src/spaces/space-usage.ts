@@ -77,8 +77,8 @@ const usageOf = ({ files, uploads, records, pending }: Parts, incomplete: string
 /**
  * What each requested space holds, one entry per id. The files come from the instance's usage measurement (`quota/quota.ts`): ONE pooled walk
  * of the files tree split by space folder, reused while younger than {@link LISTING_USAGE_MAX_AGE_MS} (bundle-29, Q-106), else a walk of the files
- * tree alone, kept for the next listing. The rest of a space ({@link restOf}) is kept as long. An act that takes files away or to another place
- * (`invalidateUsageCache`) makes the next listing measure again; of a deleted record it knows when what is kept has aged.
+ * tree alone, kept for the next listing. The rest of a space ({@link restOf}) is measured again at the same age. An act that takes files away or to another
+ * place (`invalidateUsageCache`) makes the next listing measure again; of a deleted record it knows when what is kept has aged.
  *
  * A space without a folder uses no files: a complete zero. A path the walk could not read outside every space folder (the files root
  * itself) makes every space's figure a floor. A walk that THROWS outright — as opposed to reading part of its subject — is
@@ -129,8 +129,8 @@ function failedUsage(spaceIds: readonly string[], err: unknown): Map<string, Spa
 const SPACES_AT_ONCE = 4;
 /**
  * The longest a list waits for what its spaces hold beside their files. The list is what a page begins with, so a store that hangs must not hold it. A
- * measurement that has run as long hangs: no list waits for it again, nor for one of another space, which the same store would have to answer. Until it
- * comes back or is given up, a list shows what is kept.
+ * measurement that has run as long hangs: until it comes back or is given up no list waits for it again, nor for one of another space, which the same store
+ * would have to answer. What was not measured in time is shown as it is known from before.
  */
 const LISTING_WAIT_MS = 5_000;
 /** The age from which a measurement that hangs is given up: the next list begins a new one. */
@@ -138,14 +138,14 @@ const GIVEN_UP_AFTER_MS = 60_000;
 
 /** Each space's figure from one walk split by space folder and what the space holds beside its files. */
 async function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[]): Promise<Map<string, SpaceUsage>> {
-  dropStaleRests();
+  forgetWhatIsOver();
   const came = new Map<string, Rest>();
-  const isStuck = [...rests.values()].some(hangs);
-  const asked = isStuck ? spaceIds.filter(id => rests.get(id)?.at !== undefined) : spaceIds;
-  await settledWithin(mapLimit(asked, SPACES_AT_ONCE, async (id) => { came.set(id, await restOf(id)); }), LISTING_WAIT_MS);
+  if (![...running].some(({ since }) => Date.now() - since >= LISTING_WAIT_MS)) {
+    await settledWithin(mapLimit(spaceIds, SPACES_AT_ONCE, async (id) => { came.set(id, await restOf(id)); }), LISTING_WAIT_MS);
+  }
   return new Map(spaceIds.map((id): [string, SpaceUsage] => {
     const own = measured.bySpace.get(id) ?? { bytes: 0, unreadable: [] };
-    const { uploads, stored } = came.get(id) ?? NOT_IN_TIME;
+    const { uploads, stored } = came.get(id) ?? knownOf(id)?.rest ?? NOT_IN_TIME;
     return [id, usageOf({ files: own.bytes, uploads: uploads.bytes, records: stored?.records ?? 0, pending: stored?.pending ?? 0 }, [
       ...unreadPaths([...measured.unreadableOutside, ...own.unreadable, ...uploads.unreadable]),
       ...(stored?.incomplete ?? [came.has(id) ? 'records: the database did not say how much it holds' : 'records and uploads: not measured in time']),
@@ -156,43 +156,52 @@ async function spaceUsageOf(measured: FilesBySpace, spaceIds: readonly string[])
 /** What a space holds beside its files; without `stored` the store did not answer. */
 interface Rest { readonly uploads: DirSize; readonly stored: Awaited<ReturnType<typeof measureStoredPart>> | undefined }
 const NOT_IN_TIME: Rest = { uploads: { bytes: 0, unreadable: [] }, stored: undefined };
-/** `since` is when it began, `at` when it came back; one that still runs has no `at` and is shared by every listing that needs it. */
-interface KeptRest { readonly rest: Promise<Rest>; readonly begunUnder: number; readonly since: number; at: number | undefined }
+/** `begunUnder`: how many acts on files had been told (`usageInvalidations`) when the measurement began. One more makes what it says wrong. */
+interface Begun { readonly begunUnder: number }
+/** `at`: when it came. */
+interface KnownRest extends Begun { readonly rest: Rest; readonly at: number }
+interface RunningRest extends Begun { readonly spaceId: string; readonly since: number; readonly rest: Promise<Rest> }
 
-const rests = new Map<string, KeptRest>();
+/** What is known of each space. It stays, however old it is, until something newer has come or an act on files made it wrong. */
+const known = new Map<string, KnownRest>();
+/** The measurements that have not come back and are not given up. Every listing that needs one shares it. */
+const running = new Set<RunningRest>();
 /** Runs a measurement outside the listing that needs it first: others share it, so it must not end with that request or be written into its log lines. */
 const outsideEveryRequest = AsyncLocalStorage.snapshot();
 const storeSilent = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
-const isFresh = ({ begunUnder, since, at }: KeptRest): boolean => (
-  begunUnder === usageInvalidations() && (at === undefined ? Date.now() - since < GIVEN_UP_AFTER_MS : Date.now() - at < LISTING_USAGE_MAX_AGE_MS));
+const isRight = ({ begunUnder }: Begun): boolean => begunUnder === usageInvalidations();
+const knownOf = (spaceId: string): KnownRest | undefined => {
+  const last = known.get(spaceId);
+  return last && isRight(last) ? last : undefined;
+};
 
-/** Does it run for so long that a list has waited for it in vain, or could have? */
-const hangs = ({ since, at }: KeptRest): boolean => at === undefined && Date.now() - since >= LISTING_WAIT_MS;
-
-/** A space that is gone, or that nobody lists any more, leaves no entry behind. */
-function dropStaleRests(): void {
-  for (const [id, kept] of rests) if (!isFresh(kept)) rests.delete(id);
+/** What is wrong by now, and the measurements that are given up. A space that is gone leaves nothing behind: its removal is such an act on files. */
+function forgetWhatIsOver(): void {
+  for (const [id, last] of known) if (!isRight(last)) known.delete(id);
+  for (const one of running) if (Date.now() - one.since >= GIVEN_UP_AFTER_MS) running.delete(one);
 }
 
 /**
- * The kept rest of the space, or a new measurement of it. One in which the store did not answer is not kept: the next listing asks again. It is counted as
- * background work, since a listing that has waited long enough goes on without it.
+ * What is known of the space while it is new enough, or a measurement of it. One in which the store did not answer is not kept: the next listing asks again.
+ * It is counted as background work, since a listing that has waited long enough goes on without it.
  */
-function restOf(spaceId: string): Promise<Rest> {
-  const known = rests.get(spaceId);
-  if (known && isFresh(known)) return known.rest;
+async function restOf(spaceId: string): Promise<Rest> {
+  const last = knownOf(spaceId);
+  if (last && Date.now() - last.at < LISTING_USAGE_MAX_AGE_MS) return last.rest;
+  const shared = [...running].find(one => one.spaceId === spaceId && isRight(one));
+  if (shared) return shared.rest;
   const measure = async (): Promise<Rest> => {
     const rest = await measureRest(spaceId);
-    kept.at = Date.now();
-    if (!rest.stored && rests.get(spaceId) === kept) rests.delete(spaceId);
+    // One that was given up says nothing any more: a newer one may have come before it.
+    if (running.delete(mine) && rest.stored && isRight(mine)) known.set(spaceId, { rest, begunUnder: mine.begunUnder, at: Date.now() });
     return rest;
   };
-  const kept: KeptRest = {
-    begunUnder: usageInvalidations(), since: Date.now(), rest: trackInBackground('storage-measurement', spaceId, outsideEveryRequest(measure)), at: undefined,
+  const mine: RunningRest = {
+    spaceId, begunUnder: usageInvalidations(), since: Date.now(), rest: trackInBackground('storage-measurement', spaceId, outsideEveryRequest(measure)),
   };
-  rests.set(spaceId, kept);
-  return kept.rest;
+  running.add(mine);
+  return mine.rest;
 }
 
 /** It never rejects: `measureDirSize` says what it could not read, and a store that does not answer leaves its part out. */

@@ -48,7 +48,7 @@ import { moveCarriesRecordsAt } from '../move-markers.js';
 import { embedImage } from './image-embedder.js';
 import { embedAudio } from './audio-embedder.js';
 import { embedVideo } from './video-embedder.js';
-import { clearRowsOfOtherBytes, isMadeOfTheseBytes, markFileProcessing, setDerivedDescriptionIfUnset, setDerivedExcerpt, type FileProcessingState, type MachineMadeSource } from '../derived-fields.js';
+import { clearRowsOfOtherBytes, isMadeOfTheseBytes, markFileProcessing, setDerivedDescriptionIfUnset, setDerivedExcerpt, type MachineMadeSource } from '../derived-fields.js';
 import { mimeTypeForPath } from '../mime.js';
 import { describeDocument } from '../converters/describe.js';
 import {
@@ -562,11 +562,10 @@ async function processJob(
       }
       case 'text': {
         // Text/document embedding: chunk + embed the file content asynchronously.
-        // What was made of the file goes before the new set is stored — every derived row of it, under THIS run's claim and in chunks
-        // (`deleteConversionArtifactsUnderClaim`): a run that lost its claim to a re-upload stops, and never deletes the new run's rows.
-        // Made of other bytes it goes now, so a file that was replaced is not found by its old text, whatever becomes of this run. Made of these
-        // bytes it stays until what takes its place is ready and has room: a run that cannot read the file, is refused or finds the embedder away leaves
-        // it as it was.
+        // What was made of the file from other bytes goes before anything else — every derived row of it, under THIS run's claim and in chunks
+        // (`deleteConversionArtifactsUnderClaim`): a run that lost its claim to a re-upload stops, and never deletes the new run's rows. So a file
+        // that was replaced is not found by its old text, whatever becomes of this run. What was made of these bytes stays until the commit that
+        // stores what takes its place (`replaces`): a run that cannot read the file, is refused, finds the embedder away or cannot store leaves it as it was.
         const clear = (): Promise<void> => deleteConversionArtifactsUnderClaim(spaceId, claim, fileId);
         const staysUntilReplaced = await isMadeOfTheseBytes(spaceId, claim, String(fileId));
         if (!staysUntilReplaced) await clear();
@@ -595,17 +594,14 @@ async function processJob(
         if (makesNothing && staysUntilReplaced) await clear();
         if (!makesNothing) {
           // Before the first of it is stored, and before a model is asked for a vector: how much a document makes is known only now.
-          const { chunkCount, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds } = await withRoom(spaceId,
+          const { chunkCount, embedFailures, unavailableFailures, skippedEmbeds } = await withRoom(spaceId,
             () => conversionGrowth(spaceId, filePath, resolvedFmt, converted),
-            (room) => storeConversionResults(
+            () => storeConversionResults(
               spaceId, filePath, chunks, convertedMarkdown, extractedImages,
               // Embedding is the longest phase and reported nothing, so a document with more than
               // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
               // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
-              {
-                claim, onProgress: heartbeat, shouldStop: () => leaseLost,
-                ...(staysUntilReplaced ? { replaces: () => { room.replacedGoes(); return clear(); } } : {}),
-              },
+              { claim, onProgress: heartbeat, shouldStop: () => leaseLost, replaces: staysUntilReplaced },
             ));
           // The embedder was unavailable for every passage, or the run skipped passages because it already looked dead: the job is handed back
           // to wait for the embedder without spending an attempt (`embedder-unavailable.ts`), before the describe call is paid for. A run that
@@ -619,8 +615,6 @@ async function processJob(
           const allFailed = chunkCount > 0 && embedFailures === chunkCount ? new Error(`All ${chunkCount} chunk(s) failed to embed`) : undefined;
           // Nothing of this run was stored then, so nothing of it is said of the file.
           if (allFailed && staysUntilReplaced) throw allFailed;
-          const processed: FileProcessingState = { chunkCount };
-          if (convertedFileId) processed.convertedFileId = convertedFileId;
           // Give the PARENT record a summary, through the SAME path images already use.
           //
           // Reported: after a PDF converts, its filemeta carries `convertedFileId`, `chunkCount` and
@@ -645,19 +639,6 @@ async function processJob(
           derivedDescription = described.text;
           derivedSource = described.source;
           derivedExcerpt = described.excerpt;
-          // `describeDocument` above is a MODEL CALL with its own timeout, and this write is the only place
-          // its output lands. Swallowing the failure silently meant the call was made and paid for, the
-          // description was gone, and the job went on to report success — a file with no description and
-          // nothing anywhere saying why, indistinguishable from "there was nothing to describe".
-          //
-          // Still not a throw: failing the job would retry a document whose analysis already succeeded and
-          // re-pay for the model. What was missing is that the loss be VISIBLE.
-          await markFileProcessing(spaceId, claim, processed).catch((err: unknown) => {
-            // The loss of the claim is not a failed write: the run is abandoned, and nothing of its is the file's now.
-            if (isAbandonment(err)) throw err;
-            log.warn(`Media worker: ${spaceId}/${fileId} described but the metadata write failed — the `
-              + `description, excerpt and source from this run are lost and will not be recomputed: ${err}`);
-          });
 
           // Embedding outcome drives the job result (B3); the unavailable embedder is decided above. Every passage failed and at least one for
           // another reason (a refusal of the request, the record's own failure): a failed attempt, retried behind the queue's backoff until its

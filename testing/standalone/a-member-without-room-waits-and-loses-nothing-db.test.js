@@ -246,6 +246,23 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.equal(await saysItWaits(), false);
     });
 
+    it('a file that a member sent and that was refused waits until a list without a hole, asked for after that, says that it is here', async () => {
+      const { notePushedFile } = await import('../../server/dist/sync/waits-for-room.js');
+      const refuse = () => notePushedFile(FULL, PEER, 1_000, true);
+      /** One cycle in which the member lists no file, and `unreadable` as what it could not read. */
+      const cycleWithList = async (unreadable, meanwhile = () => {}) => {
+        door.state.manifest = (req, res) => { meanwhile(); res.json({ manifest: [], unreadable, unreadableTruncated: false, spaceId: String(req.query.spaceId) }); };
+        assertCounted(await cycle(), WENT_WELL);
+      };
+      refuse();
+      await cycleWithList(['cannot-be-read.bin']);
+      assert.equal(await saysItWaits(), true, 'the member could not read one of its files, and that may be the one');
+      await cycleWithList([], refuse);
+      assert.equal(await saysItWaits(), true, 'it was refused after the member was asked for its list');
+      await cycleWithList([]);
+      assert.equal(await saysItWaits(), false);
+    });
+
     it('the repair read of the file records waits like every other page, and is told', async () => {
       await door.seedPeerRecords(FULL, 'filemeta', [build.filemeta(FULL, 'lost.md', 5, { author: PEER_AUTHOR, sizeBytes: 11, sha256: 'a'.repeat(64) })]);
       assertCounted(await cycle(), WENT_WELL);

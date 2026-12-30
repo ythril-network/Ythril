@@ -12,7 +12,7 @@
 import { QuotaError } from '../quota/quota.js';
 import { log, peerText } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
-import { noteRoom, type RoomSide } from './waits-for-room.js';
+import { noteEveryFileIsHere, noteRoom, type RoomSide } from './waits-for-room.js';
 
 const said = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
@@ -49,16 +49,18 @@ export class FilesWithoutRoom {
     this.offeredUpTo = Math.min(this.offeredUpTo, size / 2);
   }
 
-  /** One direction is over: note and say what waits. `complete`: it came to every file, so none waiting means that none does. */
-  ended(side: RoomSide, complete: boolean): void {
+  /**
+   * One direction is over: note and say what waits. `complete`: it came to every file it knew of, so none waiting means that none of these does.
+   * `hasEveryFileSince`: when the member was asked for its list, where every file it held then is here now (`FileLegAccumulator.hasEveryFile`).
+   */
+  ended(side: RoomSide, complete: boolean, hasEveryFileSince?: number): void {
     const { instanceId, label } = this.member;
     const count = this.count[side];
     const key = `${side} ${this.spaceId} ${instanceId}`;
     const files = { spaceId: this.spaceId, memberId: instanceId, side, what: 'bytes' } as const;
     // This leg fetches what comes here and sends what goes there.
     if (count > 0 || complete) noteRoom({ ...files, door: side === 'here' ? 'pull' : 'push' }, count > 0);
-    // Every file of the member is here, so also one that it had sent and was refused: it does not send that one again to tell.
-    if (side === 'here' && complete && count === 0) noteRoom({ ...files, door: 'push' }, false);
+    if (side === 'here' && hasEveryFileSince !== undefined) noteEveryFileIsHere(this.spaceId, instanceId, hasEveryFileSince);
     if (count === 0) { if (complete) said.forget(key); return; }
     said(key, () => log.warn(`File sync with ${peerText(label ?? instanceId)}: space '${peerText(this.spaceId)}': ${count} file(s) ${SENTENCE[side]}. `
       + (side === 'here' ? peerText(this.why) : '')));

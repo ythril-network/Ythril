@@ -82,6 +82,13 @@ export class FileLegAccumulator {
   /** What the leg left undone so far, by class. */
   get refusals(): ReadonlySet<LegExit> { return this.exits; }
 
+  /** Is every file here that the member held when it was asked for its list? The leg left nothing undone so far, and the list says that it has no hole. */
+  get hasEveryFile(): boolean {
+    if (this.manifest === undefined || this.exits.size > 0) return false;
+    const { carriesUnreadable, unreadable } = this.manifest;
+    return carriesUnreadable && !unreadable.truncated && unreadable.paths.size === 0;
+  }
+
   /** Close the leg: record it when the manifest was read and nothing was left undone. Answers whether it was recorded. */
   end(): boolean {
     if (this.manifest === undefined || this.exits.size > 0) return false;

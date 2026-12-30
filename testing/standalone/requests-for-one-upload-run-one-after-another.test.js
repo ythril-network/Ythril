@@ -31,9 +31,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { raceDeadline } from '../_shared/sleep.mjs';
-import { openStagedUploads, filesBelow, ageUploads } from './_staged-uploads.mjs';
+import { openStagedUploads, filesBelow, bytesBelow, ageUploads } from './_staged-uploads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
 
+const GiB = 1024 ** 3;
 const MINUTE = 60_000;
 const PART = 100;
 const TOTAL = 2 * PART;
@@ -267,6 +268,38 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
         last.room.end();
       });
     } finally { up.loader.mutateConfig((cfg) => { delete cfg.storage; }); }
+  });
+
+  it('an upload keeps the room it has while the limit that was set since is measured', async () => {
+    const space = 'limited-since', other = 'without-a-limit', name = 'goes-on.bin';
+    up.addSpace(space);
+    up.addSpace(other);
+    // Asked while the instance has no limit: what an earlier case measured of it is dropped.
+    assert.equal(up.room.isLimited(space), false, 'fixture: a limit stands before the case sets one');
+    // Beside the whole upload the instance has room for one byte less than another file.
+    const stored = [up.treeOf(space), up.stagingOf(space)].reduce((sum, of) => sum + bytesBelow(path.dirname(of)), 0);
+    up.loader.mutateConfig((cfg) => { cfg.storage = { total: { hardLimitGiB: (stored + 2 * TOTAL - 1) / GiB } }; });
+    let save;
+    up.room.defineRoomSources({
+      ...up.sources,
+      measureSpace: async (id) => {
+        if (id === space) save ??= await up.room.withRoom(other, { files: TOTAL }, async () => 'taken').catch((err) => err.name);
+        return up.sources.measureSpace(id);
+      },
+    });
+    try {
+      await logLinesDuring(async () => {
+        await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+        up.setLimit(space, GiB);
+        const last = await up.chunks.storeChunk(space, name, SECOND, PART, TOTAL);
+        assert.equal(save, 'QuotaError', 'its room on the instance was given to a save in another space (nothing: the space was not measured)');
+        assert.equal(last.complete, true);
+        last.room.end();
+      });
+    } finally {
+      up.room.defineRoomSources(up.sources);
+      up.loader.mutateConfig((cfg) => { delete cfg.storage; });
+    }
   });
 
   it('the figure of the space and that of the instance are measured at one moment for who is told of both', async () => {

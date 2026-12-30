@@ -13,8 +13,8 @@
  *   broke off for another reason changes nothing. A word nobody repeats counts for a day.
  * - A file pushed here takes back the refusal of one before it only when it is as large.
  * - What is pushed here and what is fetched from here are two transfers. A small page a member sends finds room where the page this instance asked it for
- *   had none, and says nothing about that one. The other way round it does: once this instance has come to every file of the member and had room for each,
- *   the one the member had sent before is among them, and the member does not send it again.
+ *   had none, and says nothing about that one. The other way round it does: once this instance has every file that the member held when it was asked for its
+ *   list, one that was sent and refused before that is among them, and the member does not send it again. One that was refused since is not.
  * - `sync/files-without-room.ts`: after a refusal files of at most half the size are offered. How many wait is said once per window, and again after all
  *   of them went over. What is no answer to the question for room is thrown on.
  *
@@ -98,21 +98,24 @@ describe('what waits for room is known by the last word of each transfer', () =>
     assert.equal(waits.waitsHere(bytes), true, 'a file that was sent here takes back the refusal of one that was to be fetched');
   });
 
-  it('a file that was refused here waits no longer once every file of its member was fetched', () => {
+  it('a file that was refused here waits no longer once every file is here that its member held then', () => {
     const spaceId = freshSpace();
     const leg = (memberId = MEMBER) => new files.FilesWithoutRoom(spaceId, { instanceId: memberId, label: 'The member' });
+    const refusedAt = Date.now();
     waits.notePushedFile(spaceId, MEMBER, 1_000_000, true);
+    // When the member was asked for its list, by a leg that has every file of it.
+    const before = refusedAt - 1_000, after = refusedAt + 60_000;
     leg().ended('here', false);
     assert.equal(waits.waitsHere(spaceId), true, 'a cycle that broke off says that nothing waits');
-    leg().ended('there', true);
-    assert.equal(waits.waitsHere(spaceId), true, 'what was sent to the member says something about room here');
-    leg(OTHER).ended('here', true);
-    assert.equal(waits.waitsHere(spaceId), true, 'the files of another member say something about this one\'s');
-    const full = leg();
-    full.here(new QuotaError('files', 2, 1));
-    full.ended('here', true);
-    assert.equal(waits.waitsHere(spaceId), true);
     leg().ended('here', true);
+    assert.equal(waits.waitsHere(spaceId), true, 'a leg that came to every file it was told of, and may not have been told of all, says that nothing waits');
+    leg().ended('here', true, before);
+    assert.equal(waits.waitsHere(spaceId), true, 'it was refused after the member was asked for its list, and counts as one that is here');
+    leg().ended('there', true, after);
+    assert.equal(waits.waitsHere(spaceId), true, 'what was sent to the member says something about room here');
+    leg(OTHER).ended('here', true, after);
+    assert.equal(waits.waitsHere(spaceId), true, 'the files of another member say something about this one\'s');
+    leg().ended('here', true, after);
     assert.equal(waits.waitsHere(spaceId), false, 'it waits for a file that is here');
   });
 });

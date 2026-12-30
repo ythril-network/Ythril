@@ -68,8 +68,8 @@ const EXEMPT = {
     retire: 'removes rows a delete ALREADY flagged (`deletedAt` exists), after their retention: the delete that flagged the row went through removeFileHere, which retired its embed work then',
   },
   'server/src/files/derived-fields.ts:replaceDerivedFileRows': {
-    forget: 'the WRITER of a derived row replaces the previous run\'s derived rows of a file that stays: the file\'s bytes and their cache entry are unchanged, and a derived row has no bytes of its own',
-    retire: 'the WRITER of a derived row replaces the previous run\'s rows inside its own claim fence and queues the rows it writes (writeDerivedFields): it is the producer of the embed work, not a remover of the file',
+    forget: 'the WRITER of a derived row replaces the previous run\'s derived rows of a file that stays: the file\'s bytes and their cache entry are unchanged. The bytes of a sidecar that is not stored again go after this commit, with their entry, in its caller (removeWhatWasNotStoredAgain)',
+    retire: 'the WRITER of a derived row replaces the previous run\'s rows inside its own claim fence and queues the rows it writes (writeDerivedFields): it is the producer of the embed work, not a remover of the file. The work of a row that is not stored again is retired after this commit, in its caller (removeWhatWasNotStoredAgain)',
   },
   'server/src/files/another-spelling-of-the-entry.ts:removeOnlyTheRecordNamed': {
     forget: 'removes the record of ANOTHER SPELLING of an entry whose bytes stay under the spelling kept: the cache is keyed by the on-disk spelling, which still names those bytes, so its entry is still true',
