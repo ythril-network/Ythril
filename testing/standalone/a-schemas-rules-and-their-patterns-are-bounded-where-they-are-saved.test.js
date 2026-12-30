@@ -157,6 +157,10 @@ describe('a schema that is stored already and is over a limit', () => {
     assert.equal(with_(many, { last: typeOf() }).ok, true);
     assert.equal(with_(large, { last: typeOf(FULL) }).ok, true);
     assert.equal(with_(large, {}, { usageNotes: 'edited' }).ok, true);
+    const { t0, ...others } = large.typeSchemas.entity;
+    assert.equal(saved({ ...others, renamed: t0 }, { rules: large.rules }, { against: large }).ok, true, 'a type that takes another name');
+    const withAFact = { ...large, typeSchemas: { ...large.typeSchemas, fact: { moved: t0 } } };
+    assert.equal(saved({ ...large.typeSchemas.entity, moved: t0 }, { rules: large.rules }, { against: withAFact }).ok, true, 'the one type of a kind, moved to another');
     for (const refused of [with_(many, { last: typeOf(PLAIN, PLAIN) }), with_(many, {}, { rules: { all: PLAIN } })]) {
       assert.equal(refused.ok, false);
       assert.match(refused.message, NUMBER);
@@ -164,14 +168,32 @@ describe('a schema that is stored already and is over a limit', () => {
     assert.match(with_(large, { t0: typeOf(FULL, matching('a')) }).message, ALL_TYPES);
   }));
 
-  it('gives up a space rule or takes another message for one, and refuses a rule that is new, reads otherwise or governs other kinds', small(() => {
-    const stored = { ...many, rules: { all: PLAIN, more: PLAIN } };
+  it('gives up a space rule, takes other words, another name or fewer kinds for one, and refuses a rule that is new, reads otherwise or governs more', small(() => {
+    const two = { ...PLAIN, kinds: ['entity', 'fact'] };
+    const stored = { ...many, rules: { all: PLAIN, more: two } };
     const with_ = (rules) => saved(many.typeSchemas.entity, { rules }, { against: stored });
-    for (const rules of [{ all: PLAIN }, {}, { all: { ...PLAIN, message: 'edited' }, more: PLAIN }]) assert.equal(with_(rules).ok, true, JSON.stringify(rules));
-    for (const rules of [{ ...stored.rules, third: PLAIN }, { all: rule(`self.title != 'a'`), more: PLAIN }, { all: { ...PLAIN, kinds: ['entity'] }, more: PLAIN }]) {
+    const TAKEN = {
+      'a rule less': { all: PLAIN },
+      'no rule': {},
+      'another message': { all: { ...PLAIN, message: 'edited' }, more: two },
+      'another name': { all: PLAIN, renamed: two },
+      'fewer kinds': { all: { ...PLAIN, kinds: ['chrono'] }, more: { ...PLAIN, kinds: ['fact'] } },
+      'the same kinds in another order': { all: PLAIN, more: { ...PLAIN, kinds: ['fact', 'entity'] } },
+      'an empty list for every kind': { all: { ...PLAIN, kinds: [] }, more: two },
+      'the rule for fewer kinds first': { more: two, all: { ...PLAIN, message: 'edited' } },
+      'one rule written as two': { all: { ...PLAIN, kinds: ['entity'] }, more: two, rest: { ...PLAIN, kinds: ['fact', 'chrono'] } },
+    };
+    for (const [what, rules] of Object.entries(TAKEN)) assert.equal(with_(rules).ok, true, what);
+    const REFUSED = {
+      'a rule more': { ...stored.rules, third: rule(`self.title != 'a'`) },
+      'a rule held twice': { ...stored.rules, third: PLAIN },
+      'another expression': { all: rule(`self.title != 'a'`), more: two },
+      'one kind more': { all: PLAIN, more: { ...PLAIN, kinds: ['entity', 'fact', 'chrono'] } },
+    };
+    for (const [what, rules] of Object.entries(REFUSED)) {
       const refused = with_(rules);
-      assert.equal(refused.ok, false, JSON.stringify(rules));
-      assert.match(refused.message, NUMBER);
+      assert.equal(refused.ok, false, what);
+      assert.match(refused.message, NUMBER, what);
     }
     const parts = { typeSchemas: { entity: typesOf(FULL_TYPES + 1, () => typeOf(FULL)) }, rules: stored.rules };
     assert.equal(saved(parts.typeSchemas.entity, { rules: { all: PLAIN } }, { against: parts }).ok, true);

@@ -24,7 +24,6 @@
  *
  * The engine is loaded with a top-level `await`, so this package is ESM only.
  */
-import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type * as CelModule from '@bufbuild/cel';
 import { KNOWLEDGE_TYPES, type PropertySchema } from './vocabulary.js';
@@ -575,11 +574,14 @@ export const spaceRuleKinds = (r: StoredRule): ViewKind[] => (namesKinds(r) ? AL
 /** How a space rule is judged at save: for the kinds it names, or — naming none — for every kind whose view has what it reads. */
 const spaceScope = (r: StoredRule): RuleScope => ({ level: 'space', kinds: spaceRuleKinds(r), implicit: !namesKinds(r), declared: null });
 
-/** The rules of all types of one schema that states them itself: what a reference to the library brings is the library's. */
-function* rulesOfTypes(typeSchemas: unknown): Generator<StoredRule> {
-  for (const types of Object.values(isPlainObject(typeSchemas) ? typeSchemas : {})) {
-    for (const schema of Object.values(isPlainObject(types) ? types : {})) {
-      if (isPlainObject(schema) && typeof schema['$ref'] !== 'string') for (const [, r] of rulesIn(schema['rules'])) yield r;
+/** Which types of a schema are looked at, asked by their kind and name. */
+type WhichTypes = (kind: string, type: string) => boolean;
+const EVERY_TYPE: WhichTypes = () => true;
+/** The rules of the types of one schema that states them itself: what a reference to the library brings is the library's. */
+function* rulesOfTypes(typeSchemas: unknown, which: WhichTypes = EVERY_TYPE): Generator<StoredRule> {
+  for (const [kind, types] of Object.entries(isPlainObject(typeSchemas) ? typeSchemas : {})) {
+    for (const [type, schema] of Object.entries(isPlainObject(types) ? types : {})) {
+      if (isPlainObject(schema) && typeof schema['$ref'] !== 'string' && which(kind, type)) for (const [, r] of rulesIn(schema['rules'])) yield r;
     }
   }
 }
@@ -589,9 +591,9 @@ function numberOfRules(typeSchemas: unknown): number {
   return rules;
 }
 /** What the patterns of all these rules come to. A text without the name of the function that takes one has none, and is not read. */
-function partsOfTypes(typeSchemas: unknown): number {
+function partsOfTypes(typeSchemas: unknown, which: WhichTypes = EVERY_TYPE): number {
   let parts = 0;
-  for (const { rule } of rulesOfTypes(typeSchemas)) if (rule.includes('matches')) parts += factsOf(rule).parts;
+  for (const { rule } of rulesOfTypes(typeSchemas, which)) if (rule.includes('matches')) parts += factsOf(rule).parts;
   return parts;
 }
 
@@ -604,12 +606,17 @@ export function rulesNumberIssue(typeSchemas: unknown): string | undefined {
 /**
  * The refusal of a save that brings the types of a schema over a limit they share: `after`, the types as the save leaves them, hold more rules, or patterns
  * of more parts, than they may have together, and more than `before` did. A schema that was over a limit already takes every save that adds nothing to it.
+ *
+ * `changed`: `kind:Type` of each type the save adds or changes. Their patterns are read first, with those of the types that go: a save that makes them no
+ * larger is taken without a look at the others, however many the schema holds.
  */
-function rulesTogetherIssue(after: unknown, before: unknown): string | undefined {
+function rulesTogetherIssue(after: unknown, before: unknown, changed: ReadonlySet<string>): string | undefined {
   const tooMany = rulesNumberIssue(after);
   if (tooMany && numberOfRules(after) > numberOfRules(before)) return tooMany;
-  const parts = partsOfTypes(after);
-  return parts > limits.schemaPatternParts && parts > partsOfTypes(before) ? patternsTogether(OF_ALL_TYPES) : undefined;
+  const isHeld: WhichTypes = (kind, type) => isPlainObject(after) && isPlainObject(after[kind]) && Object.hasOwn(after[kind], type);
+  const differs: WhichTypes = (kind, type) => changed.has(`${kind}:${type}`) || !isHeld(kind, type);
+  if (partsOfTypes(after, differs) <= partsOfTypes(before, differs)) return undefined;
+  return partsOfTypes(after) > limits.schemaPatternParts ? patternsTogether(OF_ALL_TYPES) : undefined;
 }
 
 /**
@@ -744,13 +751,22 @@ export function applicableRuleIssues(meta: unknown, only?: ChangedRuleParts): Ru
 /** Is `issue`, of {@link applicableRuleIssues}, about a limit over all types together? */
 export const isOverAllTypes = (issue: RuleIssue): boolean => issue.path[0] === PER_TYPE_META_FIELD;
 
-/** Do `rules` hold a space rule that `stored` has not under that name with that expression and those kinds? A rule taken away or given another message is none. */
+/** How many of a space's rules hold the records of a kind to an expression, for each kind and expression. */
+function heldTo(rules: unknown): Map<string, number> {
+  const held = new Map<string, number>();
+  for (const [, r] of rulesIn(rules)) {
+    for (const kind of spaceRuleKinds(r)) held.set(`${kind}:${r.rule}`, (held.get(`${kind}:${r.rule}`) ?? 0) + 1);
+  }
+  return held;
+}
+
+/**
+ * Do `rules` hold the records of some kind to an expression more often than `stored` does? What a rule is called, what it says and where it stands in the
+ * map is all the same: a rule that goes, or that takes another name, another message or fewer kinds, adds nothing.
+ */
 function addsSpaceRule(rules: unknown, stored: unknown): boolean {
-  const before = new Map(rulesIn(stored));
-  return rulesIn(rules).some(([name, r]) => {
-    const was = before.get(name);
-    return !was || was.rule !== r.rule || !isDeepStrictEqual(was.kinds, r.kinds);
-  });
+  const before = heldTo(stored);
+  return [...heldTo(rules)].some(([what, times]) => times > (before.get(what) ?? 0));
 }
 
 /**
@@ -758,7 +774,7 @@ function addsSpaceRule(rules: unknown, stored: unknown): boolean {
  * `changed`, and what all types share, where it adds to that. The parts it carries have been judged by themselves, the changed types with the space rules.
  */
 export function savedRuleIssues(after: Record<string, unknown>, stored: Record<string, unknown>, changed: ChangedRuleParts): RuleIssue[] {
-  const together = rulesTogetherIssue(after[PER_TYPE_META_FIELD], stored[PER_TYPE_META_FIELD]);
+  const together = rulesTogetherIssue(after[PER_TYPE_META_FIELD], stored[PER_TYPE_META_FIELD], changed.types);
   if (together) return [{ path: [PER_TYPE_META_FIELD], message: together }];
   const issues = applicableRuleIssues(after, changed);
   // A stored schema over a limit over all types gives up a space rule, or words one anew, all the same.
