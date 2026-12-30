@@ -153,6 +153,7 @@ describe('a date in a filter is read once, wherever it stands', { skip }, () => 
   ];
   const REFUSED = [
     [{ startsAt: 'tomorrow' }, 'startsAt', ['2026-12-24']],
+    [{ endsAt: { $lt: 1766570400000 } }, 'endsAt', ['text']],
     [{ startsAt: { $gte: '03/04/2026' } }, 'startsAt', ['2026-04-03', '2026-03-04']],
     [{ 'recurrence.until': { $in: ['2026-12-24', '24.12.26'] } }, 'recurrence.until', ['all four']],
     [{ $or: [{ startsAt: '2026-12-24' }, { endsAt: { $not: { $lt: '2026-12-24T10:00' } } }] }, 'endsAt', ['2026-12-24T10:00Z', '2026-12-24T10:00+01:00']],

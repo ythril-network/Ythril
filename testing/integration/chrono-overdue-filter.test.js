@@ -2,7 +2,7 @@
  * Integration: `status=overdue` returns every overdue entry, against a real Mongo.
  *
  * `chrono-list-filter-composes.test.js` proves the QUERY the builder produces. This proves Mongo answers it
- * the way that query is meant to — a `$or` branch carrying its own `$expr` is exactly the construction most
+ * the way that query is meant to — a `$or` branch carrying its own `$or` is exactly the construction most
  * likely to be legal-but-different from what it reads like, and no amount of asserting on the object literal
  * would show that.
  *

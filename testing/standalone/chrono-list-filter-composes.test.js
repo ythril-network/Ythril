@@ -4,12 +4,8 @@
  * ## CH-1 — the entries a caller marked were invisible to the filter that names them
  *
  * `overdue` is DERIVED on read (C5): an entry stored `upcoming`/`active` whose due moment has passed is
- * returned as `overdue`. The list filter was translated to match that — and ONLY that:
- *
- * ```js
- * query['status'] = { $in: ['upcoming', 'active'] };
- * query['$expr']  = { $lt: [refDate, now] };
- * ```
+ * returned as `overdue`. The list filter was translated to match that — a stored `upcoming` or `active` whose
+ * due moment lies before now — and ONLY that.
  *
  * But `overdue` is a legal STORED value on every write door — the enum accepts it on `save_chrono`,
  * `update_chrono`, `save_bulk`, both REST routes, and the Brain UI's own status dropdown — and
@@ -71,7 +67,7 @@ describe('status: overdue matches BOTH kinds', () => {
     const or = build({ status: 'overdue' })['$or'];
     const derived = or.find(b => b['status']?.['$in']);
     assert.deepEqual(derived['status']['$in'], ['upcoming', 'active']);
-    assert.ok(derived['$expr']['$lt'], 'compared against the clock, less-than the due moment');
+    assert.ok(derived['$or'].every(due => (due['endsAt'] ?? due['startsAt'])['$lt']), 'the due moment, `endsAt` or `startsAt`, is compared against the clock');
   });
 
   it('AND an entry a caller stored as overdue — the half that was missing', () => {
@@ -92,7 +88,7 @@ describe('the other status branches are unchanged', () => {
     for (const s of ['upcoming', 'active']) {
       const query = build({ status: s });
       assert.equal(query['status'], s);
-      assert.ok(query['$expr']['$gte'], `${s} must exclude entries whose due moment has passed`);
+      assert.deepEqual(query['$nor'].map(due => Object.keys(due)), [['endsAt'], ['endsAt', 'startsAt']], `${s} must exclude entries whose due moment has passed`);
     }
   });
 
@@ -102,7 +98,7 @@ describe('the other status branches are unchanged', () => {
     for (const s of ['completed', 'cancelled']) {
       const query = build({ status: s });
       assert.equal(query['status'], s);
-      assert.equal(query['$expr'], undefined, 'nothing to derive');
+      assert.deepEqual(query, { status: s }, 'nothing to derive');
       assert.equal(chronoStatusPredicate(s, NOW).comparesAgainstTheClock, false);
     }
   });
@@ -110,15 +106,12 @@ describe('the other status branches are unchanged', () => {
 
 describe('the scan budget follows the DECISION, not the query shape', () => {
   /**
-   * The list route chose its `maxTimeMS` by asking `query['$expr'] ? SHORT : 60_000`. Moving the `overdue`
-   * comparison inside an `$or` removes that top-level key while the per-document evaluation stays — so the
-   * budget would have quietly gone back to 60 s on the one filter that got MORE expensive. A guard on the
-   * wrong axis: it read the shape instead of the reason.
+   * The list route chose its `maxTimeMS` by looking for one key of the query. Moving the comparison elsewhere in the query removes that key
+   * while the per-document evaluation stays, so the budget would have quietly gone back to 60 s on the one filter that got MORE expensive. A
+   * guard on the wrong axis: it read the shape instead of the reason.
    */
-  it('overdue compares against the clock even though $expr is no longer top-level', () => {
-    const { clause, comparesAgainstTheClock } = chronoStatusPredicate('overdue', NOW);
-    assert.equal(clause['$expr'], undefined, 'it lives inside the $or now — this is the trap');
-    assert.equal(comparesAgainstTheClock, true, 'and the budget must still know that');
+  it('overdue compares against the clock, and says so', () => {
+    assert.equal(chronoStatusPredicate('overdue', NOW).comparesAgainstTheClock, true);
   });
 
   it('upcoming/active too', () => {

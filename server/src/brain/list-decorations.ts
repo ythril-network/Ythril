@@ -6,6 +6,8 @@ import { filePathPredicate } from './file-path-arg.js';
 import { checkCallerFilter, composedByServer } from './filter-sanitizer.js';
 import { withDerivedStatusForPage, chronoStatusPredicate } from './chrono.js';
 import { typesWhereDatePassedMeansNothing } from './chrono-date-policy.js';
+import { withClearDates, withUnclearDatesNamed, WITH_UNCLEAR_DATE } from './chrono-date-filter.js';
+import { andPredicates } from '../db/and-predicates.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 
 /**
@@ -84,7 +86,7 @@ export function derivedStatusPredicate(
   delete rest['status'];
   /*
    * ANDed rather than spread, for the reason `conveniencePredicate` accumulates: the clause can carry its
-   * own `$or` or `$expr`, and so can the caller's predicate. Assigning either over the other is the
+   * own `$or` or `$nor`, and so can the caller's predicate. Assigning either over the other is the
    * silent-widening failure this codebase produces most.
    */
   return { predicate: Object.keys(rest).length ? { $and: [rest, clause] } : clause };
@@ -138,13 +140,19 @@ export function resolvePredicate(
    *
    * `MAX_FILTER_DEPTH` bounds what a CALLER may ask for, and it used to be enforced at the last moment
    * before Mongo — by then the caller's filter and the server's composed clauses were one object counted
-   * against one budget. The budget was already spent: a derived chrono `overdue` clause is itself depth
-   * 8, so `deriveStatus` plus any convenience composed to 9 and was refused, naming a depth the caller
+   * against one budget. The budget was already spent: the derived chrono `overdue` clause was itself depth
+   * 8 then, so `deriveStatus` plus any convenience composed to 9 and was refused, naming a depth the caller
    * had not used. See `CallerCheckedFilter`.
    */
   const checked = checkCallerFilter(rawFilter);
   if ('error' in checked) return checked;
-  const withPath = byPath ? { ...checked.predicate, ...byPath.predicate } : checked.predicate;
+  if (args['unclearDates'] !== undefined && collection !== 'chrono') {
+    return { error: `\`unclearDates\` applies to chrono only, not '${collection}'. Only a chrono entry has a start, an end and a last repetition.` };
+  }
+  // The caller's dates, before anything of the server's is composed around them: a date the server compares with is in its form already.
+  const dated = collection === 'chrono' ? withClearDates(checked.predicate) : { filter: checked.predicate };
+  if ('error' in dated) return dated;
+  const withPath = byPath ? { ...dated.filter, ...byPath.predicate } : dated.filter;
 
   /*
    * THE STATUS REWRITE READS THE CALLER'S OWN FILTER, BEFORE THE CONVENIENCES — and the order used to be
@@ -172,7 +180,8 @@ export function resolvePredicate(
   if ('error' in withStatus) return withStatus;
   const merged = conveniencePredicate(collection, conveniencesFrom(args), withStatus.predicate, typeReadingOf(meta, collection, args['exactType'] === true));
   if ('error' in merged) return merged;
-  return { predicate: composedByServer(merged.predicate) };
+  const asked = args['unclearDates'] === true ? andPredicates(merged.predicate, WITH_UNCLEAR_DATE)! : merged.predicate;
+  return { predicate: composedByServer(asked) };
 }
 /** Rows still inside their member's slice, before a proxy page is merged and the owner forgotten. */
 export async function decorateMemberRows(
@@ -214,7 +223,7 @@ export async function decoratePage<T extends object>(
   if (rows.length === 0) return rows as T[];
   // One `now` for the page, so two rows in one answer cannot straddle the instant that flips a status.
   if (collection === 'chrono') {
-    return asks.deriveStatus ? withDerivedStatusForPage(rows) : rows as T[];
+    return withUnclearDatesNamed(asks.deriveStatus ? withDerivedStatusForPage(rows) : rows);
   }
   if (collection !== 'edges') return rows as T[];
   // The cast is the shape `withEndpointNames` needs and the rows already have: an edge row carries
@@ -232,12 +241,20 @@ export async function decoratePage<T extends object>(
  * file. A tool spelling its own description is a second account of this module's behaviour — and a
  * description is what a caller reads while constructing arguments, which makes it the copy that rots
  * without anybody reporting it.
+ *
+ * `unclearDates` stands here although it narrows the page: a row names its unclear dates whether or not the caller asks, and the argument is
+ * the same mark asked as a question ({@link resolvePredicate} answers it).
  */
 export const PAGE_DECORATION_SCHEMA: Readonly<Record<string, { type: 'boolean'; default: boolean; description: string }>> = {
   deriveStatus: {
     type: 'boolean',
     default: false,
     description: 'CHRONO ONLY. Present the DERIVED status of each entry instead of the stored one: `overdue` where its due moment has passed, unless `whenDuePasses` on that type says a passed date means nothing. Default false, so this tool answers with what the COLLECTION holds — which is what you want when repairing data, and why the two are not the same question. The per-collection chrono list route derives unconditionally, so until 5.0 the meaning of `status` depended on which door you used and nothing said so. Sending it on any other collection is refused rather than ignored.',
+  },
+  unclearDates: {
+    type: 'boolean',
+    default: false,
+    description: 'CHRONO ONLY. Only the entries that hold a date with no clear meaning, such as `03/04/2026` or a time without its zone, stored before 7.0. A date like that is never overdue and has no place in the order of time. Every row that holds one names it in `unclearDates` (`startsAt`, `endsAt`, `recurrence.until`), also when this is not sent; send the date again in a clear form to correct it. An unresolved version of an entry is left out, since it cannot be edited. Refused on any other collection.',
   },
   includeDiagnostics: {
     type: 'boolean',
