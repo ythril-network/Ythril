@@ -30,6 +30,7 @@ import { CONVENIENCE_SCHEMA, EXACT_TYPE_SCHEMA } from '../../brain/list-convenie
 import { FILE_PATH_SCHEMA } from '../../brain/file-path-arg.js';
 import { decorateMemberRows, decoratePage, resolvePredicate, PAGE_DECORATION_SCHEMA } from '../../brain/list-decorations.js';
 import { DATES_IN_A_FILTER } from '../../brain/chrono-date-filter.js';
+import { DERIVED_STATUS_READS } from '../../brain/chrono.js';
 import { withoutListDiagnostics } from '../../brain/read-projection.js';
 import { FORK_ROWS_IN_READS } from './shared.js';
 import { readSpacesOfCallAcross } from '../../spaces/read-scope.js';
@@ -324,7 +325,10 @@ export const queryTool: ToolHandler = {
     // and takes them off again before anything else sees the page (`Q-446` R8). One member needs no merge and reads as asked.
     // A `lang` reply reads `properties` whole and its type key, and projects after choosing (Q-998); without `lang` the read is as asked.
     const langRead = lang ? projectionForLanguageRead(projection, kindOfCollection(coll) ?? coll) : undefined;
-    const readProjection = langRead ? langRead.read : projection;
+    const answerRead = langRead ? langRead.read : projection;
+    // A derived status is worked out from fields the projection may leave out, so those are read too, and taken off again as a merge does its own.
+    const statusRead = a['deriveStatus'] === true ? projectionForOrderedMerge(answerRead, DERIVED_STATUS_READS) : undefined;
+    const readProjection = statusRead ? statusRead.read : answerRead;
     const merge = members.length > 1
       ? projectionForOrderedMerge(readProjection, Object.keys(order))
       : { read: readProjection, finish: undefined };
@@ -361,10 +365,13 @@ export const queryTool: ToolHandler = {
      * A NAMED space resolves to itself or to a personal view's members; an omitted one is every space this connection can reach,
      * which is the same list the page was read from.
      */
-    const chosen = langRead ? page.rows.map(r => langRead.finish(r, getSpaceMeta(String(r['spaceId'])), lang)) : page.rows;
-    const decorated = await decoratePage(coll, ctx.callSpaces[0] ?? members[0] ?? '', chosen,
+    // A `lang` reply applies the caller's projection itself, which takes off what the status was read from as well.
+    const finish: ((row: Record<string, unknown>) => Record<string, unknown>) | undefined = langRead
+      ? row => langRead.finish(row, getSpaceMeta(String(row['spaceId'])), lang)
+      : statusRead?.finish;
+    const decorated = await decoratePage(coll, ctx.callSpaces[0] ?? members[0] ?? '', page.rows,
       async read => (await Promise.all(members.map(read))).flat(),
-      { deriveStatus: a['deriveStatus'] === true });
+      { deriveStatus: a['deriveStatus'] === true, ...(finish ? { finish } : {}) });
     // And the diagnostics projection, read from the tool argument rather than a query string.
     const docs = withoutListDiagnostics(decorated, a['includeDiagnostics'] === true);
 

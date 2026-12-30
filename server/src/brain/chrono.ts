@@ -11,7 +11,7 @@ import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { deriveChronoStatus } from './chrono-status.js';
 import { duePassed } from './chrono-date-filter.js';
-import { datePassedPolicy } from './chrono-date-policy.js';
+import { datePassedPolicy, type TypesExemptFromTheClock } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, foldConvertedAtLanding } from '../spaces/schema-stamp.js';
@@ -261,6 +261,9 @@ function withDerivedStatus(entry: ChronoEntry, now: Date = new Date()): ChronoEn
   return status === entry.status ? entry : { ...entry, status };
 }
 
+/** What {@link withDerivedStatus} reads of an entry beside its status: a row without one of them would be judged by what is left of it. */
+export const DERIVED_STATUS_READS: readonly string[] = ['startsAt', 'endsAt', 'type', 'spaceId'];
+
 export async function getChronoById(spaceId: string, id: string): Promise<ChronoEntry | null> {
   const entry = await col<ChronoEntry>(spaceCollection(spaceId, 'chrono'))
     .findOne(asFilter<ChronoEntry>({ _id: id, spaceId }),
@@ -300,16 +303,17 @@ export async function getChronoById(spaceId: string, id: string): Promise<Chrono
 export function chronoStatusPredicate(
   status: string,
   now: Date,
-  datePassedExempt: readonly string[] | null = [],
+  datePassedExempt: TypesExemptFromTheClock = [],
 ): { clause: Record<string, unknown>; comparesAgainstTheClock: boolean } {
   // The due moment: endsAt, or startsAt when there is no end. Compared as text in the standard form, so one unclear date fails no query.
   const passed = duePassed(now);
-  const exempt = datePassedExempt;
-  const derivesForSomeType = exempt !== null;
-  // Restricts the comparison to types that DO derive. Empty when none are exempt, so the shipped query
+  // The types named are the exempt ones, or the only ones that derive.
+  const onlyTheNamedDerive = 'allBut' in datePassedExempt;
+  const named = 'allBut' in datePassedExempt ? datePassedExempt.allBut : datePassedExempt;
+  const derivesForSomeType = !onlyTheNamedDerive || named.length > 0;
+  // Restricts the comparison to types that DO derive. Empty when none are named, so the shipped query
   // shape is unchanged on every space that has not set this.
-  const derivingOnly: Record<string, unknown> = exempt && exempt.length > 0
-    ? { type: { $nin: exempt } } : {};
+  const derivingOnly: Record<string, unknown> = named.length > 0 ? { type: onlyTheNamedDerive ? { $in: named } : { $nin: named } } : {};
 
   if (status === 'overdue') {
     return {
@@ -326,16 +330,16 @@ export function chronoStatusPredicate(
   }
 
   if (status === 'upcoming' || status === 'active') {
-    if (exempt === null) {
+    if (!derivesForSomeType) {
       // Nothing derives anywhere in this space, so there is no clock comparison to make at all.
       return { clause: { status }, comparesAgainstTheClock: false };
     }
-    if (exempt.length === 0) {
+    if (named.length === 0) {
       // `$nor`, so an entry whose due moment nobody can read keeps its stored status, as its row shows it.
       return { clause: { status, $nor: passed }, comparesAgainstTheClock: true };
     }
     return {
-      clause: { status, $or: [{ type: { $in: exempt } }, { $nor: passed }] },
+      clause: { status, $or: [{ type: onlyTheNamedDerive ? { $nin: named } : { $in: named } }, { $nor: passed }] },
       comparesAgainstTheClock: true,
     };
   }

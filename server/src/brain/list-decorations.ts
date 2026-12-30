@@ -5,7 +5,7 @@ import { typeReadingOf } from '../spaces/type-reading.js';
 import { filePathPredicate } from './file-path-arg.js';
 import { checkCallerFilter, composedByServer } from './filter-sanitizer.js';
 import { withDerivedStatusForPage, chronoStatusPredicate } from './chrono.js';
-import { typesWhereDatePassedMeansNothing } from './chrono-date-policy.js';
+import { typesWhereDatePassedMeansNothing, type TypesExemptFromTheClock } from './chrono-date-policy.js';
 import { withClearDates, withUnclearDatesNamed, WITH_UNCLEAR_DATE } from './chrono-date-filter.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
@@ -68,7 +68,7 @@ import { getSpaceMeta } from '../spaces/schema-validation.js';
 export function derivedStatusPredicate(
   base: Record<string, unknown>,
   now: Date,
-  datePassedExempt: readonly string[] | null,
+  datePassedExempt: TypesExemptFromTheClock,
 ): { predicate: Record<string, unknown> } | { error: string } {
   const nested = JSON.stringify(base['$and'] ?? '') + JSON.stringify(base['$or'] ?? '');
   if (nested.includes('"status"')) {
@@ -198,9 +198,8 @@ export async function decorateMemberRows(
   return attachJobProgress(memberId, rows);
 }
 
-/** The merged page, once every member has contributed. */
 /** What the CALLER asked for, as distinct from what the collection always gets. */
-export interface PageDecorationAsks {
+export interface PageDecorationAsks<T extends object> {
   /**
    * Present a chrono entry's DERIVED status rather than the stored one — `overdue` where a due moment
    * has passed, unless the type's `whenDuePasses` says otherwise.
@@ -211,25 +210,33 @@ export interface PageDecorationAsks {
    * a behaviour change dressed as a feature.
    */
   deriveStatus?: boolean;
+  /**
+   * Makes the row the caller asked for out of the one that was read: a read takes more fields than were asked for when an answer is worked out from
+   * them. Applied once the status is derived, which is one of those, and before anything else, which speaks of the answered fields alone.
+   */
+  finish?: (row: T) => T;
 }
 
+/** The merged page, once every member has contributed. */
 export async function decoratePage<T extends object>(
   collection: string,
   _spaceId: string,
   rows: readonly T[],
   readAcrossMembers: (read: (memberId: string) => Promise<Record<string, unknown>[]>) => Promise<Record<string, unknown>[]>,
-  asks: PageDecorationAsks = {},
+  asks: PageDecorationAsks<T> = {},
 ): Promise<T[]> {
   if (rows.length === 0) return rows as T[];
+  const { finish } = asks;
+  const finished = (read: readonly T[]): readonly T[] => (finish ? read.map(row => finish(row)) : read);
   // One `now` for the page, so two rows in one answer cannot straddle the instant that flips a status.
   if (collection === 'chrono') {
-    return withUnclearDatesNamed(asks.deriveStatus ? withDerivedStatusForPage(rows) : rows);
+    return withUnclearDatesNamed(finished(asks.deriveStatus ? withDerivedStatusForPage(rows) : rows));
   }
-  if (collection !== 'edges') return rows as T[];
+  if (collection !== 'edges') return finished(rows) as T[];
   // The cast is the shape `withEndpointNames` needs and the rows already have: an edge row carries
   // `from`/`to`, and the optional kinds decide which collection holds each endpoint's name.
   return await withEndpointNames(
-    rows as unknown as Array<{ from: string; to: string }>,
+    finished(rows) as unknown as Array<{ from: string; to: string }>,
     readAcrossMembers,
   ) as unknown as T[];
 }
@@ -254,7 +261,7 @@ export const PAGE_DECORATION_SCHEMA: Readonly<Record<string, { type: 'boolean'; 
   unclearDates: {
     type: 'boolean',
     default: false,
-    description: 'CHRONO ONLY. Only the entries that hold a date with no clear meaning, such as `03/04/2026` or a time without its zone, stored before 7.0. A date like that is never overdue and has no place in the order of time. Every row that holds one names it in `unclearDates` (`startsAt`, `endsAt`, `recurrence.until`), also when this is not sent; send the date again in a clear form to correct it. An unresolved version of an entry is left out, since it cannot be edited. Refused on any other collection.',
+    description: 'CHRONO ONLY. Only the entries that hold a date with no clear meaning, such as `03/04/2026` or a time without its zone, stored before 7.0. An entry whose due moment is one of those is never `overdue`, and a filter and a sort compare such a date as text. Every row that holds one names it in `unclearDates` (`startsAt`, `endsAt`, `recurrence.until`), also when this is not sent; send the date again in a clear form to correct it. An unresolved version of an entry is left out, since it cannot be edited. Refused on any other collection.',
   },
   includeDiagnostics: {
     type: 'boolean',
