@@ -333,7 +333,8 @@ page or file. A peer's token is not told how much is stored or allowed, so `used
 - **What makes nothing bigger is taken**, also by a full space: a page of records it holds already, a shorter text, a smaller file.
 - **Files:** a pull asks before it fetches a body, on the size the manifest declares. After a refused push, only files of at most half that size are
   offered to the peer in the same cycle, so one large file keeps no small ones back.
-- **Raising the limit, or deleting something, is all it takes**: the next cycle delivers what waited.
+- **Raising the limit, or deleting something, is all it takes.** What waited arrives by itself in one of the next cycles: after a deletion usually in the
+  second, because an arriving page is judged by the last measurement and never waits for a new one.
 
 ### Common Query Parameters
 

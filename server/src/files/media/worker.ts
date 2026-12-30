@@ -48,7 +48,7 @@ import { moveCarriesRecordsAt } from '../move-markers.js';
 import { embedImage } from './image-embedder.js';
 import { embedAudio } from './audio-embedder.js';
 import { embedVideo } from './video-embedder.js';
-import { clearRowsOfOtherBytes, markFileProcessing, setDerivedDescriptionIfUnset, setDerivedExcerpt, type FileProcessingState, type MachineMadeSource } from '../derived-fields.js';
+import { clearRowsOfOtherBytes, isMadeOfTheseBytes, markFileProcessing, setDerivedDescriptionIfUnset, setDerivedExcerpt, type FileProcessingState, type MachineMadeSource } from '../derived-fields.js';
 import { mimeTypeForPath } from '../mime.js';
 import { describeDocument } from '../converters/describe.js';
 import {
@@ -562,9 +562,13 @@ async function processJob(
       }
       case 'text': {
         // Text/document embedding: chunk + embed the file content asynchronously.
-        // Delete any stale chunks first so a re-upload always produces a clean set — every derived row of the file, under THIS run's claim and in
-        // chunks (`deleteConversionArtifactsUnderClaim`): a run that lost its claim to a re-upload stops, and never deletes the new run's rows.
-        await deleteConversionArtifactsUnderClaim(spaceId, claim, fileId);
+        // What was made of the file goes before the new set is stored — every derived row of it, under THIS run's claim and in chunks
+        // (`deleteConversionArtifactsUnderClaim`): a run that lost its claim to a re-upload stops, and never deletes the new run's rows.
+        // Made of other bytes it goes now, so a file that was replaced is not found by its old text, whatever becomes of this run. Made of these
+        // bytes it stays until there is something to put in its place and room for it: a run that cannot read the file or is refused leaves it as it was.
+        const clear = (): Promise<void> => deleteConversionArtifactsUnderClaim(spaceId, claim, fileId);
+        const staysUntilReplaced = await isMadeOfTheseBytes(spaceId, claim, String(fileId));
+        if (!staysUntilReplaced) await clear();
         const resolvedFmt = (job.resolvedFormat ?? 'text') as ResolvedFormat;
         // F11-c: a per-space extraction-mode override wins over the instance-wide default (pipeline
         // falls back to `documentProcessing.mode` when this is undefined).
@@ -586,17 +590,22 @@ async function processJob(
           },
         );
         const { chunks, convertedMarkdown, extractedImages } = converted;
-        if (chunks.length > 0 || extractedImages.length > 0) {
+        const makesNothing = chunks.length === 0 && extractedImages.length === 0;
+        if (makesNothing && staysUntilReplaced) await clear();
+        if (!makesNothing) {
           // Before the first of it is stored, and before a model is asked for a vector: how much a document makes is known only now.
           const { chunkCount, convertedFileId, embedFailures, unavailableFailures, skippedEmbeds } = await withRoom(spaceId,
             () => conversionGrowth(spaceId, filePath, resolvedFmt, converted),
-            () => storeConversionResults(
-              spaceId, filePath, chunks, convertedMarkdown, extractedImages,
-              // Embedding is the longest phase and reported nothing, so a document with more than
-              // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
-              // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
-              { claim, onProgress: heartbeat, shouldStop: () => leaseLost },
-            ));
+            async () => {
+              if (staysUntilReplaced) await clear();
+              return storeConversionResults(
+                spaceId, filePath, chunks, convertedMarkdown, extractedImages,
+                // Embedding is the longest phase and reported nothing, so a document with more than
+                // `stalledJobTimeoutMs` of chunks in it was recovered mid-flight every time. `claim` fences the
+                // commit itself: a claim a move took away while this ran leaves nothing written under the old path.
+                { claim, onProgress: heartbeat, shouldStop: () => leaseLost },
+              );
+            });
           // The embedder was unavailable for every passage, or the run skipped passages because it already looked dead: the job is handed back
           // to wait for the embedder without spending an attempt (`embedder-unavailable.ts`), before the describe call is paid for. A run that
           // skipped any passage is handed back whatever a call still in flight brought back: ended `partial`, the passages it never sent would

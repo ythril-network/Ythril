@@ -140,7 +140,7 @@ export async function pushFamily(o: {
     },
     stopped: (why, heldAt) => log.warn(peerText(truncationWarn(`Batch push ${key} to`, member.label ?? '', spaceId, why, heldAt))),
   });
-  noteTransfer({ spaceId, memberId: member.instanceId, side: 'there', what: key }, outcome);
+  noteTransfer({ spaceId, memberId: member.instanceId, side: 'there', door: 'push', what: key }, outcome);
   return { pushed, refused, ...outcome };
 }
 

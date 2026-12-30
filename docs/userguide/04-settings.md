@@ -33,7 +33,7 @@ Two of the table's columns are not self-explanatory.
 | Column | What it shows |
 |---|---|
 | **Label** / **ID** | The name you gave the space, and the identifier the API uses |
-| **Storage** | **One column, not two.** `1.20 GiB / 5 GiB` when the space has a quota, just the amount used when it does not, and `—` when it is empty and unlimited. A bar behind it turns amber past 70% of the quota and red past 90%. Beneath it stands what the amount is made of: files, records, unfinished uploads, and vectors still to be computed. From 90% of the quota on the row says that the space is nearly full, and at the quota that new data is refused |
+| **Storage** | **One column, not two.** `1.20 GiB / 5 GiB` when the space has a quota, just the amount used when it does not, and `—` when it is empty and unlimited. A bar behind it turns amber past 70% of the quota and red past 90%. Beneath it stands what the amount is made of: files, records, unfinished uploads, and vectors still to be computed. From 90% of the quota on the row says that the space is nearly full, and at the quota that new data is refused. An amount with **≥** before it is only the least the space holds: *partly not measured* stands beneath it, with the reason in its tooltip |
 | **Usage (7d)** | Calls in the last seven days, and the share of recalls that **found something**. A low percentage is the one number on this page worth acting on — it means people are asking that space questions it cannot answer |
 | **Networks** | Which networks share this space |
 

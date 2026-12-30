@@ -10,14 +10,16 @@
  *
  * A file over a stored one takes its place, and what that one holds is read only when the new one does not fit beside it.
  */
+import { holdsVectorExpr } from '../brain/holds-vector.js';
 import { storedFileEmbeddingSuppressed } from '../brain/suppress-embeddings.js';
 import { getEmbeddingConfig } from '../config/loader.js';
 import type { FileMetaDoc } from '../config/types.js';
+import { asFilter, col } from '../db/mongo.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { textPartsBytes } from '../quota/derived-size.js';
 import { bodiesGrowth, growthTogether } from '../quota/record-growth.js';
-import type { Growth } from '../quota/room-ledger.js';
+import type { Amount, Growth } from '../quota/room-ledger.js';
 import { toDocId } from '../util/paths.js';
 import { documentsAreOff } from './converters/extraction-level.js';
 import { picturesToStore, resolveInputFormat, TEXT_FORMATS, type ConversionResult, type ResolvedFormat } from './converters/pipeline.js';
@@ -46,9 +48,36 @@ export function fileGrowth(spaceId: string, filePath: string, bytes: number, { m
 /** What the parts of a text are taken for by its size alone, as `spaces/space-figure.ts` counts them while it waits. */
 const waitingTextBytes = (size: number): number => textPartsBytes(size, Math.ceil(size / DEFAULT_MAX_BODY_LENGTH), getEmbeddingConfig().dimensions);
 
+/** What is stored beside a document as a file of its own (the converted text, a picture) has a row like any other file. */
+const besideRows = (spaceId: string, rows: number): Growth => bodiesGrowth(spaceId, Array.from({ length: rows }, () => ({ kind: 'file', body: {} })));
+
+/**
+ * What was made of the document before, which goes when it is stored anew (`files/media/worker.ts`). By the measure that its new parts are taken at, so that a
+ * document processed again as it is brings nothing.
+ */
+async function madeBefore(spaceId: string, key: string): Promise<Partial<Amount>> {
+  const isPart = { $gte: ['$chunkIndex', 0] };
+  const textBytes = (field: string): object => ({ $strLenBytes: { $ifNull: [field, ''] } });
+  const [made] = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).aggregate<{ parts: number; vectors: number; text: number; rows: number; files: number }>([
+    { $match: asFilter<FileMetaDoc>({ parentFileId: key }) },
+    { $group: {
+      _id: null,
+      parts: { $sum: { $cond: [isPart, 1, 0] } },
+      vectors: { $sum: { $cond: [{ $and: [isPart, holdsVectorExpr] }, 1, 0] } },
+      text: { $sum: { $cond: [isPart, { $add: [textBytes('$headingText'), textBytes('$content')] }, 0] } },
+      rows: { $sum: { $cond: [isPart, 0, 1] } },
+      files: { $sum: { $cond: [isPart, 0, '$sizeBytes'] } },
+    } },
+  ]).toArray();
+  if (!made) return {};
+  const { parts, vectors, text, rows, files } = made;
+  const { dimensions } = getEmbeddingConfig();
+  return { files, brain: (besideRows(spaceId, rows).brain ?? 0) + textPartsBytes(text, vectors, dimensions) + textPartsBytes(0, parts - vectors, 0) };
+}
+
 /**
  * What a document that was read brings beside itself: its parts, the converted text and the pictures, both with a row of their own. It takes the place of what
- * the space counts for a text that waits, so a text whose parts were foreseen always has room.
+ * was made of the document before, and of what the space counts for a text that waits, so a text whose parts were foreseen always has room.
  */
 export async function conversionGrowth(
   spaceId: string, filePath: string, format: ResolvedFormat, { chunks, convertedMarkdown, extractedImages }: ConversionResult,
@@ -57,16 +86,14 @@ export async function conversionGrowth(
   const dimensions = await storedFileEmbeddingSuppressed(spaceId, key) ? 0 : getEmbeddingConfig().dimensions;
   const text = chunks.reduce((sum, { headingText, content }) => sum + Buffer.byteLength(headingText ?? '') + Buffer.byteLength(content), 0);
   const { pictures, bytes } = picturesToStore(extractedImages);
-  const rows = pictures.length + (convertedMarkdown === null ? 0 : 1);
+  const waiting = async (): Promise<Partial<Amount>> => {
+    if (!TEXT_FORMATS.includes(format)) return {};
+    const stored = await readStoredById<FileMetaDoc>(spaceCollection(spaceId, 'files'), [key], { sizeBytes: 1 }, { filter: NOT_A_FLAGGED_ROW });
+    return { brain: waitingTextBytes(stored.get(key)?.sizeBytes ?? 0) };
+  };
   return growthTogether([
-    bodiesGrowth(spaceId, Array.from({ length: rows }, () => ({ kind: 'file', body: {} }))),
-    {
-      files: Buffer.byteLength(convertedMarkdown ?? '') + bytes, brain: textPartsBytes(text, chunks.length, dimensions),
-      replaced: async () => {
-        if (!TEXT_FORMATS.includes(format)) return {};
-        const stored = await readStoredById<FileMetaDoc>(spaceCollection(spaceId, 'files'), [key], { sizeBytes: 1 }, { filter: NOT_A_FLAGGED_ROW });
-        return { brain: waitingTextBytes(stored.get(key)?.sizeBytes ?? 0) };
-      },
-    },
+    besideRows(spaceId, pictures.length + (convertedMarkdown === null ? 0 : 1)),
+    { files: Buffer.byteLength(convertedMarkdown ?? '') + bytes, brain: textPartsBytes(text, chunks.length, dimensions), replaced: waiting },
+    { replaced: () => madeBefore(spaceId, key) },
   ]);
 }

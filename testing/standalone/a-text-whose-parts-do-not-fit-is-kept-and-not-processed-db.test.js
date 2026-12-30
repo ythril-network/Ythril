@@ -11,15 +11,37 @@
  *    retry reads the same text. The file itself is kept, and processed when somebody asks for it again after there is room.
  *  - **Room:** what the space counted for the waiting text is replaced by what it became. A text whose parts were foreseen is never refused for them,
  *    also in a space that was filled meanwhile.
+ *  - **Processed again:** what the document becomes takes the place of what was made of it. That stays until there is something to put there and room for
+ *    it, so a document that is refused, or cannot be read this time, can be found as before. What was made of other bytes at the same path goes first: a
+ *    file that was replaced is not found by its old text.
  *
  * Run: node --test testing/standalone/a-text-whose-parts-do-not-fit-is-kept-and-not-processed-db.test.js (server build and the test MongoDB)
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
+import { listenOnLoopback } from '../_shared/local-server.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 
+const PICTURE = Buffer.alloc(64 * 1024, 7);
+/** The service that reads a PDF: one line and one picture, whatever it is sent. */
+const reader = { fails: false };
+const readerServer = http.createServer((req, res) => {
+  req.resume().on('end', () => {
+    res.writeHead(reader.fails ? 500 : 200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify([
+      { type: 'NarrativeText', text: 'The one line of this document.' },
+      { type: 'Image', metadata: { image_base64: PICTURE.toString('base64'), image_mime_type: 'image/png' } },
+    ]));
+  });
+});
+await listenOnLoopback(readerServer);
+// Without a database nothing here runs, and nothing closes it.
+readerServer.unref();
+process.env['CONVERSION_SIDECAR_URL'] = `http://127.0.0.1:${readerServer.address().port}`;
 // Before the loader is read: with a vector of the usual size the vectors would be all that counts, and these spaces make none.
 process.env['EMBEDDING_DIMENSIONS'] = '4';
 const { openMediaJobDoor } = await import('./_media-job-door.mjs');
@@ -40,27 +62,41 @@ const SECTIONS = [
 const PLAIN = { rel: 'plain.md', mime: 'text/markdown', format: 'md', text: `${'word '.repeat(398)}\n\n`.repeat(20) };
 
 describe('a document whose parts do not fit its space', { skip, timeout: 240_000 }, () => {
-  let d, worker, queue, measure;
+  let d, worker, queue, measure, storedWithoutAsking;
   before(async () => {
-    d = await openMediaJobDoor({ suite: 'text_parts_room' });
+    d = await openMediaJobDoor({ suite: 'text_parts_room', media: { documentProcessing: { mode: 'ocr' } } });
     worker = await import('../../server/dist/files/media/worker.js');
     queue = await import('../../server/dist/files/media/job-queue.js');
     ({ measureSpaceFigure: measure } = await import('../../server/dist/spaces/space-figure.js'));
+    ({ storedWithoutAsking } = await import('../../server/dist/quota/space-room.js'));
   });
-  after(async () => { await d?.close(); });
+  after(async () => {
+    await d?.close();
+    readerServer.closeAllConnections();
+    await new Promise((closed) => { readerServer.close(closed); });
+  });
 
   const limit = (bytes) => d.loader.mutateConfig((cfg) => { cfg.spaces.find((s) => s.id === d.space).maxGiB = bytes / GiB; });
   const holdsNow = async () => { const { files, brain } = await measure(d.space); return files + brain; };
   const row = (id) => d.door.coll(d.space, 'files').findOne({ _id: id });
   const partsOf = (id) => d.door.coll(d.space, 'files').countDocuments({ parentFileId: id });
+  const inTree = (...at) => path.join(d.dataRoot, 'files', d.space, ...at);
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   /** Store the document as an upload leaves it, set the limit once it waits, and let the worker run. */
   const process_ = ({ rel, mime, format, text }, room) => d.runJob({
     rel, mime, mediaType: 'text', source: Buffer.from(text),
     beforeWorker: async () => {
-      await d.door.coll(d.space, 'media_jobs').updateOne({ _id: rel }, { $set: { resolvedFormat: format } });
+      await d.door.coll(d.space, 'media_jobs').updateOne({ _id: rel }, { $set: { resolvedFormat: format, sha256: sha256(text) } });
+      // No door stored this document, so nobody asked for its room: without this the space still counts as free what it takes.
+      storedWithoutAsking(d.space);
       limit(await room());
     },
   });
+  /** Somebody asks for the document to be processed again. */
+  const processAgain = async (id, until) => {
+    assert.equal(await queue.retryJob(d.space, id), 'ok');
+    return (await runWorkerUntil({ worker, jobOf: d.jobOf, space: d.space, id, ...(until ? { until } : {}) })).job;
+  };
 
   for (const doc of SECTIONS) {
     it(`${doc.rel}: is kept, nothing is stored beside it, and it is processed when there is room`, async () => {
@@ -70,14 +106,13 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       assert.match(job.lastError, /has no room for this/);
       assert.equal((await row(doc.rel)).embeddingStatus, 'failed');
       assert.equal(await partsOf(doc.rel), 0, 'parts were stored');
-      assert.equal(fs.existsSync(path.join(d.dataRoot, 'files', d.space, '_converted')), false, 'the converted text was stored');
+      assert.equal(fs.existsSync(inTree('_converted')), false, 'the converted text was stored');
       assert.equal(fs.readFileSync(abs, 'utf8'), doc.text, 'the file is not what was sent');
       assert.ok(await holdsNow() <= allowed, `${await holdsNow()} bytes in a space of ${allowed}`);
 
       limit(await holdsNow() + 1000 * KiB);
-      await queue.retryJob(d.space, doc.rel);
-      const again = await runWorkerUntil({ worker, jobOf: d.jobOf, space: d.space, id: doc.rel });
-      assert.equal(again.job.status, 'complete', `the job: ${JSON.stringify(again.job)}`);
+      const again = await processAgain(doc.rel);
+      assert.equal(again.status, 'complete', `the job: ${JSON.stringify(again)}`);
       assert.ok(await partsOf(doc.rel) > 3 * (SIZE / 2000), `${await partsOf(doc.rel)} parts: the text is not cut at its headings, so it shows nothing`);
     });
   }
@@ -86,5 +121,75 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
     const { job } = await process_(PLAIN, async () => 1);
     assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
     assert.equal(await partsOf(PLAIN.rel), 20);
+  });
+
+  it('a PDF is asked for the pictures in it too', async () => {
+    const pdf = { rel: 'picture.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF of one line and one picture' };
+    const { job } = await process_(pdf, async () => await holdsNow() + PICTURE.length / 2);
+    assert.equal(job.status, 'failed', `the job: ${JSON.stringify(job)}`);
+    assert.equal(await partsOf(pdf.rel), 0, 'parts were stored');
+    assert.equal(fs.existsSync(inTree('_extracted', pdf.rel)), false, 'the picture was stored');
+
+    limit(await holdsNow() + 1000 * KiB);
+    const again = await processAgain(pdf.rel);
+    assert.equal(again.status, 'complete', `the job: ${JSON.stringify(again)}`);
+    assert.deepEqual(fs.readdirSync(inTree('_extracted', pdf.rel)).map((name) => fs.statSync(inTree('_extracted', pdf.rel, name)).size), [PICTURE.length]);
+  });
+
+  describe('when it is processed again', () => {
+    /** What was made of it: how many parts, and is there a converted text? */
+    const madeOf = async (rel) => ({ parts: await partsOf(rel), converted: fs.existsSync(inTree('_converted', `${rel}.md`)) });
+    /** A document that was processed, in a space that is over its limit by now. */
+    const processedThenFull = async (doc) => {
+      const { job, abs } = await process_(doc, async () => await holdsNow() + 1000 * KiB);
+      assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+      const made = await madeOf(doc.rel);
+      assert.ok(made.parts > 0 && made.converted, `it was to have parts and a converted text, and has ${JSON.stringify(made)}`);
+      limit(1);
+      return { made, abs };
+    };
+
+    it('it takes the place of what it was, so a space that is full by now has room for it', async () => {
+      const doc = { ...SECTIONS[1], rel: 'once-more.html' };
+      const { made } = await processedThenFull(doc);
+      const job = await processAgain(doc.rel);
+      assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
+      assert.deepEqual(await madeOf(doc.rel), made);
+    });
+
+    it('what was made of it stays when it becomes more than there is room for', async () => {
+      const doc = { ...SECTIONS[1], rel: 'grown.html' };
+      await processedThenFull(doc);
+      // As if it had been cut into fewer parts then.
+      await d.door.coll(d.space, 'files').deleteMany({ parentFileId: doc.rel, chunkIndex: { $gte: 3 } });
+      const before = await madeOf(doc.rel);
+      const job = await processAgain(doc.rel);
+      assert.equal(job.status, 'failed', `the job: ${JSON.stringify(job)}`);
+      assert.match(job.lastError, /has no room for this/);
+      assert.deepEqual(await madeOf(doc.rel), before, 'its parts are gone, and nothing took their place');
+    });
+
+    it('what was made of it stays when it cannot be read this time', async () => {
+      const doc = { rel: 'unreadable.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF that is read once' };
+      const { made } = await processedThenFull(doc);
+      reader.fails = true;
+      try {
+        const job = await processAgain(doc.rel, (row) => row?.status !== 'processing' && row?.attempts > 0);
+        assert.match(job.lastError, /HTTP 500/);
+      } finally { reader.fails = false; }
+      assert.deepEqual(await madeOf(doc.rel), made, 'its parts are gone, and nothing took their place');
+    });
+
+    it('nothing stays of other bytes that stood at its path before', async () => {
+      const doc = { ...SECTIONS[1], rel: 'replaced.html' };
+      const { abs } = await processedThenFull(doc);
+      const text = doc.text.replaceAll('few words', 'new terms').repeat(2);
+      await d.stored.pipeToStored(abs, [Buffer.from(text)]);
+      await d.door.coll(d.space, 'files').updateOne({ _id: doc.rel }, { $set: { sizeBytes: text.length } });
+      await d.door.coll(d.space, 'media_jobs').updateOne({ _id: doc.rel }, { $set: { sha256: sha256(text) } });
+      const job = await processAgain(doc.rel);
+      assert.equal(job.status, 'failed', `the job: ${JSON.stringify(job)}`);
+      assert.deepEqual(await madeOf(doc.rel), { parts: 0, converted: false }, 'the text of the file that was replaced can still be found');
+    });
   });
 });

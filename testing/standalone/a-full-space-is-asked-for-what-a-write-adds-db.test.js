@@ -9,7 +9,10 @@
  * - **What adds something is refused, also where it is easy to forget.** A longer label moves an edge to another id; a merge can be given a long value that
  *   neither record had; a replaced schema leaves its backup in the space; a copy of a file moves into a full space; a schema comes with an RDF import.
  *   Each is refused with the one answer of a full space, and what was there stays as it was.
- * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too.
+ * - **What a member sends is asked for as what it becomes.** Its version of a file we changed too is stored beside ours, so it needs room of its own; its
+ *   next version of a file we did not change takes the place of the one before it. Stored in either way, it waits for room no more.
+ * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too, and a part of a sender that has
+ *   left begins none.
  *
  * Every case first shows that the same space refuses a save (`isFull`), so none passes in a server without limits. The other half, what a limit may never
  * stop and what is refused as a whole, is `a-full-space-takes-what-makes-room-and-refuses-the-rest-whole-db`.
@@ -18,8 +21,11 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import diagnostics from 'node:diagnostics_channel';
 import fs from 'node:fs';
 import path from 'node:path';
+import { waitFor } from '../_shared/wait-for.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { rdfMeta } from './_rdf-import-doors.mjs';
 import { build } from './_push-door.mjs';
@@ -32,7 +38,7 @@ const MiB = 1024 * KiB;
 const types = (n) => ({ entity: Object.fromEntries(Array.from({ length: n }, (_, i) => [`Type${i}`, { propertySchemas: { [`madeOf${i}`]: { type: 'string' } } }])) });
 
 const SPACES = {
-  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {},
+  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, quits: {}, backed: {},
   quiet: { suppressEmbeddings: false, typeSchemas: { fact: { quiet: { suppressEmbeddings: true } } } },
   loaded: rdfMeta('loaded', { validationMode: 'off' }),
 };
@@ -147,6 +153,94 @@ describe('a full space is asked for what a write adds (real routes, real MongoDB
       taken(await load(), 'the same with room');
       assert.deepEqual([held(), await coll('loaded', 'entities').countDocuments({})], [['Person'], 1]);
     });
+  });
+
+  it('what was stored without a question counts for the next save: the backup of a schema that became smaller', async () => {
+    const put = (n) => send('PUT', '/api/spaces/backed/schema', { typeSchemas: types(n) });
+    taken(await put(400), 'a large schema');
+    const backupAtLeast = 16 * KiB;
+    assert.ok(JSON.stringify(types(400)).length > backupAtLeast, 'fixture: the backup is too small to fill the room');
+    limit('backed', await holdsNow('backed') + backupAtLeast);
+    taken(await save('backed', 1), 'a save, after which the size of the space is known');
+    taken(await put(399), 'a smaller schema');
+    refused(await save('backed', 1), 'a save whose room the backup took');
+  });
+
+  const MEMBER = 'a-member';
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  /** How `MEMBER` sends a file to the space: as one body, or the part of it from one byte to before another. */
+  const sentByMember = async (space) => {
+    const { key } = await d.mint(`of a member of ${space}`, { [space]: d.row({ files: 'write', knowledge: 'write' }) }, { peerInstanceId: MEMBER });
+    const post = (file, raw, headers) => send('POST', `/api/files/${space}?path=${file}`, undefined, { raw, headers: { Authorization: `Bearer ${key}`, ...headers } });
+    return {
+      whole: (file, bytes) => post(file, bytes),
+      part: (file, bytes, from, to) => post(file, bytes.slice(from, to), { 'Content-Range': `bytes ${from}-${to - 1}/${bytes.length}`, 'X-Expected-Sha256': sha256(bytes) }),
+    };
+  };
+
+  it('a file a member sends in parts is asked for as what it becomes: a second file beside ours, or its next version', async () => {
+    const { recordSyncBase } = await import('../../server/dist/sync/file-agreement.js');
+    const PATH = 'report.bin', whole = 40 * KiB;
+    const ours = text(40), theirs = 'y'.repeat(whole);
+    const { part } = await sentByMember('sent');
+    const firstPart = () => part(PATH, theirs, 0, KiB);
+    taken(await send('POST', `/api/files/sent?path=${PATH}`, undefined, { raw: ours }), 'our own file');
+    limit('sent', await holdsNow('sent') + whole / 2);
+    refused(await firstPart(), 'theirs, which would stand beside ours');
+    assert.deepEqual(d.staged('sent').filter((f) => f.endsWith('.bin')), []);
+    // Both sides held ours once, so theirs is the next version and takes its place.
+    await recordSyncBase('sent', PATH, MEMBER, sha256(ours));
+    taken(await firstPart(), 'the same file as the next version of ours');
+  });
+
+  it('a file of a member that found no room waits no more once it is stored beside ours, in whichever way it is sent', async () => {
+    const { waitsHere } = await import('../../server/dist/sync/waits-for-room.js');
+    const { whole, part } = await sentByMember('beside');
+    const theirs = 'y'.repeat(2 * KiB);
+    const ways = {
+      'as one body': (file) => whole(file, theirs),
+      'in parts': async (file) => { const first = await part(file, theirs, 0, KiB); return first.status === 202 ? part(file, theirs, KiB, 2 * KiB) : first; },
+    };
+    for (const [way, sendIt] of Object.entries(ways)) {
+      const file = `${way.replaceAll(' ', '-')}.bin`;
+      limit('beside', MiB);
+      taken(await send('POST', `/api/files/beside?path=${file}`, undefined, { raw: text(2) }), 'our own file');
+      limit('beside', 1);
+      refused(await sendIt(file), `theirs ${way}, while the space is full`);
+      assert.equal(waitsHere('beside'), true, `fixture: a refused file is not known to wait: ${way}`);
+      limit('beside', MiB);
+      const answer = await sendIt(file);
+      assert.deepEqual([answer.status, typeof answer.body?.conflict?.path], [200, 'string'], `fixture: theirs was not stored beside ours: ${way}: ${answer.text}`);
+      assert.equal(waitsHere('beside'), false, `the space still says that something waits for room, so a real difference to the member is told to nobody: ${way}`);
+    }
+  });
+
+  it('a part whose sender leaves while it waits for its turn is not stored: it would hold room for a file nobody goes on with', async () => {
+    const { storeChunk } = await import('../../server/dist/files/chunks.js');
+    const PATH = 'quits.bin', whole = 2 * KiB, WAITING = 8;
+    const inHand = (start) => storeChunk('quits', PATH, Buffer.from(text(1)), start, whole);
+    const part = (start, leaves) => send('POST', `/api/files/quits?path=${PATH}`, undefined, { raw: text(1), leaves, headers: { 'Content-Range': `bytes ${start}-${start + KiB - 1}/${whole}` } });
+    // The connections as the server sees them: a client that hangs up knows only its own side.
+    const sockets = [];
+    const seen = ({ request, socket }) => { if (request.url.includes(PATH)) sockets.push(socket); };
+    const leave = new AbortController();
+    await inHand(0);
+    const { room } = await inHand(KiB);   // every part is there, and the turn is this case's until the room ends
+    diagnostics.subscribe('http.server.request.start', seen);
+    try {
+      // One more than may wait is turned away at once, so its answer says that the others wait.
+      const first = await Promise.race(Array.from({ length: WAITING + 1 }, () => part(0, leave.signal)));
+      assert.equal(first.status, 409, first.text);
+      leave.abort();
+      await waitFor(() => sockets.filter((s) => s.destroyed).length >= WAITING, 15_000, 20, () => `${sockets.filter((s) => s.destroyed).length} of ${sockets.length} are closed`, { what: 'the server to see that the senders left' });
+    } finally {
+      diagnostics.unsubscribe('http.server.request.start', seen);
+      await room.discard();
+      room.cancel();
+    }
+    // It gets its turn after all of them: with a part of theirs staged it would be the one that completes the file.
+    const next = await part(KiB);
+    assert.deepEqual([next.status, next.body?.received], [202, KiB], `a part of a sender that had left was stored: ${next.text}`);
   });
 
   describe('the instance', () => {

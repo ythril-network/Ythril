@@ -134,9 +134,9 @@ The final chunk (where `end === total - 1`) returns **201** with the full file h
 
 **Chunks that leave a gap or overlap are answered `409` with `code: "upload_parts_do_not_fit"`.** Nothing is stored, the staged chunks are dropped, and a file at the path stays as it is. It says nothing about the file: send it again from the first chunk. It happens when an earlier try of the same path and length was cut into chunks of another size, or when two senders upload it at the same time.
 
-Duplicate ranges are silently accepted (idempotent). The `maxUploadBodyBytes` config limit applies per-chunk; the declared `Content-Range` total is bounded by `maxChunkedUploadBytes` (default 10 GiB → **413** when exceeded). The first chunk is asked whether there is room for the whole declared file under the [storage limits](17-quotas-pagination-oidc.md#storage-quotas), and answers **507** with nothing staged when there is none. The room stays promised to the upload until it ends, so a later chunk is not refused for what others store meanwhile. Staged chunks count as used storage. When a write finds no room, uploads that nobody has continued for an hour are removed to make some.
+Duplicate ranges are silently accepted (idempotent). The `maxUploadBodyBytes` config limit applies per-chunk; the declared `Content-Range` total is bounded by `maxChunkedUploadBytes` (default 10 GiB → **413** when exceeded). The first chunk is asked whether there is room for the whole declared file under the [storage limits](17-quotas-pagination-oidc.md#storage-quotas), and answers **507** with nothing staged when there is none. The room stays promised to the upload until it ends, so a later chunk is not refused for what others store meanwhile. Where a limit is set while an upload goes on, its next chunk is asked for the rest of the file; without room it answers **507**, and what was staged is removed. Staged chunks count as used storage. When a write finds no room, uploads that nobody has continued for an hour are removed to make some.
 
-**Requests for one upload run one after another**, also those of two senders with the same path and length. A chunk that comes while the file is assembled waits for it, 60 seconds at the most, and at most eight wait for one upload. One that waited too long, or that comes when eight wait, is answered `409` with `code: "write_race_lost"`, and nothing of it is stored: send it again. A chunk that waited for the last chunk of the same file begins a new upload, and its answer has `received`.
+**Requests for one upload run one after another.** An upload is known by its space, path and length, so two senders that agree in all three fill the same upload, and `x-expected-sha256` is what keeps a file made of both from being stored. A chunk that comes while the file is assembled waits for it, 60 seconds at the most, and at most eight wait for one upload. One that waited too long, or that comes when eight wait, is answered `409` with `code: "write_race_lost"`, and nothing of it is stored: send it again. A chunk that waited for the last chunk of the same file begins a new upload, and its answer has `received`.
 
 ### Check Upload Progress
 
@@ -150,7 +150,7 @@ GET /api/files/:spaceId/upload-status?path=large-file.zip&total=15728640
 { "received": 5242880 }
 ```
 
-Resume by sending the next chunk from the `received` offset. Stale chunk directories (older than 24 hours) are automatically cleaned up.
+Resume by sending the next chunk from the `received` offset, and send `x-expected-sha256` with the hash of the file as it is now: the server tells two versions of one size apart only by it. Without it, a file that changed since the first chunk is stored as a mix of both versions, with no error; with it, the mix is refused with `422` and you send the file again from the first chunk. Stale chunk directories (older than 24 hours) are automatically cleaned up.
 
 ---
 

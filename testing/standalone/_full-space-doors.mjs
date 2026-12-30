@@ -37,9 +37,10 @@ export async function openFullSpaceDoors({ suite, spaces }) {
   const coll = (space, kind) => d.door.coll(space, kind);
   const seed = async (space, kind, ...docs) => { await coll(space, kind).insertMany(docs); await d.door.setCounter(space, 100); };
 
-  async function send(method, url, body, { raw, headers = {} } = {}) {
+  /** `leaves`: a signal at which the client closes its connection. */
+  async function send(method, url, body, { raw, headers = {}, leaves } = {}) {
     const r = await fetch(`${d.server.url}${url}`, {
-      method, signal: AbortSignal.timeout(60_000), body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+      method, signal: AbortSignal.any([AbortSignal.timeout(60_000), ...(leaves ? [leaves] : [])]), body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': raw === undefined ? 'application/json' : 'application/octet-stream', ...headers },
     });
     const answer = await r.text();

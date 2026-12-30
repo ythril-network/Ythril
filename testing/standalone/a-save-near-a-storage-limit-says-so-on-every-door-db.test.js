@@ -5,7 +5,9 @@
  *
  * - Each row of `_storage-limit-writes.mjs` is sent while the space's own limit is used to nine tenths, while one of the instance's hard limits is, and
  *   while a soft limit of the instance is passed. Each time it is taken, and the answer carries `storageWarning: true` and the sentence in
- *   `storageWarningText`, which names what is nearly full. On MCP the text says it too: a caller that reads only the text would not learn it.
+ *   `storageWarningText`, which names what is nearly full. On MCP the text says it too: a caller that reads only the text would not learn it. It stands
+ *   in a block of its own, because many tools give JSON as their text and a sentence behind it would leave nothing that parses.
+ * - A large upload says it as a small one does. Its body arrives in many pieces, and the notes are bound to the request that began before them.
  * - Another member of a network is told nothing when it uploads a file: how much this instance holds is not its business. Its token reaches no other of
  *   these doors.
  * - With room, and without a limit, an answer has neither field.
@@ -26,7 +28,7 @@ import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { build } from './_push-door.mjs';
 import { baseOf } from './_rdf-import-doors.mjs';
-import { BESIDE, eachWrite, openStorageLimitDoors, S } from './_storage-limit-doors.mjs';
+import { BESIDE, openStorageLimitDoors, S, writesOf } from './_storage-limit-doors.mjs';
 import { DOORS, WRITES } from './_storage-limit-writes.mjs';
 
 const skip = await mongoSkipReason();
@@ -77,10 +79,23 @@ describe('a save near a storage limit says so on every door (real routes, real M
       before(() => d.loader.mutateConfig(at.set));
       after(() => d.loader.mutateConfig(noLimit));
 
-      eachWrite(at.key, (write) => at.key !== 'space' || !write.makesTheSpace, async (write, door, mark) => {
-        const answer = await d.taken(door, write, mark, at.key);
-        assertSays(answer.body, at.says, answer.text);
-        if (door === 'mcp') assert.ok(answer.text.includes(answer.body.storageWarningText), `the text of the answer does not say it: ${answer.text.slice(0, 400)}`);
+      for (const { title, write, door, mark } of writesOf(at.key, (w) => at.key !== 'space' || !w.makesTheSpace)) {
+        it(title, async () => {
+          const answer = await d.taken(door, write, mark, at.key);
+          assertSays(answer.body, at.says, answer.text);
+          if (door !== 'mcp') return;
+          const { storageWarningText } = answer.body;
+          const saying = answer.blocks.filter(b => b.includes(storageWarningText));
+          assert.deepEqual(saying, [`⚠️ Storage warning: ${storageWarningText}`], `the text does not say it in a block of its own: ${answer.text.slice(0, 400)}`);
+          assert.ok(answer.blocks.length > 1, 'the sentence stands in the place of what the tool says');
+        });
+      }
+
+      it('a file of 5 MB, whose body arrives in many pieces', async () => {
+        const upload = { query: { path: `large-${at.key}.bin` }, raw: Buffer.alloc(5 * 1024 ** 2), contentType: 'application/octet-stream' };
+        const a = await d.send({ route: 'POST /api/files/:spaceId' }, upload, at.key);
+        assert.ok(a.status < 300, `the upload is wrong, not the limit: ${a.status} ${a.text.slice(0, 400)}`);
+        assertSays(a.body, at.says, a.text);
       });
 
       it('the tool over REST, POST /api/save_fact', async () => {

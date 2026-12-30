@@ -5,8 +5,8 @@
  *
  *  - `withRoom` measures nothing for a space without a limit on an instance without one: a write there costs what it did.
  *  - Where there is a limit and the measurement fails, the write runs, and the log says it once, not once per write.
- *  - A size the database reports below zero, or as no number (it can after a hard stop), counts as none; the log names the collection, and the other
- *    collections still count.
+ *  - A size the database reports below zero, or as no number (it can after a hard stop), counts as none; the log names the collection, the figure says that
+ *    it lacks it, and the other collections still count.
  *
  * There is no database here on purpose: every measurement fails, so one that is made shows.
  *
@@ -51,11 +51,15 @@ describe('without a store', () => {
   });
 });
 
-it('a size below zero, or no number, counts as none and is said, and the others still count', async () => {
+it('a size below zero, or no number, counts as none and is said in the log and beside the figure, and the others still count', async () => {
   const { sumOfSizes } = await importOrFail('server/dist/spaces/space-figure.js', 'the figure of a space');
   const { result, lines } = await logLinesDuring(() => sumOfSizes([
     { collection: 'work_facts', size: 500 }, { collection: 'work_edges', size: -5 }, { collection: 'work_links', size: undefined }, { collection: 'work_files', size: 70 },
   ]));
-  assert.equal(result, 570);
-  for (const off of ['work_edges', 'work_links']) assert.ok(lines.some((l) => l.includes(off)), `the log does not name ${off}: ${lines.join('\n')}`);
+  assert.equal(result.bytes, 570);
+  assert.equal(result.incomplete?.length, 2, `the figure does not say what it lacks: ${JSON.stringify(result)}`);
+  for (const [i, off] of ['work_edges', 'work_links'].entries()) {
+    assert.ok(lines.some((l) => l.includes(off)), `the log does not name ${off}: ${lines.join('\n')}`);
+    assert.ok(result.incomplete[i].includes(off), `the figure does not name ${off}: ${result.incomplete[i]}`);
+  }
 });

@@ -33,6 +33,7 @@ export async function openStagedUploads(prefix) {
     loader, room, chunks, treeOf, stagingOf,
     /** `limit`: in bytes; without it the space has none. */
     addSpace: (id, limit) => loader.mutateConfig((cfg) => { cfg.spaces.push({ id, label: id, folders: [], ...(limit === undefined ? {} : { maxGiB: limit / GiB }) }); }),
+    setLimit: (id, limit) => loader.mutateConfig((cfg) => { cfg.spaces.find((s) => s.id === id).maxGiB = limit / GiB; }),
     removeSpace: (id) => loader.mutateConfig((cfg) => { cfg.spaces = cfg.spaces.filter((s) => s.id !== id); }),
     /** Where the ranges of one upload are staged. */
     folderOf: (space, name, total) => path.join(stagingOf(space), chunks.uploadId(space, name, total)),

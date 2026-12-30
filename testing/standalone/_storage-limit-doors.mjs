@@ -13,7 +13,6 @@
  * - **An answer that is read two ways.** `through` gives `refused`, `body` and `text` alike for both doors.
  */
 import assert from 'node:assert/strict';
-import { it } from 'node:test';
 import { openRdfImportDoors, rdfMeta, baseOf } from './_rdf-import-doors.mjs';
 import { build } from './_push-door.mjs';
 import { backgroundSettled } from '../_shared/background-settled.mjs';
@@ -63,7 +62,7 @@ export async function openStorageLimitDoors({ suite, rounds }) {
   /** One MCP call, read as `through` reads a row. */
   async function call(tool, args, round) {
     const a = await d.toolCall(tokens[`${round}-mcp`], tool, args);
-    return { refused: a.isError, body: a.structured ?? {}, text: a.text };
+    return { refused: a.isError, body: a.structured ?? {}, text: a.text, blocks: a.blocks };
   }
 
   /** Send `write` through `door`; `refused`, `body` and `text` read the same from both. */
@@ -94,12 +93,12 @@ export async function openStorageLimitDoors({ suite, rounds }) {
   return { ...d, send, call, through, taken, isStored, tokenOf: (round, door) => tokens[`${round}-${door}`] };
 }
 
-/** One case for every row on every door it has. The mark names the round, so what one round stored is never read as another's. */
-export function eachWrite(round, wanted, run) {
-  for (const [n, write] of WRITES.entries()) {
-    if (!wanted(write)) continue;
-    for (const door of write.tool ? DOORS : ['rest']) {
-      it(`${write.name}, ${door === 'rest' ? write.route : `MCP ${write.tool}`}`, () => run(write, door, `m${n}-${door}-${round}`));
-    }
-  }
+/**
+ * What one round sends: every row on every door it has, each with the title of its case. The mark names the round, so what one round stored is never
+ * read as another's.
+ */
+export function writesOf(round, wanted = () => true) {
+  return WRITES.flatMap((write, n) => (wanted(write) ? (write.tool ? DOORS : ['rest']) : []).map((door) => ({
+    title: `${write.name}, ${door === 'rest' ? write.route : `MCP ${write.tool}`}`, write, door, mark: `m${n}-${door}-${round}`,
+  })));
 }

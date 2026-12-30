@@ -64,14 +64,15 @@ fills it:
 **Changed in 7.0**: `usageGiB` was the files alone. The instance's `storage.usageGiB.brain` counts the database's indexes too, which belong to no single
 space, so the spaces' figures add up to less than the instance's total.
 
-A reading is kept for up to 30 s: a reload within that time measures nothing again, and what was written meanwhile shows at the next reading (a
-delete shows at once). A write is never judged by this reading.
+A reading is kept for up to 30 s: a reload within that time measures nothing again, and what was written or deleted meanwhile shows at the next reading.
+A deleted file, the end of an upload in parts, a wipe and a rename show at once. A write is never judged by this reading.
 
 #### `usageGiB` can be a FLOOR, and `usageIncomplete` is how you know
 
 A directory the instance cannot read contributes nothing to the figure, and neither do records when the database does not say how much it holds. That used
 to be indistinguishable from an empty space — both report `0` — so a quota being approached could read as 0% used, and a hard limit compared
-against a floor never fires. A list waits at most 5 s for its figures; a space that was not measured by then says so here.
+against a floor never fires. A list waits at most 5 s for what the records and unfinished uploads of its spaces take; a space that was not measured by then
+says so here, and the lists after it do not wait for that measurement again.
 
 **`usageIncomplete` is present only when the number is a lower bound**, and it names what could not be read.
 

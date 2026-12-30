@@ -71,10 +71,12 @@ describe('callTool answers every outcome of a judged call through withUnknownFie
   // `callTool` is the wrapper that releases a peer's admission in a `finally`; the judge and every exit after it are in the body it hands the call to.
   const fn = bodyOfEndingWith(src, 'dispatchTool', 'status: caught.status, callSpace', 'the callTool dispatch');
 
-  it('callTool answers what the dispatch answers, unchanged, so the exits judged below are the exits of the call', () => {
-    // Inside `auditedToolCall` (Q-444), which returns the outcome it was handed as it is and writes the audit row at its one exit.
-    assert.match(bodyOf(src, 'callTool', 'callTool'), /return\s+await\s+auditedToolCall\([^;]*=>\s*dispatchTool\(req, admitted, facts\)\)/,
-      'callTool no longer returns the dispatch\'s answer as it is');
+  it('callTool answers what the dispatch answers, so the exits judged below are the exits of the call', () => {
+    // Inside `auditedToolCall` (Q-444), which returns the outcome it was handed as it is and writes the audit row at its one exit, and `withRoomNotes`
+    // (Q-982), which adds a storage warning and leaves the rest as it was: `a-space-that-fills-up-is-said-before-it-is-full` holds it to that.
+    assert.match(bodyOf(src, 'callTool', 'callTool'),
+      /return\s+await\s+auditedToolCall\(req\.name, req\.caller, req\.args, facts\s*=>\s*withRoomNotes\(\(\)\s*=>\s*dispatchTool\(req, admitted, facts\)\)\);/,
+      'callTool puts something else than these two between the dispatch and its answer');
   });
 
   it('callTool calls the judge, and routes at least one exit through the wrapper (a floor: no judge means nothing to check)', () => {

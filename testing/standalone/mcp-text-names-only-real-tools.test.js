@@ -121,12 +121,15 @@ before(async () => {
   const { VIEW_REFUSALS } = await import('../../server/dist/config/views.js');
   const viewCodes = Object.values(VIEW_REFUSALS).map((r) => r.code);
   assert.ok(viewCodes.length >= 10, 'the view refusal codes were not read');
+  // The code a write there is no room for answers (`list_spaces` and help() name `storage_exceeded`, Q-982), from the constant every door answers with.
+  const { NO_ROOM_CODE } = await import('../../server/dist/quota/quota-answer.js');
+  assert.equal(typeof NO_ROOM_CODE, 'string', 'the code of a full space was not read');
   const { UNCONVERTED_REASONS } = await import('../../server/dist/brain/schema-convert-items.js');
   assert.ok(SCHEMA_CONVERT_REFUSAL_CODES?.length >= 5 && UNCONVERTED_REFUSAL_CODES?.length >= 5 && UNCONVERTED_REASONS?.length >= 5, 'the conversion refusal codes and reason classes were not read');
   ANSWER_VALUES = [SCHEMA_CONVERT_VIEW_STATE, ...SCHEMA_CONVERT_REFUSAL_CODES,...UNCONVERTED_REFUSAL_CODES, ...UNCONVERTED_REASONS, ...DEGRADED_REASONS, ...FILE_CHANGES_REFUSAL_CODES, ...SCHEMA_VERSION_REFUSAL_CODES,...INCOMPLETE_ROW_REASONS, ...WALK_STOPS, ...NETWORK_REFUSAL_CODES, ...MERGE_REFUSAL_CODES, ...Object.keys(fileActAnswerCounts()),
     ...actCodes, RECORD_VERSION_AT_CEILING, ...FORK_REFUSAL_CODES, ENDPOINT_REMOVED, LINK_TARGET_REMOVED, WRITE_RACE_LOST, SPACE_STILL_BEING_REMOVED, ...SYNC_ANSWER_CODES,
     ...RDF_EXPORT_REFUSAL_CODES, ...RDF_SCHEMA_REFUSAL_CODES, ...SPARQL_ENDPOINT_CODES, ...SPARQL_WARNING_CODES,
-    ...SPARQL_UPDATE_ACT_CODES, ...SPARQL_UPDATE_REFUSAL_CODES, ...TRIPLE_INDEX_REBUILD_REFUSAL_CODES, ...viewCodes, TYPE_STATS_BUSY];
+    ...SPARQL_UPDATE_ACT_CODES, ...SPARQL_UPDATE_REFUSAL_CODES, ...TRIPLE_INDEX_REBUILD_REFUSAL_CODES, ...viewCodes, TYPE_STATS_BUSY, NO_ROOM_CODE];
   assert.ok(ANSWER_VALUES.length >= 2, 'the answer values were not read');
 });
 

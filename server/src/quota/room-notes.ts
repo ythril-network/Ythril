@@ -22,9 +22,6 @@ export function collectRoomNotes<T>(run: (notes: () => Iterable<string>) => T): 
   return collecting.run(notes, () => run(() => notes.values()));
 }
 
-/** Does anybody collect? For a caller whose note would cost something. */
-export const collectingRoomNotes = (): boolean => collecting.getStore() !== undefined;
-
 /** Note `sentence` for the answer that is being made, in the place of an earlier one with this `key`. Without an answer it is nobody's. */
 export function noteRoom(key: string, sentence: string): void { collecting.getStore()?.set(key, sentence); }
 

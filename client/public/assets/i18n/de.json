@@ -552,7 +552,7 @@
   "brain.overview.openTabAriaLabel": "Tab öffnen",
   "brain.overview.storage": "Speicher",
   "brain.overview.storageUnlimited": "kein Limit",
-  "brain.overview.storageIncomplete": "teilweise nicht lesbar",
+  "storageDetail.incomplete": "teilweise nicht gemessen",
   "storageDetail.files": "Dateien",
   "storageDetail.records": "Datensätze",
   "storageDetail.uploads": "unfertige Uploads",

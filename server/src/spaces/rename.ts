@@ -44,6 +44,7 @@ import type { NetworkRefusalCode } from '../networks/refusal-codes.js';
 import { refusalText, isStoreSide } from '../brain/store-failure.js';
 import { SPACE_ACT_KINDS, isInstanceWide } from '../config/types-space-acts.js';
 import { SpaceNotWritableError, spaceWriteClosedAnswer, type SpaceWriteClosedCode } from './space-write-gate.js';
+import { invalidateUsageCache } from '../quota/quota.js';
 import { moveTree } from '../files/remove-tree.js';
 import { announceSpaceMetaStored } from './meta-stored-listeners.js';
 import { settleSearchIndexDropsOf, SpaceStillBeingRemoved, SPACE_STILL_BEING_REMOVED, SPACE_STILL_BEING_REMOVED_RETRY_AFTER_S } from './search-index-drops-in-flight.js';
@@ -388,6 +389,7 @@ export async function moveSpaceData(
   } catch (err) {
     stepFailed(`Could not move chunk uploads directory ${oldId} → ${newId}`, err, errors);
   }
+  invalidateUsageCache(); // the files stand under the new id: the next list of the spaces must not show it as empty
 
   // 4. The RDF import reports and import folders name their space inside: they follow it (lens L4), or a space created later under the old id would
   // read the old one's reports (subject addresses of its records). Its own step, so a failure keeps the marker and a resumed rename does the rest.

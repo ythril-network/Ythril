@@ -21,8 +21,9 @@
  *
  * ## What it does not count
  *
- * What the instance derives beside the record (rows of the RDF index, a job in a queue), and the names of an edge's two ends, with which its search text
- * begins. They are small, they are no reason to refuse, and the next measurement of the space sees them.
+ * What the instance derives beside the record (rows of the RDF index, a job in a queue), the names of an edge's two ends, with which its search text begins,
+ * and the tombstones of what goes, those of the links and edges that get a new id in a merge among them. They are small, they are no reason to refuse, and
+ * the next measurement of the space sees them.
  */
 import type { LabelReadings } from '@ythril-network/schema/internal';
 import { edgeIdFor } from '../brain/edge-id.js';
@@ -37,7 +38,7 @@ import { readStoredById } from '../db/read-by-id.js';
 import { spaceCollection, type SpacePart } from '../db/space-collection.js';
 import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
-import { DERIVED_LOCAL_FIELDS } from '../sync/local-only-fields.js';
+import { DERIVED_LOCAL_FIELDS, LOCAL_ONLY_FIELDS } from '../sync/local-only-fields.js';
 import { vectorBytes } from './derived-size.js';
 import type { Amount, Growth } from './room-ledger.js';
 
@@ -152,12 +153,19 @@ export function plansGrowth(spaceId: string, plans: readonly WritePlan[]): Growt
 /** A record as another member sent it, whole: where it is stored, and its type, which decides about its vector (none for a link). */
 export interface ArrivedRecord { readonly collection: SpacePart; readonly kind: RecordType | null; readonly doc: object }
 
-/** What records from another member bring. Each takes the place of the whole row that is stored under its id. */
+/**
+ * What records from another member bring. Each takes the place of the whole row that is stored under its id. What this instance adds to a row for itself (who
+ * delivered it, its position) no member sends, and it is added to every arrival: so it counts alike on both sides, and a record of the same length brings
+ * nothing. A full space would else hold back each of a member's updates.
+ */
 export function arrivalsGrowth(spaceId: string, records: readonly ArrivedRecord[]): Growth {
   return growthOf(spaceId, records.map(({ collection, kind, doc }): Row => {
-    const whole = (record: Fields): number => (kind === null ? operationBytes(record) : wholeRecord(spaceId, kind, record));
+    const whole = (record: Fields): number => {
+      const sent = Object.fromEntries(Object.entries(record).filter(([key]) => !LOCAL_ONLY_FIELDS.has(key)));
+      return STAMP_BYTES + (kind === null ? operationBytes(sent) : wholeRecord(spaceId, kind, sent));
+    };
     const arrived = doc as Fields, id = textAt(arrived, '_id');
-    return { collection, ids: id === undefined ? [] : [id], bytes: whole(arrived) + STAMP_BYTES, replaces: whole };
+    return { collection, ids: id === undefined ? [] : [id], bytes: whole(arrived), replaces: whole };
   }));
 }
 

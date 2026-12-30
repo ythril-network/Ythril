@@ -62,19 +62,20 @@ const SIZES_AT_ONCE = 8;
 export const measureStagedUploads = (spaceId: string): Promise<DirSize> => measureDirSize(stagedUploadsRoot(spaceId));
 
 /** What the store holds for the space and what accepted writes will still derive. It throws when the store does not answer. */
-export async function measureStoredPart(spaceId: string): Promise<Pick<SpaceFigure, 'records' | 'pending'>> {
+export async function measureStoredPart(spaceId: string): Promise<Pick<SpaceFigure, 'records' | 'pending' | 'incomplete'>> {
   const [sizes, pending] = await Promise.all([collectionSizes(spaceId), pendingBytes(spaceId)]);
-  return { records: sumOfSizes(sizes), pending };
+  const { bytes: records, incomplete } = sumOfSizes(sizes);
+  return { records, pending, incomplete };
 }
 
 export async function measureSpaceFigure(spaceId: string): Promise<SpaceFigure> {
-  const [files, uploads, { records, pending }] = await Promise.all([
+  const [files, uploads, { records, pending, incomplete }] = await Promise.all([
     measureDirSize(spaceRoot(spaceId)), measureStagedUploads(spaceId), measureStoredPart(spaceId),
   ]);
   return {
     files: files.bytes + uploads.bytes, uploads: uploads.bytes,
     brain: records + pending, records, pending,
-    incomplete: unreadPaths([...files.unreadable, ...uploads.unreadable]),
+    incomplete: [...unreadPaths([...files.unreadable, ...uploads.unreadable]), ...incomplete],
   };
 }
 
@@ -83,15 +84,20 @@ export interface CollectionSize { readonly collection: string; readonly size: un
 
 const wrongSizeSaid = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
 
-/** The sum of the sizes that can be right. One below zero, or no number, counts as none and is said: `validate` on that collection puts it right. */
-export function sumOfSizes(sizes: readonly CollectionSize[]): number {
-  let sum = 0;
+/**
+ * The sum of the sizes that can be right. One below zero, or no number, counts as none. That is said in the log, since `validate` on that collection puts it
+ * right, and as a reason beside the sum, which is only the least the space holds then.
+ */
+export function sumOfSizes(sizes: readonly CollectionSize[]): { bytes: number; incomplete: string[] } {
+  let bytes = 0;
+  const incomplete: string[] = [];
   for (const { collection, size } of sizes) {
-    if (typeof size === 'number' && Number.isFinite(size) && size >= 0) { sum += size; continue; }
+    if (typeof size === 'number' && Number.isFinite(size) && size >= 0) { bytes += size; continue; }
+    incomplete.push(`records: the database gave no usable size for ${peerText(collection)}`);
     wrongSizeSaid(collection, () => log.warn(`The database says that ${peerText(collection)} holds ${peerText(size)} bytes; it counts as empty for its space's `
       + 'storage limit until the validate command has run on it (a hard stop of the database can leave such a size)'));
   }
-  return sum;
+  return { bytes, incomplete };
 }
 
 async function collectionSizes(spaceId: string): Promise<CollectionSize[]> {
@@ -111,7 +117,7 @@ const WAITING: readonly MediaJobDoc['status'][] = ['pending', 'processing'];
 
 async function pendingBytes(spaceId: string): Promise<number> {
   const { dimensions } = getEmbeddingConfig();
-  const [lanes, texts] = await Promise.all([countEmbedJobsByLane(spaceId), waitingTexts(spaceId)]);
+  const [lanes, texts] = await Promise.all([countEmbedJobsByLane(spaceId, { maxTimeMS: SIZE_READ_MS }), waitingTexts(spaceId)]);
   const vectors = LANES_THAT_ADD.reduce((n, lane) => n + lanes[lane].pending + lanes[lane].processing, 0);
   return vectors * vectorBytes(dimensions) + textPartsBytes(texts.bytes, texts.parts, dimensions);
 }

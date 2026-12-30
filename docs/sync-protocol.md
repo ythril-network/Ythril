@@ -831,7 +831,7 @@ A member that has not applied a passed wipe yet is not sent the records that wip
 A page of records or a file that the receiver's storage limits have no room for (the space's `maxGiB`, or one of the instance's) is stored whole or not at all. The one arrival writer asks for a page once, after it is planned and before its first write, and the question counts only what the page adds: a record the receiver holds is replaced, so a page of known records always passes. Tombstones are never asked.
 
 - **Push.** The receiver answers `507` with `code: "storage_exceeded"` and `limit`, without its figures. The sender stops that family with its mark where it was, as it does for a family the receiver holds, and goes on with the other families, the files and the other spaces.
-- **Pull.** The puller stops the family the same way on its own side. The mark is the lowest of its seven transfers, so tombstones are read again from there every cycle and still make room.
+- **Pull.** The puller stops the family the same way on its own side. The mark is the lowest of its seven transfers, so tombstones are read again from there every cycle and still make room. A page is judged by the last measurement and starts the next one: what waited arrives one or two cycles after room was made.
 - **The outcome** is `held-for-room`: no success, and no failure of the member. The space is listed under `held` with the side that is full.
 - **A full re-read** of a space that waits for room does not keep its turn from the member's next space.
 - **The Merkle check** reports no divergence while something waits on either side: the peer says so with `heldForRoom` beside its root. What waits is kept in memory for a day at most; after a restart the next cycle finds it again.

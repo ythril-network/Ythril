@@ -149,6 +149,8 @@ const EXEMPT = {
     'brain/tombstones.ts:removeWithTombstones',
     // The same for a relink: one row it wrote itself, by its `_id`, and the position that row has in the relink's own transaction. A fork it re-minted counts.
     'brain/relink-references.ts:witnessOfRelinks', 'brain/relink-references.ts:relinkLanded',
+    // How many bytes a write takes the place of (Q-982): the rows under the ids that the write itself names.
+    'quota/record-growth.ts:replacedBytes',
   ]),
   // ── it names a computed collection that is never edges, or reads rows that no fork can be
   ...reasoned('its collection name is computed from a record kind that is not `edge` (an edge cannot be the endpoint of an edge or a link), or it reads rows no fork can be', [

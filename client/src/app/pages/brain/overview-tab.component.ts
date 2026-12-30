@@ -24,7 +24,7 @@ import { TranslocoPipe, TranslocoService } from '@jsverse/transloco';
 import { PhIconComponent } from '../../shared/ph-icon.component';
 import { StatusPillComponent, StatusVariant } from '../../shared/status-pill.component';
 import { SkeletonLinesComponent } from '../../shared/skeleton-lines.component';
-import { SpaceStorageDetailComponent } from '../../shared/space-storage-detail.component';
+import { SpaceStorageDetailComponent, isAtLeast } from '../../shared/space-storage-detail.component';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { InstantComponent } from '../../shared/instant.component';
 import { InstantPipe } from '../../core/date-format.service';
@@ -94,11 +94,6 @@ import { PluralText } from '../../core/plural-text.service';
     .store-row { display: flex; align-items: baseline; justify-content: space-between; font-size: 12.5px; }
     .store-row .cap { color: var(--text-secondary); }
     .store-row .num { font-family: var(--font-mono, monospace); font-variant-numeric: tabular-nums; color: var(--text-primary); }
-    /* A qualified figure, not an error state: the number is still the best available, and the icon is what
-       says it is a lower bound. Sits on its own line when the row runs out of width rather than pushing the
-       number out of view. */
-    .store-row .usage-floor { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px;
-      color: var(--warn, #b26a00); font-size: 11.5px; white-space: nowrap; cursor: help; }
     .bar { height: 7px; border-radius: 4px; background: var(--bg-elevated); margin-top: 7px; overflow: hidden; border: 1px solid var(--border-muted); }
     .bar > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
     .bar > span.warn { background: var(--warning); } .bar > span.err { background: var(--error); }
@@ -289,14 +284,6 @@ import { PluralText } from '../../core/plural-text.service';
                 <span class="num">{{ usageIsFloor() ? '≥ ' : '' }}{{ used() }} / {{ space().maxGiB }} GiB</span>
               } @else {
                 <span class="num">{{ usageIsFloor() ? '≥ ' : '' }}{{ used() }} GiB · {{ 'brain.overview.storageUnlimited' | transloco }}</span>
-              }
-              <!-- The figure is a floor, and saying which paths could not be read is what an operator acts on.
-                   A warning icon rather than a hidden number: the number is still the best available. -->
-              @if (usageIsFloor()) {
-                <span class="usage-floor" [title]="usageIncompleteReason()">
-                  <ph-icon name="warning" [size]="14"></ph-icon>
-                  {{ 'brain.overview.storageIncomplete' | transloco }}
-                </span>
               }
             </div>
             @if (usagePct(); as pct) {
@@ -698,16 +685,10 @@ export class OverviewTabComponent {
   used(): string { return (this.space().usageGiB ?? 0).toFixed(2); }
 
   /**
-   * True when the server said the usage figure is a FLOOR — a directory it could not read.
-   *
-   * Shown rather than hidden because the alternative is worse than a missing number: an unreadable space
-   * reported 0 GiB, which is what an empty space reports, so the bar sat at 0% while the quota was being
-   * approached. A figure qualified as "at least" is usable; one silently short is not.
+   * True when the server said the usage figure is a FLOOR: something it could not measure. Shown as "at least" rather than hidden: an unreadable space
+   * reported 0 GiB, which is what an empty space reports. The line beneath the bar says why (`app-space-storage-detail`).
    */
-  usageIsFloor = computed(() => (this.space().usageIncomplete?.length ?? 0) > 0);
-
-  /** What the server could not read, for the tooltip — the operator's actual next step. */
-  usageIncompleteReason = computed(() => this.space().usageIncomplete?.join('; ') ?? '');
+  usageIsFloor = computed(() => isAtLeast(this.space()));
 
   usagePct(): number | null {
     const sp = this.space();

@@ -5,11 +5,18 @@
  * the line names each part that takes room; a part that takes none is left out. From nine tenths of the limit on it says that saves will be refused, and
  * at the limit that they are. The server warns at the same share (`quota/room-level.ts`).
  *
+ * A figure that lacks a part (a folder that cannot be read, a database that did not answer) says so here, with the reasons; whoever shows the figure
+ * itself writes it as "at least" ({@link isAtLeast}). Without that a space nobody could measure looks like an empty one.
+ *
  * Usage:  <app-space-storage-detail [space]="space"/>
  */
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { TranslocoPipe } from '@jsverse/transloco';
 import type { Space } from '../core/api.types';
+import { PhIconComponent } from './ph-icon.component';
+
+/** Is the space's figure only the least it holds? */
+export const isAtLeast = (space: Space): boolean => (space.usageIncomplete?.length ?? 0) > 0;
 
 /** From which share of its limit on a space is called nearly full. */
 const NEARLY_FULL = 0.9;
@@ -28,14 +35,18 @@ function sizeText(gib: number): string {
   selector: 'app-space-storage-detail',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoPipe],
+  imports: [TranslocoPipe, PhIconComponent],
   styles: [`
+    .floor { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 11px; color: var(--warning); cursor: help; }
     .parts { display: flex; flex-wrap: wrap; gap: 0 10px; margin-top: 2px; font-size: 11px; color: var(--text-muted); }
     .part { white-space: nowrap; font-variant-numeric: tabular-nums; }
     .notice { margin-top: 4px; font-size: 12px; color: var(--warning); }
     .notice.full { color: var(--error); }
   `],
   template: `
+    @if (reasons(); as why) {
+      <div class="floor" [title]="why"><ph-icon name="warning" [size]="12"/>{{ 'storageDetail.incomplete' | transloco }}</div>
+    }
     @if (parts().length > 0) {
       <div class="parts">
         @for (part of parts(); track part.key) { <span class="part">{{ part.key | transloco }} {{ part.size }}</span> }
@@ -48,6 +59,9 @@ function sizeText(gib: number): string {
 })
 export class SpaceStorageDetailComponent {
   readonly space = input.required<Space>();
+
+  /** Why the figure lacks a part, in the server's words; empty when it is whole. */
+  protected readonly reasons = computed(() => this.space().usageIncomplete?.join('; ') ?? '');
 
   protected readonly parts = computed(() => {
     const { usageFilesGiB, usageRecordsGiB, usageUploadsGiB, usagePendingGiB } = this.space();

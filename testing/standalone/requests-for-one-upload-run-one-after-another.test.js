@@ -15,6 +15,9 @@
  *  - Few wait at a time, because each holds the bytes of its range in memory: whoever comes after them gets that answer at once.
  *  - Ranges that could not be removed keep their room until somebody has removed them, and a file keeps its own between its ranges and its place, where no
  *    measurement finds it.
+ *  - A range whose sender left while it waited is not stored: it would begin a new upload, whose room is promised for an hour to nobody.
+ *  - A limit that is set while an upload goes on is asked for the rest of it.
+ *  - Saves that find no room at one moment share the cleaning: none is refused for room that is being made.
  *
  * What the ranges of one upload do to its room in any order is held by `an-upload-is-promised-what-it-still-lacks-in-any-order`.
  *
@@ -180,5 +183,61 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
       } finally { await file.discard(); last.room.cancel(); }
       await save(2 * TOTAL);
     });
+  });
+
+  it('a range whose sender left while it waited is not stored', async () => {
+    const name = 'left.bin';
+    const last = await bothRanges(name);
+    let hasLeft = false;
+    const again = follow(up.chunks.storeChunk(S, name, SECOND, PART, TOTAL, { hasLeft: () => hasLeft }));
+    await meanwhile();
+    assert.equal(again.answer, undefined, 'it was to wait');
+    hasLeft = true;
+    assert.deepEqual(await putTogether(name, last), WHOLE);
+    await again.done;
+    assert.deepEqual(staged(name), [], 'it began an upload that nobody goes on with');
+  });
+
+  for (const { limit, had, title } of [
+    { limit: undefined, had: 'no limit', title: 'a limit that is set while an upload goes on is asked for the rest of it' },
+    { limit: 'of the instance', had: 'a limit of the instance alone', title: 'a limit of the space beside one of the instance is asked for the rest of an upload too' },
+  ]) {
+    it(title, async () => {
+      const space = `limited-late-${limit === undefined ? 'alone' : 'beside'}`;
+      up.addSpace(space);
+      if (limit) up.loader.mutateConfig((cfg) => { cfg.storage = { total: { hardLimitGiB: 1 } }; });
+      try {
+        await up.chunks.storeChunk(space, 'fits.bin', FIRST, 0, TOTAL);
+        await up.chunks.storeChunk(space, 'too-large.bin', FIRST, 0, TOTAL);
+        up.setLimit(space, 2 * TOTAL - 1);
+        await logLinesDuring(async () => {
+          await up.chunks.storeChunk(space, 'fits.bin', FIRST, 0, TOTAL);
+          await assert.rejects(up.chunks.storeChunk(space, 'too-large.bin', SECOND, PART, TOTAL), { name: 'QuotaError' }, `an upload that began with ${had} passed the limit`);
+          assert.deepEqual(filesBelow(up.folderOf(space, 'too-large.bin', TOTAL)), [], 'its ranges stay, and nothing can complete them');
+          // What the other one still lacks is promised to it: beside the whole of it there is room for one byte less than another file.
+          const save = (bytes) => up.room.withRoom(space, { files: bytes }, async () => {});
+          await assert.rejects(save(TOTAL), { name: 'QuotaError' }, 'the room of the upload that goes on was given to a save');
+          await save(TOTAL - 1);
+        });
+      } finally { if (limit) up.loader.mutateConfig((cfg) => { delete cfg.storage; }); }
+    });
+  }
+
+  it('saves that find no room at one moment both get what the cleaning frees', async () => {
+    const space = 'crowded', name = 'given-up.bin';
+    // Neither save has room beside the upload, and without it there is room for both.
+    const SAVE = TOTAL - PART / 2;
+    up.addSpace(space, 2 * SAVE);
+    await up.chunks.storeChunk(space, name, FIRST, 0, TOTAL);
+    ageUploads(up.stagingOf(space), 120 * MINUTE);
+    const folder = up.folderOf(space, name, TOTAL), real = fsp.rm;
+    // The removal takes a while: a save that does not wait for it has its answer by then.
+    fsp.rm = async (at, ...rest) => { if (String(at) === folder) await meanwhile(); return real.call(fsp, at, ...rest); };
+    try {
+      await logLinesDuring(async () => {
+        const answers = await Promise.allSettled([1, 2].map(() => up.room.withRoom(space, { files: SAVE }, meanwhile)));
+        assert.deepEqual(answers.map((answer) => answer.reason?.message ?? 'passed'), ['passed', 'passed']);
+      });
+    } finally { fsp.rm = real; }
   });
 });

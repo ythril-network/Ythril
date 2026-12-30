@@ -12,7 +12,8 @@
  *   it would bring is not even worked out when it is handed in as a function.
  *
  * - **A limit nobody hears of before it refuses.** Whoever asks here is told by the answer when little is left, and the log says it once
- *   (`quota/room-level.ts`). Both read the figure that is kept for the question, so neither measures.
+ *   (`quota/room-level.ts`). Both read the figure that is kept for the question. A pass may rest on an old one, but to be told that a space is nearly full
+ *   which was emptied since is wrong: so near a limit the figure is of at most {@link TOLD_NO_OLDER_MS}, and a save waits for a newer one.
  *
  * What is measured when, and how promises are counted, is `quota/room-ledger.ts`; what a space holds is `spaces/space-figure.ts`, and what a record
  * write brings is `quota/record-growth.ts`.
@@ -35,13 +36,21 @@ import { log, peerText } from '../util/log.js';
 import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { measureUsage, QuotaError } from './quota.js';
 import { RoomLedger, type Amount, type Growth, type LimitName, type RoomHold, type RoomLimit, type RoomShort } from './room-ledger.js';
-import { LimitWatch, shareOf } from './room-level.js';
-import { collectingRoomNotes, noteRoom } from './room-notes.js';
+import { LimitWatch, shareOf, toldFrom } from './room-level.js';
+import { noteRoom } from './room-notes.js';
 
 const GiB = 1024 ** 3;
+const MINUTE_MS = 60_000;
+/** The oldest figure by which a save or the log is told that little room is left. */
+const TOLD_NO_OLDER_MS = 5 * MINUTE_MS;
+/** The age from which a figure that is only read is measured again behind its reader. */
+const SHOWN_NO_OLDER_MS = 60 * MINUTE_MS;
 
-/** What a space holds. Of its files, how much are uploads that are not finished; of its records' part, what is stored and what is still to be computed. */
-export interface MeasuredSpace extends Amount { readonly uploads: number; readonly records: number; readonly pending: number }
+/**
+ * What a space holds. Of its files, how much are uploads that are not finished; of its records' part, what is stored and what is still to be computed.
+ * `incomplete`: why it holds more than that, empty when the figure is whole.
+ */
+export interface MeasuredSpace extends Amount { readonly uploads: number; readonly records: number; readonly pending: number; readonly incomplete: readonly string[] }
 
 /** What this module needs to know of a space and cannot import (see above). */
 export interface RoomSources {
@@ -64,7 +73,7 @@ const operations = new AsyncLocalStorage<readonly { readonly spaceId: string; op
  * deadline or be written into that request's log lines.
  */
 const outsideEveryRequest = AsyncLocalStorage.snapshot();
-/** A measurement is counted as background work from its start: some are waited for by nobody, and the shutdown closes the database after them. */
+/** A measurement, and what is done before one, is counted as background work from its start: some are waited for by nobody, and the shutdown closes the database after them. */
 const measured = <T>(of: string | null, measure: () => Promise<T>): Promise<T> => (
   trackInBackground('storage-measurement', of, outsideEveryRequest(measure)));
 
@@ -167,6 +176,12 @@ const boundsOf = (spaceId: string): readonly Bound[] => [boundOfSpace(spaceId), 
 /** Is there a limit that a write into the space could meet? For a caller that has to add up what it brings while it does something else. */
 export const isLimited = (spaceId: string): boolean => boundsOf(spaceId).length > 0;
 
+/**
+ * What a hold in the space counts in now. The answer has the same members as long as the same limits stand, however much they allow; one that was taken out
+ * and set again is another. For an operation that is not one call: its room was asked of the limits that stood at its first part.
+ */
+export const countedIn = (spaceId: string): readonly object[] => boundsOf(spaceId).map(bound => bound.of);
+
 /** What an operation brings, or how to work it out: a function is called only where there is a limit. */
 export type AskedGrowth = Growth | (() => Growth | Promise<Growth>);
 
@@ -177,13 +192,17 @@ export interface RoomOptions {
   readonly arriving?: boolean;
   /** It only moves here from another space: the instance holds it already, so the space's own limit alone is asked. */
   readonly fromAnotherSpace?: boolean;
+  /** It is only tried (a dry run): refused as the write would be, and else nothing is promised. Neither is counted, logged or told. */
+  readonly onlyTried?: boolean;
 }
 
 /**
  * Promise room for `growth` in `spaceId`, or throw the {@link QuotaError} of the limit that has none. For an operation that is not one call (an upload
  * from its first part to its last); everything else goes through {@link withRoom}, which cannot forget to give it back.
  */
-export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving, fromAnotherSpace = false }: RoomOptions = {}): Promise<RoomHold> {
+export async function holdRoom(
+  spaceId: string, growth: AskedGrowth, { arriving = false, fromAnotherSpace = false, onlyTried = false }: RoomOptions = {},
+): Promise<RoomHold> {
   const bounds = boundsOf(spaceId).filter(({ holder }) => holder !== null || !fromAnotherSpace);
   if (bounds.length === 0) return NOTHING_HELD;
   const { dropIdleUploads } = roomSources();
@@ -201,20 +220,25 @@ export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving,
     cancel: () => { for (const hold of holds) hold.cancel(); },
   };
   try {
-    for (const { of: { ledger, watch, refusal }, limits, holder } of bounds) {
-      // An upload's parts are files: they give no room to a limit on records alone.
-      const makeRoom = limits.some(l => l.name !== 'brain') ? () => dropIdleUploads(holder) : undefined;
-      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom });
+    for (const { of: { ledger, watch, refusal }, limits, soft, holder } of bounds) {
+      // An upload's parts are files: they give no room to a limit on records alone. What arrives may be answered before they are gone.
+      const makeRoom = limits.some(l => l.name !== 'brain') ? () => measured(holder, () => dropIdleUploads(holder)) : undefined;
+      const { held, short } = await ledger.ask(asked, limits, { arriving, makeRoom, near: toldFrom(limits, soft) });
       if (short) {
         const refused = refusal(short);
-        refusals[refused.area]++;
-        watch.log(limits, refused);
+        if (!onlyTried) {
+          refusals[refused.area]++;
+          watch.log(limits, refused);
+        }
         throw refused;
       }
       holds.push(held);
-      watch.log(limits);
     }
-    await noteUse(bounds, { files: asked.files ?? 0, brain: asked.brain ?? 0 });
+    if (onlyTried) {
+      all.cancel();
+      return NOTHING_HELD;
+    }
+    await sayUse(bounds, { files: asked.files ?? 0, brain: asked.brain ?? 0 }, !arriving);
   } catch (err) {
     all.cancel();
     throw err;
@@ -224,11 +248,17 @@ export async function holdRoom(spaceId: string, growth: AskedGrowth, { arriving,
 
 const EVERY_PART: Amount = { files: 1, brain: 1 };
 
-/** Tell the answer that is being made, if one is, of each limit in `bounds` on a part that `grew` which is nearly used up or, soft, passed. */
-async function noteUse(bounds: readonly Bound[], grew: Amount): Promise<void> {
-  if (!collectingRoomNotes() || (grew.files <= 0 && grew.brain <= 0)) return;
+/**
+ * A write passed `bounds` or will: tell the log what is new, and the answer that is being made, if one is, each limit on a part that `grew` which is
+ * nearly used up or, soft, passed. Nothing is told by a figure that is too old and cannot be renewed, or could be only by waiting where nobody may.
+ */
+async function sayUse(bounds: readonly Bound[], grew: Amount, mayWait = true): Promise<void> {
+  if (grew.files <= 0 && grew.brain <= 0) return;
   for (const { of: { ledger, watch }, limits, soft } of bounds) {
-    await ledger.known();
+    // All that was promised since is counted beside the figure, so one that says there is room is right however old it is.
+    const isNear = toldFrom(limits, soft).some(({ name, bytes }) => (ledger.used(name) ?? Number.POSITIVE_INFINITY) >= bytes);
+    if (isNear && !(mayWait ? await ledger.known(TOLD_NO_OLDER_MS) : ledger.isYoungerThan(TOLD_NO_OLDER_MS))) continue;
+    watch.log(limits);
     watch.note(limits, soft, grew);
   }
 }
@@ -236,9 +266,7 @@ async function noteUse(bounds: readonly Bound[], grew: Amount): Promise<void> {
 /** The space's own limit was set: tell the answer, and the log, when it leaves little room or none. */
 export async function noteLimitOfSpace(spaceId: string): Promise<void> {
   const bound = boundOfSpace(spaceId);
-  if (!bound) return;
-  await noteUse([bound], EVERY_PART);
-  bound.of.watch.log(bound.limits);
+  if (bound) await sayUse([bound], EVERY_PART);
 }
 
 /** The space's records are given an index of their own now, which is built after the answer: tell it, where there is a limit, that this takes room. */
@@ -256,11 +284,15 @@ export async function holdingOfSpace(spaceId: string): Promise<{ readonly figure
   return ledger.used('space') === undefined || !ledger.figure || !limits[0] ? undefined : { figure: ledger.figure, limit: limits[0].bytes };
 }
 
-/** The used share of each space's own limit, for every space that was written to or measured since the start. It measures nothing. */
+/**
+ * The used share of each space's own limit, for every space that was written to or measured since the start. It waits for nothing. A figure that is older
+ * than {@link SHOWN_NO_OLDER_MS} is measured again behind it: nobody else does it for a space that is only deleted from.
+ */
 export function usedShares(): ReadonlyMap<string, number> {
   const shares = new Map<string, number>();
   for (const [spaceId, { ledger }] of spaces) {
     const [limit] = limitsOfSpace(spaceId);
+    if (limit) ledger.renewOlderThan(SHOWN_NO_OLDER_MS);
     const used = ledger.used('space');
     if (limit && used !== undefined) shares.set(spaceId, shareOf(used, limit.bytes));
   }
@@ -294,7 +326,7 @@ export async function withRoom<T>(spaceId: string, growth: AskedGrowth, run: () 
 /** Run the last step of an operation whose room was held with {@link holdRoom}, which takes the hold as its proof. It does not end the hold. */
 export async function withHeldRoom<T>(spaceId: string, _held: RoomHold, run: () => Promise<T>): Promise<T> {
   // Its answer is another one than the one its room was asked in.
-  await noteUse(boundsOf(spaceId), EVERY_PART);
+  await sayUse(boundsOf(spaceId), EVERY_PART);
   return inOperation(spaceId, run);
 }
 

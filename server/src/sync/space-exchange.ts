@@ -375,7 +375,10 @@ async function exchangeSpaceWithMember(
         pullEnded = legEnded(pc) && turn.mayContinue();
       }
       // A drifted file row is behind the watermark the ordinary pull starts from; a merkle divergence owes it a re-read.
-      if (turn.mayContinue() && !isShuttingDown()) await rereadFileMeta({ member, spaceId, remoteSpaceId, networkId: net.id, requestInit: batchFetchOpts, turn });
+      if (turn.mayContinue() && !isShuttingDown()) {
+        const { waitsForRoom } = await rereadFileMeta({ member, spaceId, remoteSpaceId, networkId: net.id, requestInit: batchFetchOpts, turn });
+        if (waitsForRoom && !out.noRoom.here.includes('filemeta')) out.noRoom.here.push('filemeta');
+      }
     }
     leg = 'push';
     if (shouldPush && turn.mayContinue()) {

@@ -19,11 +19,15 @@ import type { TransferOutcome } from './watermark.js';
 
 /** Which side has no room: this instance, or the member. */
 export type RoomSide = 'here' | 'there';
+/** Who began the transfer: the side that takes it asked for it, or the other one sent it. */
+export type RoomDoor = 'pull' | 'push';
 
 export interface RoomTransfer {
   readonly spaceId: string;
   readonly memberId: string;
   readonly side: RoomSide;
+  /** What is fetched from a member and what the member sends are two transfers: one small page that was sent fits where the page that was asked for did not. */
+  readonly door: RoomDoor;
   /** A family of records, or the bytes of files. */
   readonly what: PayloadKey | 'bytes';
   /** Of one file, where one was refused by itself ({@link notePushedFile}). */
@@ -38,7 +42,8 @@ const MAX_SPACES = 1_000;
 
 const waiting = new LruMap<string, Map<string, Waiting>>(MAX_SPACES);
 
-const keyOf = ({ side, what, memberId }: RoomTransfer): string => `${side} ${what} ${memberId}`;
+/** No network is in it: two that carry the space with one member move the same rows, so what waits in the one waits in the other. */
+const keyOf = ({ side, door, what, memberId }: RoomTransfer): string => `${side} ${door} ${what} ${memberId}`;
 
 /** The last word of one transfer: does what it brings wait for room? */
 export function noteRoom(transfer: RoomTransfer, waits: boolean, now = Date.now()): void {
@@ -53,7 +58,7 @@ export function noteRoom(transfer: RoomTransfer, waits: boolean, now = Date.now(
  * the member offers its smaller ones meanwhile (`sync/files-without-room.ts`).
  */
 export function notePushedFile(spaceId: string, memberId: string, size: number, refused: boolean): void {
-  const transfer: RoomTransfer = { spaceId, memberId, side: 'here', what: 'bytes', size };
+  const transfer: RoomTransfer = { spaceId, memberId, side: 'here', door: 'push', what: 'bytes', size };
   if (refused || size >= (waiting.peek(spaceId)?.get(keyOf(transfer))?.size ?? 0)) noteRoom(transfer, refused);
 }
 

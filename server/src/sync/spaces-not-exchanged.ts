@@ -1,6 +1,6 @@
 /**
- * The spaces a sync did not exchange and why, one entry per space across every member and network it covered: the `held` and `declined` lists of a
- * history row, of the cycle's webhook and of every waited answer.
+ * The spaces a sync did not exchange and why, across every member and network it covered: the `held` and `declined` lists of a history row, of the
+ * cycle's webhook and of every waited answer. One entry for each space, and for each reason it is held for.
  *
  * ## What it prevents
  *
@@ -22,13 +22,18 @@ export function notExchangedWith(memberId: string, exchange: Partial<Pick<Member
   };
 }
 
-/** Fold the lists of several members or networks into one entry per space. A held space keeps the first reason met; a decline keeps each member's. */
+/**
+ * Fold the lists of several members or networks. A held space has one entry per reason, with every member and family it holds for: a space can wait on
+ * both sides, and whoever reads only that there is no room at the member looks for the fault there. A declined one has one entry, with each member's reason.
+ */
 export function mergeNotExchanged(parts: readonly SpacesNotExchanged[]): SpacesNotExchanged {
   const held = new Map<string, SyncHeldSpace>(), declined = new Map<string, SyncDeclinedSpace>();
   for (const part of parts) {
     for (const h of part.held ?? []) {
-      const entry = held.get(h.spaceId);
-      held.set(h.spaceId, entry ? { ...entry, members: union(entry.members, h.members) } : h);
+      const key = `${h.spaceId} ${h.reason}`;
+      const entry = held.get(key);
+      const families = union(entry?.families ?? [], h.families ?? []);
+      held.set(key, { ...h, members: union(entry?.members ?? [], h.members), ...(families.length > 0 ? { families } : {}) });
     }
     for (const d of part.declined ?? []) {
       const entry = declined.get(d.spaceId);

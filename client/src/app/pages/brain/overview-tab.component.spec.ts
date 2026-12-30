@@ -76,6 +76,14 @@ describe('OverviewTabComponent', () => {
     expect(store).toContain('storageDetail.full');
   });
 
+  it('a storage figure that lacks a part is marked as "at least", and says so once', () => {
+    const { fixture } = setup({ stats: STATS, space: space({ maxGiB: 10, usageGiB: 5, usageIncomplete: ['records: not measured'] }) });
+    fixture.detectChanges();
+    const store = (fixture.nativeElement as HTMLElement).querySelector('.store')?.textContent ?? '';
+    expect(store).toMatch(/≥ 5(\.0+)? \/ 10 GiB/);
+    expect(store.match(/storageDetail\.incomplete|storageIncomplete/g)).toEqual(['storageDetail.incomplete']);
+  });
+
   it('maps indexStatus to a pill variant (missing → off/none)', () => {
     expect(setup({ space: space({ indexStatus: 'ready' }) }).c.indexVariant()).toBe('ok');
     expect(setup({ space: space({ indexStatus: 'building' }) }).c.indexVariant()).toBe('warn');

@@ -172,7 +172,7 @@ export async function acceptArrivingPage(spaceId: string, page: ArrivingPage, op
 function notePushedPage(spaceId: string, page: ArrivingPage, { door, deliveredBy }: AcceptOptions, waits: boolean, why?: QuotaError): void {
   if (door !== 'push' || deliveredBy === undefined) return;
   const sent = REPLICATED_FAMILIES.map(f => f.payloadKey).filter(key => (page[key]?.length ?? 0) > 0);
-  for (const what of sent) noteRoom({ spaceId, memberId: deliveredBy, side: 'here', what }, waits);
+  for (const what of sent) noteRoom({ spaceId, memberId: deliveredBy, side: 'here', door: 'push', what }, waits);
   if (why) {
     saidNoRoom(`${spaceId}\u0000${deliveredBy}`, () => log.warn(`sync push from ${peerText(deliveredBy)}: space '${peerText(spaceId)}': ${peerList(sent, ', ')} not taken `
       + `because of a storage limit; the member offers them again. ${peerText(why.message)}`));

@@ -135,7 +135,8 @@ export function recordFileMetaMerkleComparison(member: NetworkMember, spaceId: s
 
 /**
  * Re-read `member`'s file rows for `spaceId` when its mark says a read is owed. Called once per member and space from the
- * pull step, after the ordinary pull. Never throws, and never moves `lastPosReceived`.
+ * pull step, after the ordinary pull. Never throws, and never moves `lastPosReceived`. Answers whether it stopped because this side has no room for them:
+ * it stays owed then, and the caller lists the file rows with what else waits.
  */
 export async function rereadFileMeta(o: {
   member: NetworkMember;
@@ -145,10 +146,10 @@ export async function rereadFileMeta(o: {
   requestInit: () => RequestInit;
   /** The space's turn with this member: the re-read's fetches take its signal and a refusal goes to it (design v5 X5). */
   turn?: ExchangeTurn;
-}): Promise<void> {
+}): Promise<{ waitsForRoom: boolean }> {
   const { member, spaceId, remoteSpaceId, networkId, requestInit, turn } = o;
   const start = fileMetaRereadStart(readMemberSpaceMark(networkId, member.instanceId, spaceId, 'fileMetaRereadAt'));
-  if (start === null) return;
+  if (start === null) return { waitsForRoom: false };
   try {
     // Its own linkage check: a file row is a target, so what it lands is checked like any other pull, never skipped.
     const linkage = new LinkageCheck(spaceId, member.instanceId);
@@ -165,8 +166,10 @@ export async function rereadFileMeta(o: {
       log.info(`Re-read of the file rows of peer ${peerText(member.label ?? member.instanceId)} for space '${peerText(spaceId)}' `
         + `finished: ${res.count} row(s) read, ${res.converged} converged on their author's timestamp.`);
     }
+    return { waitsForRoom: res.stoppedBy === 'room' };
   } catch (err) {
     // The space's failure: said once per window, and the re-read stays owed. Never thrown — a repair must not fail the cycle.
     reportSpaceFailure(STEP, spaceId, err, { when: 'next cycle' });
+    return { waitsForRoom: false };
   }
 }
