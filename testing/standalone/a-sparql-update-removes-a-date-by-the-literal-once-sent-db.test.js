@@ -9,7 +9,9 @@
  * - `DELETE DATA` with the literal once sent removes the date, and with another moment it removes nothing;
  * - `INSERT DATA` of the moment that is stored, in another spelling, is no change: the entry keeps its version;
  * - `INSERT DATA` of a clear date stores the standard form; an unclear one refuses the whole Update as `date-not-clear`, naming the statement;
- * - an unclear date that is stored already is removed by its own text, and an Update of another field leaves it alone.
+ * - an unclear date that is stored already is removed by its own text, and an Update of another field leaves it alone;
+ * - the parts of one Update (`;`) see one date in every spelling: what one part removed is gone for the next, and a removal taken back by another
+ *   spelling of the same moment removes nothing.
  *
  * Every door of the Update is asked.
  *
@@ -28,6 +30,7 @@ const SPACE = 'sparqldates';
 const ENTRY = `<${baseOf(SPACE)}chrono/meeting>`;
 const LABEL = '<http://www.w3.org/2000/01/rdf-schema#label>';
 const START = 'http://schema.org/startDate', END = 'http://schema.org/endDate';
+const REPEAT = 'https://w3id.org/ythril/ns#recurrence';
 const typed = (value, type) => `"${value}"^^<http://www.w3.org/2001/XMLSchema#${type}>`;
 const says = (predicate, literal) => `DATA { ${ENTRY} <${predicate}> ${literal} }`;
 
@@ -125,6 +128,32 @@ describe('the dates of a SPARQL Update', { skip, timeout: 240_000 }, () => {
         const removed = await update(`DELETE ${says(END, '"03/04/2026"')}`);
         assert.equal(removed.status, 200, removed.said);
         assert.equal((await entry()).endsAt, undefined, removed.said);
+      });
+
+      it('a part sees what an earlier one removed or inserted by another spelling', async () => {
+        const next = typed('2027-01-31', 'date');
+        const exchanged = await update(`DELETE ${says(END, '"31.12.2026"')} ; INSERT { ${ENTRY} <${END}> ${next} } WHERE { FILTER NOT EXISTS { ${ENTRY} <${END}> ?any } }`);
+        assert.equal(exchanged.status, 200, exchanged.said);
+        assert.equal((await entry()).endsAt, '2027-01-31', exchanged.said);
+        await store(STORED);
+        const gone = await update(`INSERT ${says(END, '"31.12.2026"')} ; DELETE ${says(END, '"31 grudnia 2026"')}`);
+        assert.equal(gone.status, 200, gone.said);
+        assert.equal((await entry()).endsAt, undefined, gone.said);
+      });
+
+      it('a repeat whose end is stated again is not removed with the rest of it', async () => {
+        const recurrence = { freq: 'weekly', interval: 1, until: '2027-01-31' };
+        await store({ ...STORED, recurrence });
+        const answer = await update(`DELETE { ${ENTRY} ?p ?o } WHERE { ${ENTRY} ?p ?o FILTER(STRSTARTS(STR(?p), "${REPEAT}")) } ; INSERT ${says(`${REPEAT}Until`, '"31.01.2027"')}`);
+        assert.equal(answer.code, 'sparql_update_refused', answer.said);
+        assert.deepEqual((await entry()).recurrence, recurrence, answer.said);
+      });
+
+      it('two starts are refused, also where one of them is the stored moment in another spelling', async () => {
+        const answer = await update(`DELETE ${says(START, START_ONCE_SENT[0])} ; INSERT DATA { ${ENTRY} <${START}> ${START_ONCE_SENT[1]} , "24.12.2027" }`);
+        assert.equal(answer.code, 'sparql_update_refused', answer.said);
+        assert.ok(answer.text.includes('several-values'), answer.said);
+        assert.deepEqual(datesOf(await entry()), STORED, answer.said);
       });
     });
   }

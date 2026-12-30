@@ -15,6 +15,9 @@
  *    space's own graph named the same ways runs (the control).
  * 5. **The query door is unchanged.** A query text that is an update is still `400 sparql_update_not_here`, and an update's algebra handed to
  *    the query runner (`runSparql`) is refused by its read-only context and writes nothing into its source.
+ * 6. **One date is one statement.** A date of a chrono entry enters the change set as the literal of its standard form, so every part finds a
+ *    date an earlier part inserted or removed, however each spelled it (Q-631). A date with no clear meaning, and the same predicate on
+ *    another kind of record, stay as sent.
  *
  * ## Seen red
  *
@@ -47,7 +50,14 @@ const sourceStore = () => new Store(['a', 'b', 'c'].map(n => quad(namedNode(e(n)
 const line = (q) => [q.subject, q.predicate, q.object, q.graph].map(t => (t.termType === 'Literal' ? `"${t.value}"` : `<${t.value}>`)).join(' ');
 const lines = (qs) => qs.map(line).sort();
 
-let engine, evalMod, storeMod;
+const ENTRY = `${G}chrono/meeting`;
+const START = 'http://schema.org/startDate';
+const END = 'http://schema.org/endDate';
+const day = (text) => literal(text, namedNode('http://www.w3.org/2001/XMLSchema#date'));
+/** A source with one chrono entry of this end, in the space's graph. */
+const entryStore = (end) => new Store([quad(namedNode(ENTRY), namedNode(END), end, namedNode(G))]);
+
+let engine, evalMod, storeMod, datesMod, namesMod;
 const deadline = () => Date.now() + 20_000;
 
 /** Check `text` as an Update of the space G and evaluate it over `store`; the refusal, or the change set. */
@@ -74,6 +84,8 @@ describe('a SPARQL Update is evaluated into a bounded change set', () => {
     engine = await loadDistModule('../../server/dist/rdf/sparql-engine.js', import.meta.url);
     evalMod = await loadDistModule('../../server/dist/rdf/sparql-update-eval.js', import.meta.url);
     storeMod = await loadDistModule('../../server/dist/rdf/change-set-store.js', import.meta.url);
+    datesMod = await loadDistModule('../../server/dist/rdf/sparql-update-dates.js', import.meta.url);
+    namesMod = await loadDistModule('../../server/dist/rdf/term-reverse.js', import.meta.url);
   });
 
   it('INSERT DATA and DELETE DATA give their statements as inserted and removed, in the space\'s graph, and the source is not written', async () => {
@@ -114,6 +126,55 @@ describe('a SPARQL Update is evaluated into a bounded change set', () => {
     assert.deepEqual(lines(got.removed), [`<${e('a')}> <${LABEL}> "Name a" <${G}>`]);
     assert.deepEqual(lines(got.inserted), [`<${e('b')}> <${TAG}> "still" <${G}>`, `<${e('c')}> <${TAG}> "still" <${G}>`],
       'the second part read a statement the first part deleted, or the last part\'s delete left its own insert standing');
+  });
+
+  describe('a date of a chrono entry is one statement in every part, however each spells it', () => {
+    /** The objects of a change set's dates of the entry, removed and inserted, over an entry that ends at `stored`. */
+    async function datesOf(parts, stored = day('2026-12-31')) {
+      const { dateInStandardForm } = needModule(datesMod, ['dateInStandardForm'], 'one date is one statement');
+      const { addressNames } = needModule(namesMod, ['addressNames'], 'the addresses of the space');
+      const asHeld = dateInStandardForm(addressNames({ rdf: { enabled: true, base: G } }));
+      const got = must(await update(parts.join(' ;\n'), entryStore(stored), { asHeld }));
+      const said = (qs) => qs.map(q => `${q.predicate.value.split(/[/#]/).pop()} ${q.object.value}`).sort();
+      return { removed: said(got.removed), inserted: said(got.inserted) };
+    }
+    const END_IF_NONE = `INSERT { <${ENTRY}> <${END}> "2027-01-31"^^<http://www.w3.org/2001/XMLSchema#date> } WHERE { FILTER NOT EXISTS { <${ENTRY}> <${END}> ?any } }`;
+
+    it('a later part no longer sees the date an earlier one removed by another spelling', async () => {
+      const got = await datesOf([`DELETE DATA { <${ENTRY}> <${END}> "31.12.2026" }`, END_IF_NONE]);
+      assert.deepEqual(got, { removed: ['endDate 2026-12-31'], inserted: ['endDate 2027-01-31'] });
+    });
+
+    it('a date that is stored in another clear form is gone for a later part too', async () => {
+      const got = await datesOf([`DELETE { <${ENTRY}> <${END}> ?end } WHERE { <${ENTRY}> <${END}> ?end }`, END_IF_NONE], literal('31.12.2026'));
+      assert.deepEqual(got, { removed: ['endDate 2026-12-31'], inserted: ['endDate 2027-01-31'] });
+    });
+
+    it('an insert is taken back by another spelling of its day', async () => {
+      const got = await datesOf([`INSERT DATA { <${ENTRY}> <${END}> "31.12.2026" }`, `DELETE DATA { <${ENTRY}> <${END}> "31 grudnia 2026" }`]);
+      assert.deepEqual(got, { removed: ['endDate 2026-12-31'], inserted: [] });
+    });
+
+    it('a removal is taken back by another spelling of its moment', async () => {
+      const got = await datesOf([
+        `DELETE DATA { <${ENTRY}> <${START}> "2026-12-24T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTimeStamp> }`,
+        `INSERT DATA { <${ENTRY}> <${START}> "2026-12-24T10:00+01:00" }`,
+      ]);
+      assert.deepEqual(got, { removed: [], inserted: ['startDate 2026-12-24T09:00:00.000Z'] });
+    });
+
+    it('a WHERE finds a date an earlier part inserted by its standard form', async () => {
+      const got = await datesOf([
+        `INSERT DATA { <${ENTRY}> <${START}> "24.12.2026" }`,
+        `INSERT { ?entry <${TAG}> "found" } WHERE { ?entry <${START}> "2026-12-24"^^<http://www.w3.org/2001/XMLSchema#date> }`,
+      ]);
+      assert.deepEqual(got, { removed: [], inserted: ['startDate 2026-12-24', 'tag found'] });
+    });
+
+    it('an unclear date, and the same predicate on another kind of record, stay as sent', async () => {
+      const got = await datesOf([`INSERT DATA { <${ENTRY}> <${START}> "03/04/2026" . <${e('a')}> <${END}> "24.12.2026" }`]);
+      assert.deepEqual(got, { removed: [], inserted: ['endDate 24.12.2026', 'startDate 03/04/2026'] });
+    });
   });
 
   it('a cross-product INSERT stops at the quad cap with 413 sparql_too_many_changes', async () => {
