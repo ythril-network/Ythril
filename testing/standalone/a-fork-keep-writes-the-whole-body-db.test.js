@@ -29,7 +29,8 @@
  *
  * An arriving copy that wins a tie replaces a record at the SAME version, so the version alone does not say that the record is still the one whose content
  * the resolve read. Written over by its version, the new content would be stored nowhere, and the audit entry would name the old one as given up. The keep
- * is refused then, and whoever asked lists again. The write is parked, so the order is the race's own, without a wait.
+ * is refused then, and whoever asked lists again. The write is parked, so the order is the race's own, without a wait. The content is compared as it
+ * stands, and never read as a query: a property may have a name that begins with a dollar sign.
  *
  * Run: node --test testing/standalone/a-fork-keep-writes-the-whole-body-db.test.js  (requires a prior server build and the test MongoDB)
  */
@@ -165,6 +166,16 @@ describe('a fork keep writes the whole body', { skip }, () => {
     });
 
     for (const keep of ['fork', 'parent']) {
+      it(`${kind}: keep '${keep}' works for a parent with a property whose name begins with a dollar sign`, async () => {
+        const parent = k.row(S, 'p-dollar', 5, { properties: { $price: 5 } });
+        await door.coll(S, k.family).insertOne(parent);
+        const fork = await seedFork(door, S, kind, parent._id, 5, { ...identityOf(parent), ...k.alt });
+        const r = await doors.resolve.MCP(kind, fork._id, keep);
+        assert.ok(r.ok, `${kind}: resolve refused: ${r.sentence}`);
+        const stored = await door.coll(S, k.family).findOne({ _id: parent._id });
+        assert.equal(leaf.authoredContentHash(k.family, stored).hash, leaf.authoredContentHash(k.family, keep === 'fork' ? fork : parent).hash);
+      });
+
       it(`${kind}: keep '${keep}' is refused when the parent's content was replaced at the same version meanwhile, and nothing is lost`, async () => {
         const rows = door.coll(S, k.family);
         const parent = k.row(S, 'p-replaced', 5, {});
