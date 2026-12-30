@@ -297,7 +297,7 @@ export function createApp() {
 
   // ── What a save says of the room that is left ────────────────────────────
   // Above every API route: each write that asks for room notes what is left, and this puts it on the answer.
-  app.use('/api', sayRoomLeft);
+  app.use(sayRoomLeft);
 
   /**
    * Setup (first-run only) — JSON API, and NOTHING at `/setup`.
