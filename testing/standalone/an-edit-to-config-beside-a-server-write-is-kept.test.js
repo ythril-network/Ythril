@@ -14,7 +14,9 @@
  * 2. a background flush whose temp file was written before the edit landed;
  * 3. a change the watcher saw while a write of ours was in flight, which it skips: it must be judged again once that write lands;
  * 4. the gap between the watcher claiming a foreign version and its reload running;
- * 5. a foreign file that does not parse: the server's copy is written, and theirs is kept aside and named in the log.
+ * 5. a foreign file that does not parse: the server's copy is written, and theirs is kept aside and named in the log;
+ * 6. an edit that lands after a watched reload read the file, while the rest of that reload is still at work;
+ * 7. an edit that a reload took in while a background flush was writing a copy from before it.
  *
  * The watcher's poll is captured (`fs.watchFile` stubbed), so a case delivers a poll when it means one and waits on no timer.
  *
@@ -48,6 +50,8 @@ let loader;
 let listener;
 let reloads = 0;
 let reloadGate = null;
+/** What happens once in a watched reload after it read the file: the server's own reload still initialises spaces then. */
+let afterRead = null;
 const realWatchFile = fs.watchFile;
 const realUnwatchFile = fs.unwatchFile;
 
@@ -92,6 +96,9 @@ before(async () => {
     if (reloadGate) await reloadGate;
     reloads++;
     loader.reloadConfig();
+    const step = afterRead;
+    afterRead = null;
+    step?.();
   }, 50);
   assert.equal(typeof listener, 'function', 'the watcher registered no poll listener');
 });
@@ -109,6 +116,7 @@ beforeEach(async () => {
   loader.reloadConfig();
   reloads = 0;
   reloadGate = null;
+  afterRead = null;
 });
 
 describe('an edit to config.json beside a server write', () => {
@@ -183,6 +191,50 @@ describe('an edit to config.json beside a server write', () => {
     assert.equal(disk.spaces[0].label, 'Claimed Not Yet Reloaded', 'a save before the watcher\'s reload ran erased the edit the watcher had claimed');
     assert.equal(loader.getConfig().spaces[0].label, 'Claimed Not Yet Reloaded');
     assert.equal(loader.getConfig().instanceLabel, 'in the gap');
+  });
+
+  it('a background flush whose copy is older than a reload writes a new copy: the edit that the reload took in stays, and so does the change it flushes', async () => {
+    const hold = holdFlushWrite();
+    try {
+      loader.saveConfigSoon(loader.getConfig());
+      assert.ok(await hold.reached(), 'the flush never wrote its temp file');
+      editByHand(c => { c.spaces[0].label = 'Taken In By A Reload'; });
+      loader.reloadConfig();
+      loader.getConfig().instanceLabel = 'still to be flushed';
+      hold.release();
+      await backgroundSettled({ kind: 'config-flush' }, { what: 'the flush that a reload overtook', timeout: 5000 });
+    } finally {
+      hold.restore();
+    }
+    const disk = readDisk();
+    assert.equal(disk.spaces[0].label, 'Taken In By A Reload', 'the flush put a copy from before the reload over the edit that the reload had taken in');
+    assert.equal(disk.instanceLabel, 'still to be flushed', 'the flush dropped the change it was asked to write');
+  });
+
+  /** Two edits, the second one after the reload of the first has read the file and before that reload has ended. */
+  async function editTwiceInOneReload() {
+    afterRead = () => editByHand(c => { c.spaces[0].label = 'Edited During The Reload'; });
+    editByHand(c => { c.spaces[0].label = 'First Edit'; });
+    await poll();
+    assert.equal(loader.getConfig().spaces[0].label, 'First Edit', 'fixture: the first reload read the second edit');
+    assert.equal(readDisk().spaces[0].label, 'Edited During The Reload', 'fixture: the second edit is not on disk');
+  }
+
+  it('an edit that lands while a reload is still at work is reloaded by the next poll', async () => {
+    await editTwiceInOneReload();
+    await poll();
+    assert.equal(loader.getConfig().spaces[0].label, 'Edited During The Reload',
+      'the end of the reload recorded a file that it had not read, so the watcher takes the edit for the server\'s own');
+    assert.equal(reloads, 2);
+  });
+
+  it('an edit that lands while a reload is still at work is kept by a save that comes before the next poll', async () => {
+    await editTwiceInOneReload();
+    const held = loader.getConfig();
+    held.instanceLabel = 'right after the reload';
+    loader.saveConfig(held);
+    assert.equal(readDisk().spaces[0].label, 'Edited During The Reload', 'the save erased an edit that no reload had read');
+    assert.equal(readDisk().instanceLabel, 'right after the reload', 'the server\'s own change is not on disk');
   });
 
   it('a background flush is held from the moment it is asked for: a wait made right away finds it, and the flush has landed once the wait ends', async () => {

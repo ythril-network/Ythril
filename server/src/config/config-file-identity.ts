@@ -61,6 +61,11 @@ export interface ConfigFileIdentity {
   /** The signature last read, written or claimed; `null` until there is one. */
   lastKnown(): ConfigFileSignature | null;
   /**
+   * Rises each time a text of the file is recorded, read or written. A snapshot of the memory taken at a lower number is stale: `replace`
+   * would merge nothing into it, because the file is known, and the edit that was read since would be erased.
+   */
+  textsRecorded(): number;
+  /**
    * Remember the version just produced or read, so our own writes don't look foreign. `text` is its decoded content, the base of the next
    * merge; `signature` the stat taken before a read (a stat taken after it could name a newer write than the text holds).
    */
@@ -85,6 +90,7 @@ export function configFileIdentity(file: string, codec: StateFileCodec, stat: ()
   // Kept as text and parsed only when a merge needs it, so an ordinary save pays nothing for it.
   let lastKnownText: string | null = null;
   let claimedUnread = false;
+  let textsRecorded = 0;
   /** The file as another hand left it, parsed, and its raw bytes; `theirs` is undefined when it does not parse or decode. */
   const readTheirs = (): { raw?: string; theirs?: unknown } => {
     let raw: string | undefined;
@@ -97,9 +103,11 @@ export function configFileIdentity(file: string, codec: StateFileCodec, stat: ()
   };
   return {
     lastKnown: () => lastKnown,
+    textsRecorded: () => textsRecorded,
     record(text, signature = stat()) {
       if (signature) lastKnown = signature;
       if (text !== undefined) {
+        textsRecorded++;
         lastKnownText = text;
         claimedUnread = false;
       }

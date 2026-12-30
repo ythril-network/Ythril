@@ -677,8 +677,9 @@ export function getConfig(): Config {
 // A monotonic generation counter lets the two paths coexist without a torn or
 // stale write: every in-memory mutation bumps `_writeGeneration`; the async
 // flush records the generation it commits, and a synchronous durable write that
-// lands a newer generation mid-flush causes the async flush to discard its
-// now-stale snapshot instead of clobbering the fresher on-disk copy.
+// lands a newer generation mid-flush, or a reload, causes the async flush to drop
+// its now-stale snapshot and take a new one instead of clobbering the fresher
+// on-disk copy.
 
 let _writeGeneration = 0;   // bumped on every in-memory config mutation via save*
 let _flushedGeneration = 0; // highest generation already durably on disk
@@ -848,8 +849,8 @@ export function startConfigWatcher(
     // in this turn, as the reload door's are, and held as `config-reload` background work as theirs are.
     const reload = _reloadLock.run(RELOAD_KEY, async () => {
       try {
+        // Not recorded here: `reloadConfig` recorded the version it read. An edit that landed after that read is judged by the next poll.
         await onExternalChange();
-        configFile.record();
         onReloadOutcome?.(true);
       } catch (err) {
         /*
@@ -902,11 +903,13 @@ export function saveConfigSoon(config: Config): void {
   }));
 }
 
-/** Atomically write the current in-memory config, unless a newer durable write
- *  has already superseded the snapshot we captured. Uses a distinct temp file so
- *  it never collides with saveConfig()'s synchronous write. */
+/** Atomically write the current in-memory config. A snapshot that a newer durable
+ *  write or a reload overtook is dropped, and what is still unsaved is written from
+ *  a new one. Uses a distinct temp file so it never collides with saveConfig()'s
+ *  synchronous write. */
 async function writeConfigAsync(): Promise<void> {
   const gen = _writeGeneration;
+  const textsRecorded = configFile.textsRecorded();
   const config = _config;
   if (!config || gen <= _flushedGeneration) return; // nothing new to persist
   applyConfigOverlays(config, 'save');   // the snapshot carries what the overlays hold now, not what they held when the flush was asked for
@@ -918,9 +921,10 @@ async function writeConfigAsync(): Promise<void> {
   // From here to the end is ONE synchronous step (Q-638). A synchronous durable write may have landed a newer generation while the
   // snapshot was being written; if so it is stale and is discarded. The check and the rename must not be split by an await: a
   // durable save landing between them was overwritten on disk by this older snapshot, and the next reload took it back into memory.
-  if (_flushedGeneration >= gen) {
+  // A reload makes the snapshot stale as well (`textsRecorded`).
+  if (_flushedGeneration >= gen || configFile.textsRecorded() !== textsRecorded) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* already gone */ }
-    return;
+    return writeConfigAsync();
   }
   // The snapshot was taken before the await: an edit another hand made since is merged into it here, never replaced (`configFile.replace`).
   // Recorded as ours unless it merged another hand's edit, so the watcher reacts only to what it must reload.
