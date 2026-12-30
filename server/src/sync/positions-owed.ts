@@ -34,7 +34,8 @@
  * ## What it does not do
  *
  * The one-time pass is `util/space-backfill-pass.ts` (the `deliveredBy` back-fill is its other user). The marks a restore forgets and keeps are
- * `config/types-networks.ts`'s; a restore calls {@link finishPositionsOf} for its space and carries no mark (it has no business moving a receive mark forward).
+ * `config/types-networks.ts`'s; a restore owes the carry of its space before it takes the rows away, calls {@link finishPositionsOf} when the backup's are loaded,
+ * and carries no mark (it has no business moving a receive mark forward).
  */
 import type { Collection } from 'mongodb';
 import { col, asFilter, asUpdate } from '../db/mongo.js';
@@ -46,7 +47,8 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import type { SpaceCounterDoc } from '../config/types.js';
 import { configuredSpaceIds } from '../spaces/space-lookup.js';
 import { POSITION_WORK_INDEXES, buildSpaceIndex, spaceIndexUnit, type SpaceIndex } from '../spaces/space-indexes.js';
-import { renameTakesAway } from '../spaces/space-op-marker.js';
+import { spaceActStands } from '../spaces/space-act-runner.js';
+import { spaceActInScope } from '../spaces/space-act-scope.js';
 import { SEQ_CARRYING } from '../util/seq.js';
 import { tieThenRange } from '../util/seq-keyset.js';
 import { repairPoisonedCounter } from '../util/version-stamp.js';
@@ -274,17 +276,19 @@ async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise
 export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillResult> {
   const kind = await positionsOwed(spaceId);
   if (!kind) return { finished: true, changed: 0, stop: false };
-  // The collections a rename has moved are missing under this id: a pass would find no row in them and record the space ready. What it owes moves with
-  // its counter document, and the job finds it under the new id.
-  if (renameTakesAway(getConfig(), spaceId)) return { finished: false, changed: 0, stop: false };
+  // The collections a rename has moved are missing under this id, and those a restore loads are not whole yet: a pass would record the space ready
+  // without the rows it did not find. The job comes back once the act is over; what a renamed space owes has moved with its counter document, so it is
+  // found under the new id. An act that asks for its own space does not wait for itself.
+  const waits = (): boolean => spaceActStands(getConfig(), spaceId, { except: spaceActInScope() }) !== null;
+  if (waits()) return { finished: false, changed: 0, stop: false };
   const result = await backfillSpaceOnce<Unit>({
     step: STEP,
     spaceId,
     units: unitsOf(kind),
     unit: (u) => doUnit(spaceId, kind, u),
     label: unitName,
-    // Asked again: a rename that began during the pass took collections away before their unit came, and that unit found no row to carry.
-    markDone: () => !renameTakesAway(getConfig(), spaceId) && recordPositionsReady(spaceId, kind),
+    // Asked again: a rename or a restore that began during the pass took collections away before their unit came, and that unit found no row to carry.
+    markDone: () => !waits() && recordPositionsReady(spaceId, kind),
     onFinished: (changed) => log.info(`Space '${peerText(spaceId)}': ${kind === 'carry' ? 'carried' : 'repaired'} the positions of ${changed} row(s); the space takes part in sync again.`),
     when: 'next tick',
   });

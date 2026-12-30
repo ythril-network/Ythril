@@ -9,6 +9,7 @@ import { moveFileFeedFloor, undoOfFloorMove, FILE_FEED_FLOORS } from '../files/f
 import { moveVersionMark, versionMarkOf } from '../util/version-mark.js';
 import { moveScanCursors, undoOfScanCursorMove } from '../brain/scan-cursor.js';
 import { spaceCollection, WORKING_COLLECTIONS } from '../db/space-collection.js';
+import { collectionIdOf } from '../db/collection-id.js';
 import { bytesPresent } from '../files/stored-bytes.js';
 import { withinFsBound } from '../util/time-bound.js';
 import { spaceActKnob } from './space-act-contract.js';
@@ -157,11 +158,6 @@ export async function moveSpaceData(
 ): Promise<string[]> {
   const db = getDb();
   const errors: string[] = [];
-  /** The store's own id of the collection that stands under `name`, which a rename keeps; null when none stands there. */
-  const collectionIdOf = async (name: string): Promise<string | null> => {
-    const [found] = await db.listCollections({ name }, { nameOnly: false }).toArray();
-    return found ? String(found.info?.uuid) : null;
-  };
   const there = directoryThere;
 
   // 1. Rename MongoDB collections ({oldId}_* → {newId}_*). Only collections still

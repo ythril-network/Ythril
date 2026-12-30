@@ -73,7 +73,7 @@ import { rekeyedRow } from './local-only-fields.js';
 import { REPLICATED_FAMILIES, RECORD_TYPE_OF, familyOf, type PayloadKey, type ReplicatedFamily } from './replicated-families.js';
 import { readPageTombstones, readPushStored, readForkContext, deleteSupersededTombstones } from './push-reads.js';
 import { offerAgain } from './offered-again.js';
-import { dropRepeatedVersions, idsInStandardForm } from './repeated-versions.js';
+import { dropRepeatedVersions, placesByContent } from './repeated-versions.js';
 import { withArrivedDates } from '../brain/stated-dates.js';
 import { watchArrivals, recordedOf, sayRecorded, summarise, type ArrivalWatch, type RecordedSummary } from './arrival-recording.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
@@ -445,14 +445,14 @@ export async function acceptArrivingPage(
   });
 }
 
-/** What the plan is told of the forks that stand here: nothing for a family that has none, and for chrono also what its open versions from before 7.0 say (Q-631). */
+/** What the plan is told of the forks that stand here: nothing for a family that has none, and for chrono also what they say where the page can pass their limit (Q-631). */
 async function forkContextOf(
   spaceId: string, kind: PlannedFamily, docs: readonly Arrived[], stored: ReadonlyMap<string, StoredCopy>, hashOf: BodyHashes,
-): Promise<Pick<ArrivalPlanInput, 'forkParent' | 'siblings' | 'existingForks' | 'heldInOldText' | 'heldParents'>> {
+): Promise<Pick<ArrivalPlanInput, 'forkParent' | 'siblings' | 'existingForks' | 'places' | 'heldParents'>> {
   if (!isForkingFamily(kind)) return {};
   const context = await readForkContext(spaceId, kind, docs, stored, hashOf);
   if (kind !== 'chrono' || context.siblings === undefined) return context;
-  return { ...context, heldInOldText: await idsInStandardForm(spaceId, [...context.siblings.keys()]) };
+  return { ...context, places: await placesByContent(spaceId, docs, context.siblings) };
 }
 
 /** Store one family's documents through the arrival writer, with the family's own record type (`null`: links). */

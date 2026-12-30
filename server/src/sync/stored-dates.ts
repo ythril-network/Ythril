@@ -16,9 +16,9 @@
  * - **A change written over.** Each date is set only where it still reads as it was read here. An entry changed meanwhile keeps the change, and
  *   its other dates are turned all the same.
  * - **A mark that covers what was not read.** The mark moves after the writes it stands for, and only from where this pass found it. It names the
- *   carry whose positions it counts by (`positionsReadyAt`), and counts for nothing once the space had another one: a restore ends with one, that of
- *   6.x too, so entries that came back below the mark are read. And each step of the pass is an admitted write, so a restore waits for the one under way,
- *   and the pass for a restore; one that ends half-way leaves the space held and without a mark ({@link forgetStoredDatesRead}).
+ *   collection whose entries were read, by the store's own id, and counts for nothing in another one. Every restore makes the collection anew before it
+ *   loads the first entry, that of 6.x too and one that is abandoned half-way, so entries that came back below the mark are read; a rename takes the
+ *   collection and its mark along. And each step of the pass is an admitted write, so a restore waits for the one under way, and the pass for a restore.
  *
  * ## What it leaves
  *
@@ -33,6 +33,7 @@
  * upwards meets it at one of the two; and a new entry was turned at its door.
  */
 import { col, asFilter, asUpdate } from '../db/mongo.js';
+import { collectionIdOf } from '../db/collection-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { getConfig } from '../config/loader.js';
@@ -64,14 +65,16 @@ const ROWS_A_TURN = 10 * CHUNK;
 /** How often a space whose pass did not end is tried again. */
 const RETRY_MS = 60_000;
 
-/** How far a space's entries were read: the last one, in the order of position and id, and the carry the positions are of (absent where none is recorded). */
-interface Mark { pos: number; id: string; of?: string }
+/** A place in the order the entries are read in, by position and id. */
+interface Place { pos: number; id: string }
 /** Before every entry. */
-const BEGINNING: Mark = Object.freeze({ pos: 0, id: '' });
+const BEGINNING: Place = Object.freeze({ pos: 0, id: '' });
+/** How far a space's entries were read: the last one, and the collection it stands in. */
+interface Mark extends Place { of: string }
 /** The space's counter document with the field of this module: a rename moves it whole (`moveCounterDoc`), and every other writer of it leaves the field alone. */
 interface MarkedCounterDoc extends SpaceCounterDoc { datesReadThrough?: Mark }
-/** What stands on that document: the mark, and the carry the space's positions are of now. */
-type Found = Pick<MarkedCounterDoc, 'datesReadThrough' | 'positionsReadyAt'>;
+/** What a pass finds: the mark on that document, and the collection the entries stand in now. */
+interface Found { mark?: Mark; collection: string | null }
 
 /** A chrono entry as the pass reads it: where it stands, whether it is an open version, and its three dates. */
 interface Row { _id: string; pos: number; forkOf?: string; startsAt?: unknown; endsAt?: unknown; recurrence?: { until?: unknown } }
@@ -83,32 +86,32 @@ export interface StoredDatesRead { readonly finished: boolean; readonly changed:
 const counters = () => col<MarkedCounterDoc>(COUNTERS);
 
 async function foundOf(spaceId: string): Promise<Found> {
-  return await counters().findOne(asFilter<MarkedCounterDoc>({ _id: spaceId }), { projection: { datesReadThrough: 1, positionsReadyAt: 1 } }) ?? {};
+  const doc = await counters().findOne(asFilter<MarkedCounterDoc>({ _id: spaceId }), { projection: { datesReadThrough: 1 } });
+  return { mark: doc?.datesReadThrough, collection: await collectionIdOf(spaceCollection(spaceId, 'chrono')) };
 }
 
-/** Where a pass goes on: the mark, while the space's positions are still of the carry it was set for. */
-const goesOnAt = ({ datesReadThrough: mark, positionsReadyAt }: Found): Mark => (mark !== undefined && mark.of === positionsReadyAt ? mark : BEGINNING);
+/** Where a pass goes on: behind the mark, while the entries stand in the collection it was set for. */
+const goesOnAt = ({ mark, collection }: Found): Place => (mark !== undefined && mark.of === collection ? mark : BEGINNING);
 
 /**
- * Move the mark to `last`, and answer what stands there now, or `null` when the mark or the carry is not the one `found` any more. A space without a
- * counter document has nowhere to keep a mark: its pass goes on, and the next start reads it again. No document is made here, because one without the
- * position fields reads as left by 5.6.
+ * Move the mark to `last`, and answer what a pass would find now, or `null` when the mark is not the one it `found` any more. A space without a counter
+ * document has nowhere to keep a mark: its pass goes on, and the next start reads it again. No document is made here, because one without the position
+ * fields reads as left by 5.6. A space without a collection has no entry, and nothing to mark.
  */
-async function moveMark(spaceId: string, found: Found, { pos, id }: Mark): Promise<Found | null> {
-  const { datesReadThrough, positionsReadyAt } = found;
-  const mark: Mark = { pos, id, ...(positionsReadyAt === undefined ? {} : { of: positionsReadyAt }) };
+async function moveMark(spaceId: string, { mark: from, collection }: Found, { pos, id }: Place): Promise<Found | null> {
+  if (collection === null) return { mark: from, collection };
+  const mark: Mark = { pos, id, of: collection };
   const moved = await counters().updateOne(
-    asFilter<MarkedCounterDoc>({ _id: spaceId, datesReadThrough: datesReadThrough ?? { $exists: false }, positionsReadyAt: positionsReadyAt ?? { $exists: false } }),
-    asUpdate<MarkedCounterDoc>({ $set: { datesReadThrough: mark } }),
+    asFilter<MarkedCounterDoc>({ _id: spaceId, datesReadThrough: from ?? { $exists: false } }), asUpdate<MarkedCounterDoc>({ $set: { datesReadThrough: mark } }),
   );
   if (moved.matchedCount === 0 && await counters().countDocuments(asFilter<MarkedCounterDoc>({ _id: spaceId }), { limit: 1 }) > 0) return null;
-  return { ...found, datesReadThrough: mark };
+  return { mark, collection };
 }
 
-/** The first `limit` entries after `mark`. */
-function rowsAfter(spaceId: string, mark: Mark, limit: number): Promise<Row[]> {
+/** The first `limit` entries after `place`. */
+function rowsAfter(spaceId: string, place: Place, limit: number): Promise<Row[]> {
   const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
-  const { tie, range } = positionKeysetFilters(mark, Infinity);
+  const { tie, range } = positionKeysetFilters(place, Infinity);
   return tieThenRange<Row, number>(
     (filter, n) => chrono.find(asFilter<Row>(filter), { projection: READ }).sort({ ...POSITION_KEYSET_SORT }).limit(n).toArray(), tie, range, limit,
   );
@@ -136,8 +139,9 @@ async function readOn(spaceId: string, rows: number): Promise<Turn> {
   let changed = 0;
   // An entry without a position is found by no reader, so what the space owes there comes first.
   if (positionsHeldUntilDetected() || await positionsOwed(spaceId) !== undefined) return { ended: 'waits', changed };
-  let found = await foundOf(spaceId);
+  let found: Found | undefined;
   const chunk = async (size: number): Promise<Turn['ended']> => {
+    found ??= await foundOf(spaceId);
     const from = goesOnAt(found);
     const read = await rowsAfter(spaceId, from, size);
     changed += await turnRows(spaceId, read);
@@ -190,13 +194,12 @@ export async function finishStoredDatesOf(spaceId: string, { rows = Infinity }: 
 }
 
 /**
- * A restore is about to take the entries of the space away, and the backup can be one of 6.x: hold the space and forget how far it was read. Before the
- * first entry goes, so that a restore which never reaches its end leaves nothing behind a mark; it calls {@link finishStoredDatesOf} when it does.
+ * A restore is about to take the entries of the space away, and the backup can be one of 6.x: hold the space until what comes back was read. Before the
+ * first entry goes, so that a restore which never reaches its end leaves the reading to the job; it calls {@link finishStoredDatesOf} when it does.
  */
-export async function forgetStoredDatesRead(spaceId: string): Promise<void> {
+export function holdStoredDatesOf(spaceId: string): void {
   holdDatesOf([spaceId]);
   countHeld();
-  await counters().updateOne(asFilter<MarkedCounterDoc>({ _id: spaceId }), asUpdate<MarkedCounterDoc>({ $unset: { datesReadThrough: '' } }));
 }
 
 /** Read the held spaces in turns of {@link ROWS_A_TURN} entries until each has ended or failed. */

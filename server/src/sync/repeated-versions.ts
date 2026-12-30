@@ -1,5 +1,6 @@
 /**
- * Open versions of a chrono entry that became a second copy of what stands beside them, because dates were turned, are removed (Q-631).
+ * Open versions of a chrono entry that became a second copy of what stands beside them, because dates were turned: they are removed, and they take no
+ * place where an entry has as many as it may have (Q-631).
  *
  * ## Where they come from
  *
@@ -9,64 +10,108 @@
  *
  * ## What it prevents
  *
- * A person asked to choose between two versions that say the same, one of which nobody wrote.
+ * - A person asked to choose between two versions that say the same, one of which nobody wrote.
+ * - Two members that keep two entries for good. Where an entry has as many open versions as it may have, a copy that would be set aside is refused, and
+ *   the copy that would become the entry with it. A member that counts a second text of one content there refuses what another one takes.
  *
  * ## The rule, and why members agree on it
+ *
+ * What a version says is the id it would have with its dates in the standard form ({@link saidBy}).
  *
  * - **Of several open versions that say the same, the one with the lowest id stays.** The answer is the same in whichever order they arrive, and
  *   the one that stays is offered to the others like any row.
  * - **An open version in a text from before 7.0 goes when its entry says the same at the same version.** Only such a text. An open version in the
  *   standard form that says what the entry says is an ordinary state: the sender's entry has moved on, and the newer version of it is on its way.
+ *   That one goes only where the entry has more open versions than it may have.
+ * - **Places are counted by content** ({@link placesByContent}, asked by the plan of a page that can pass the limit): what the entry or another version
+ *   says takes none. So for the time of a page an entry can have more rows than places, and never more contents.
  *
- * Asked after a page that set a copy aside or brought an open version, and never by the pass over the stored dates: what was open before the upgrade
+ * Removed after a page that set a copy aside or brought an open version, and never by the pass over the stored dates: what was open before the upgrade
  * stays open until somebody decides, and a member whose entry has moved on meanwhile would keep what another one removed.
  *
- * No tombstone: nothing goes that is not still said here, and each member does it for itself. A redacted version is left alone, because a member
- * that still holds its full text would bring it back.
- *
- * For the time of one page both copies stand, so an entry that has as many open versions as it may have takes a copy that says what one of them says
- * ({@link idsInStandardForm}, asked by the plan): refused, it would be reported as dropped although it is held.
+ * No tombstone: nothing goes that is not still said here, and each member does it for itself. A redacted version is left alone and takes its place,
+ * because a member that still holds its full text would bring it back.
  */
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { turnDates } from '../brain/stated-dates.js';
 import { authoredContentHash, bodyProjectionOf } from './authored-content.js';
-import { forkIdFor, MAX_FORKS_PER_RECORD } from './upsert-plan.js';
+import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type PlacesByContent } from './upsert-plan.js';
 
-type Row = Record<string, unknown> & { _id: string; seq?: number; forkOf?: string; forkAt?: number };
+type Row = Record<string, unknown> & ArrivalDoc;
 const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
 /** The most open versions an entry has for the time of one page: each it may have, and beside it the second copy of what it says. */
 const MOST_VERSIONS = MAX_FORKS_PER_RECORD + MAX_FORKS_PER_RECORD;
 
-/** What `row` says of the entry `parent` at version `at`: the id an open version has that says it with its dates in the standard form. */
-const saidOf = (parent: string, at: number, row: Row): string => forkIdFor(parent, at, authoredContentHash('chrono', turnDates(row).entry).text);
-
-/** The open versions of the entries `parents`, by id, each with the id it would have with its dates in the standard form. */
-async function openVersionsOf(spaceId: string, parents: readonly string[]): Promise<Array<{ id: string; says: string }>> {
-  if (parents.length === 0) return [];
-  const rows = await col<Row>(spaceCollection(spaceId, 'chrono'))
-    .find(asFilter<Row>({ forkOf: { $in: parents }, forkAt: { $type: 'number' }, contentRedacted: { $ne: true } }), { projection: READ })
-    .limit(parents.length * MOST_VERSIONS).toArray();
-  return rows.map(v => ({ id: v._id, says: saidOf(v.forkOf!, v.forkAt!, v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+/**
+ * What a row says, an entry at its version and an open version at the one it was made at: the id an open version has that says it with its dates in the
+ * standard form. Nothing for a redacted row, whose text is gone.
+ */
+function saidBy(row: ArrivalDoc): string | undefined {
+  const at = row.forkOf === undefined ? row.seq : row.forkAt;
+  if (typeof at !== 'number' || row.contentRedacted === true) return undefined;
+  return forkIdFor(row.forkOf ?? row._id, at, authoredContentHash('chrono', turnDates(row as Row).entry).text);
 }
 
-/** The ids that the open versions of `parents` in a text from before 7.0 would have in the standard form. */
-export async function idsInStandardForm(spaceId: string, parents: readonly string[]): Promise<Set<string>> {
-  return new Set((await openVersionsOf(spaceId, parents)).filter(v => v.says !== v.id).map(v => v.says));
+const chrono = (spaceId: string) => col<Row>(spaceCollection(spaceId, 'chrono'));
+
+/** The open versions of the entries `ids`. */
+const versionsOf = (spaceId: string, ids: readonly string[]): Promise<Row[]> =>
+  chrono(spaceId).find(asFilter<Row>({ forkOf: { $in: ids } }), { projection: READ }).limit(ids.length * MOST_VERSIONS).toArray();
+
+/** The entries `ids` themselves. */
+const entriesOf = (spaceId: string, ids: readonly string[]): Promise<Row[]> =>
+  chrono(spaceId).find(asFilter<Row>({ _id: { $in: ids } }), { projection: READ }).limit(ids.length).toArray();
+
+/**
+ * The places of the entries that the page `docs` can bring past the most open versions an entry may have; `siblings` is how many each has now.
+ * `undefined` when it can bring none there, which is nearly every page and costs no read.
+ */
+export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc[], siblings: ReadonlyMap<string, number>): Promise<PlacesByContent | undefined> {
+  const most = new Map(siblings);
+  for (const { _id, forkOf = _id } of docs) most.set(forkOf, (most.get(forkOf) ?? 0) + 1);
+  const ids = [...most].flatMap(([id, n]) => (n > MAX_FORKS_PER_RECORD ? [id] : []));
+  if (ids.length === 0) return undefined;
+
+  /** What each entry says, and what each of its open versions says, by the id of the version. */
+  const entries = new Map<string, string | undefined>();
+  const versions = new Map(ids.map(id => [id, new Map<string, string | undefined>()]));
+  const hold = (row: ArrivalDoc): void => {
+    if (row.forkOf !== undefined) versions.get(row.forkOf)?.set(row._id, saidBy(row));
+    else if (versions.has(row._id)) entries.set(row._id, saidBy(row));
+  };
+  for (const row of [...await entriesOf(spaceId, ids), ...await versionsOf(spaceId, ids)]) hold(row);
+  return {
+    hold,
+    free: (fork, entryAfter) => {
+      const held = versions.get(fork.forkOf!);
+      if (held === undefined || held.size >= MOST_VERSIONS) return false;
+      const all = [...held.values(), saidBy(fork)];
+      const contents = new Set(all.filter(says => says !== undefined));
+      const byEntry = entryAfter === undefined ? entries.get(fork.forkOf!) : saidBy(entryAfter);
+      if (byEntry !== undefined) contents.delete(byEntry);
+      const redacted = all.filter(says => says === undefined).length;
+      return contents.size + redacted <= MAX_FORKS_PER_RECORD;
+    },
+  };
 }
 
-/** Remove what is said twice under the entries `parents`, by the rule above. */
-export async function dropRepeatedVersions(spaceId: string, parents: readonly string[]): Promise<void> {
-  const versions = await openVersionsOf(spaceId, parents);
-  if (versions.every(v => v.says === v.id)) return;
-  const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
-  const entries = await chrono.find(asFilter<Row>({ _id: { $in: parents } }), { projection: READ }).limit(parents.length).toArray();
-  const byEntry = new Set(entries.flatMap(e => (e.seq === undefined ? [] : [saidOf(e._id, e.seq, e)])));
+/** Remove what is said twice under the entries `ids`, by the rule above. */
+export async function dropRepeatedVersions(spaceId: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const versions = (await versionsOf(spaceId, ids)).map(v => ({ id: v._id, of: v.forkOf!, says: saidBy(v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const rows = new Map<string, number>();
+  for (const { of } of versions) rows.set(of, (rows.get(of) ?? 0) + 1);
+  const tooMany = (entry: string): boolean => (rows.get(entry) ?? 0) > MAX_FORKS_PER_RECORD;
+  if (versions.every(({ id, of, says }) => (says === undefined || says === id) && !tooMany(of))) return;
+
+  const byEntry = new Set((await entriesOf(spaceId, ids)).map(saidBy));
   const kept = new Set<string>();
-  const repeated = versions.filter(({ id, says }) => {
-    if (kept.has(says) || (says !== id && byEntry.has(says))) return true;
+  const repeated = versions.filter(({ id, of, says }) => {
+    if (says === undefined) return false;
+    if (kept.has(says) || (byEntry.has(says) && (says !== id || tooMany(of)))) return true;
     kept.add(says);
     return false;
   });
-  if (repeated.length > 0) await chrono.deleteMany(asFilter<Row>({ _id: { $in: repeated.map(v => v.id) }, forkOf: { $exists: true } }));
+  if (repeated.length > 0) await chrono(spaceId).deleteMany(asFilter<Row>({ _id: { $in: repeated.map(v => v.id) }, forkOf: { $exists: true } }));
 }
