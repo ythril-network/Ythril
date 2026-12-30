@@ -10,7 +10,8 @@
  *  4. A write that makes nothing bigger passes at any figure.
  *  5. What a writer promised counts until a measurement begun after its end has seen it, and never twice in a refusal.
  *  6. What arrives from another member is turned away by the kept figure, however old, since it comes again; only a first figure is waited for. Behind the
- *     refusal what can be freed is freed and the figure is renewed, and the store has its rest after it as after any other.
+ *     refusal what can be freed is freed and the figure is renewed, and the store has its rest after it as after any other. Also after a first figure
+ *     nothing is waited for that has yet to be freed: what arrives can hold a turn that others wait for.
  *  7. A measurement that fails, or takes over 5 s, refuses nobody, and it is said. While one hangs, nobody waits for it a second time. While one hangs, and
  *     for 10 s after one failed, however long that took, the store gives no figure: what arrives then passes at once, whether a kept figure stands or not.
  *  8. A figure that is off lets through and refuses by what it says, and corrects itself with the next measurement.
@@ -191,6 +192,15 @@ describe('what a writer promised', () => {
     assert.ok((await it_.ask({ files: 13 })).held);
     assert.equal(it_.measured, before, 'an end after the end was counted: the question had to be measured');
   });
+
+  it('is no bound for what counts: what is written beyond it takes room too', async () => {
+    const it_ = await measured({ files: 40 });
+    const { held } = await it_.ask({ files: 0 });
+    it_.stored.files = 90; held.landed({ files: 50 });
+    assert.ok((await it_.ask({ files: 20 })).short, '90 stored and 20 asked');
+    it_.stored.files = 40; held.cancel();
+    assert.ok((await it_.ask({ files: 20 })).held, 'what was written is gone again');
+  });
 });
 
 it('near a limit a write is promised only what it adds: what it replaces would count twice until the next measurement', async () => {
@@ -252,6 +262,23 @@ describe('an arriving page', () => {
     await it_.time.advance(50);
     assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, { arriving: true, makeRoom })).held, 'nothing was freed for a member');
     assert.equal(freed, 1);
+  });
+
+  it('that waited for the first figure is refused by it, and what can be freed is removed behind that too', async () => {
+    const it_ = await ledgerOf({ brain: 95 });
+    const FREEING = 60_000, asked = it_.time.now();
+    const makeRoom = async () => { await it_.pass(FREEING); it_.stored.brain = 10; return true; };
+    assert.ok((await it_.ask({ brain: 20 }, { arriving: true, makeRoom })).short, 'it waited until room was made');
+    assert.ok(it_.time.now() - asked < FREEING, 'it was refused only after room was made');
+    await it_.time.advance(FREEING + 1_000);
+    assert.ok((await it_.ledger.ask({ brain: 20 }, LIMIT, { arriving: true, makeRoom })).held, 'nothing was freed for a member');
+  });
+
+  it('has the store left its rest behind the first figure too, where nothing could be freed', async () => {
+    const it_ = await ledgerOf({ brain: 95, takes: 1_000 });
+    assert.ok((await it_.ask({ brain: 20 }, { arriving: true, makeRoom: async () => false })).short);
+    await it_.time.advance(5_000);
+    assert.equal(it_.measured, 1, 'measured again at once, although nothing had changed');
   });
 
   for (const [how, measure] of [['fails', async () => { throw new Error('the store did not answer'); }], ['hangs', HANGS]]) {

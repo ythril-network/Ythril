@@ -30,6 +30,7 @@ const refuse = (a) => (res) => { res.status(a.status).json(a.body); };
 const ANSWERS = {
   'a 403 without a code': { answer: { status: 403, body: { error: 'scripted refusal' } }, outcome: 'failed' },
   'a 500': { answer: { status: 500, body: { error: 'scripted failure' } }, outcome: 'failed' },
+  '507 storage_exceeded': { answer: { status: 507, body: { error: 'scripted: no room', code: 'storage_exceeded', storageExceeded: true, limit: 'space' } }, outcome: 'failed' },
   '423 space_held': { answer: { status: 423, body: { error: 'scripted: held', code: 'space_held' } }, outcome: 'success' },
 };
 

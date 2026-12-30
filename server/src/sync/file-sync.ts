@@ -45,7 +45,7 @@ import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './wat
 import { TransferPlaces } from './file-tombstone-place.js';
 import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
-import { refusalOf, transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
+import { endsTurn, refusalOf, transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { warnOnce } from '../util/warn-once.js';
 import { isStoreSide } from '../brain/store-failure.js';
@@ -150,7 +150,7 @@ type DeletionLeg =
  * try does not help (`retryable: false`), as a member gives that cannot remove one of the files. Every other answer that is not the one asked for passes.
  */
 async function refusedLeg(verdict: TransferRefusal, resp: Response): Promise<DeletionLeg> {
-  if (verdict !== 'failed' && verdict !== 'family-held') return 'ended';
+  if (endsTurn(verdict)) return 'ended';
   const aboutTheRequest = resp.status >= 400 && resp.status < 500 && resp.status !== 429;
   return aboutTheRequest || (await refusalOf(resp)).retryable === false ? 'lasting' : 'passes';
 }
@@ -371,7 +371,7 @@ export async function syncFiles(
     if (!resp.ok) {
       const verdict = await transferRefusal(resp);
       turn?.refusedBy(verdict);
-      if (verdict === 'failed') { stoppedEarly.push('file list'); log.warn(`File manifest from ${peerText(member.label)}: ${resp.status}`); }
+      if (!endsTurn(verdict)) { stoppedEarly.push('file list'); log.warn(`File manifest from ${peerText(member.label)}: ${resp.status}`); }
       leg.refused('manifest_refused');
       return soFar();
     }
@@ -446,10 +446,9 @@ export async function syncFiles(
 
     // A version the open conflict with this peer keeps beside ours already is neither fetched nor stored again. What lies at a copy's path is this
     // cycle's own reading of the disk.
-    const kept = await heldConflictCopies(spaceId, member.instanceId,
-      arriving.filter(a => wanted(a) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) === 'conflict-copy')
-        .map(a => ({ key: a.key, sha256: a.remote.sha256 })),
-      copy => oursMap.get(toDocId(copy))?.sha256);
+    const keptOf = (versions: readonly { key: string; sha256: string }[]) => heldConflictCopies(spaceId, member.instanceId, versions, copy => oursMap.get(toDocId(copy))?.sha256);
+    const kept = await keptOf(arriving.filter(a => wanted(a) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) === 'conflict-copy')
+      .map(a => ({ key: a.key, sha256: a.remote.sha256 })));
 
     // The files the skip branch below would bring up to date (held here with the peer's hash, their row stale, missing or never
     // processed) are asked the same deletion question ONCE, together, before any is repaired: a path a delete is waiting to
@@ -519,17 +518,19 @@ export async function syncFiles(
         // `size`: of the copy that lies here. The one in the list is the peer's word.
         const showListed = (copy: HeldCopy, size: number): Promise<void> =>
           showHeldCopy(spaceId, key, copy, { instanceId: member.instanceId, label: member.label }, { networkId, size, sha256: remote.sha256 }, listAskedAt);
-        const keptHere = action === 'conflict-copy' ? kept(key, remote.sha256) : undefined;
-        if (keptHere !== undefined) {
-          await showListed(keptHere, oursMap.get(toDocId(keptHere.path))?.size ?? remote.size);
-          continue;
-        }
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
         // the write would refuse (the key above is lexical). A file this instance holds is written where its manifest found it
         // (`heldFileAt`: the on-disk spelling, which a decomposed name keeps): at the NFC key the disk check below would find nothing,
         // and a change the peer alone made would land as a conflict copy beside the one file, on every cycle.
         const resolveTarget = async (): Promise<string> => (local ? (await heldFileAt(spaceId, local.diskPath)).abs : await resolveSafePathChecked(spaceId, key));
         const abs = await resolveTarget();
+        // Something that is no file of ours, such as a folder, can stand at the path too: then the version is kept beside that.
+        const besideNoFile = !local && await bytesPresent(abs) ? await keptOf(offered.get(key) ?? []) : undefined;
+        const keptHere = action === 'conflict-copy' ? kept(key, remote.sha256) : besideNoFile?.(key, remote.sha256);
+        if (keptHere !== undefined) {
+          await showListed(keptHere, oursMap.get(toDocId(keptHere.path))?.size ?? remote.size);
+          continue;
+        }
         // Room for the file, asked BEFORE the body is fetched, on the size the manifest declares (a size that is none asks for nothing: the body
         // is checked against it), and held until the file is stored. A copy that lands beside ours replaces nothing. A refusal is not a delivery:
         // no base is written, and the file is asked for again next cycle.
@@ -634,8 +635,8 @@ export async function syncFiles(
             await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
             pulledPaths.push(key);
           } else {
-            // The version can lie here all the same: the member uploaded it itself while it was being fetched, or what stands at the path is no file, so
-            // nothing said before the fetch that it conflicts. Asked again for this key, by the bytes on the disk, right before a copy is stored.
+            // The version can lie here all the same: the member uploaded it itself while it was being fetched. Asked again for this key, by the bytes on the
+            // disk, right before a copy is stored.
             const keptNow = await heldConflictCopies(spaceId, member.instanceId, offered.get(key) ?? [], copy => storedHashOf(spaceId, copy, staged.size));
             const keptMeanwhile = keptNow(key, staged.sha256);
             if (keptMeanwhile !== undefined) {
@@ -804,7 +805,7 @@ async function pullFileTombstones(
           continue;
         }
         turn?.refusedBy(verdict);
-        if (verdict === 'failed') log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
+        if (!endsTurn(verdict)) log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
         return ended;
       }
       answer = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');

@@ -10,7 +10,7 @@
  * ## What it holds, with this instance on either side
  *
  * - A page or a file that does not fit is not stored, in part or whole. Its mark stays, the cycle is `partial`, no failure is counted, and the log names the
- *   space. Once there is room the next cycle brings it.
+ *   space. Once there is room the next cycle brings it. A file that lies here already as a copy beside something else at its path does not wait.
  * - Deletions arrive all the same, those of files too, and what waited for their room follows. The network's other spaces are exchanged as ever, a full
  *   re-read of one of them included.
  * - A member that answers `507 storage_exceeded` is waited for, for a file too: after one only files of at most half its size are sent in that cycle, so a
@@ -30,6 +30,8 @@
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken, ADMIN_TOKEN } from './_push-door.mjs';
@@ -142,6 +144,16 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
       assert.ok(door.localFileExists(FULL, 'film.bin'));
     });
 
+    it('a file that is kept here as a copy, because a folder stands at its path, waits for nothing', async () => {
+      fs.mkdirSync(path.join(door.localFilesRoot(FULL), 'album'), { recursive: true });
+      door.seedPeerFile(FULL, 'album', Buffer.from('a file with the name of a folder'));
+      assertCounted(await cycle(), WENT_WELL);
+      assert.equal((await door.coll(FULL, 'conflicts').find({ originalPath: 'album' }).toArray()).length, 1, 'fixture: the file was not kept as a copy');
+      limit(ONE_BYTE);
+      assertCounted(await cycle(), WENT_WELL);
+      assert.deepEqual(await heldAs(), []);
+    });
+
     it('a deletion of a file is taken, fetched or sent, and the file that waited for its room follows', async () => {
       const { measureSpaceFigure } = await import('../../server/dist/spaces/space-figure.js');
       const { storedWithoutAsking } = await import('../../server/dist/quota/space-room.js');
@@ -163,7 +175,7 @@ describe('a member without room waits and loses nothing', { skip, timeout: 300_0
         door.writeLocalFile(FULL, gone, large);
         await door.coll(FULL, 'files').insertOne(build.filemeta(FULL, gone, 3, { author: PEER_AUTHOR, sizeBytes: large.length }));
         const { files, brain } = await measureSpaceFigure(FULL);
-        limit((files + brain + 8 * 1024) / GiB);
+        limit((files + brain - 8 * 1024) / GiB);   // not even a deletion's own record fits
         storedWithoutAsking(FULL);   // the large file passed no door, so a figure from before it is not to decide
         door.seedPeerFile(FULL, waits, next);
         assertCounted(await cycle(), WAITED);

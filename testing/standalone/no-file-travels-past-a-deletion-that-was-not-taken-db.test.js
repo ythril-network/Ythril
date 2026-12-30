@@ -87,6 +87,7 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
     'a 503': (_req, res) => { res.status(503).json({ error: 'scripted: try again' }); },
     'a 500 that does not say whether another try helps': (_req, res) => { res.status(500).json({ error: 'scripted: internal' }); },
     'a 429': (_req, res) => { res.status(429).json({ error: 'scripted: too many' }); },
+    'a 507 of a member at its storage limit': (_req, res) => { res.status(507).json({ error: 'scripted: no room', code: 'storage_exceeded', storageExceeded: true, limit: 'space' }); },
     'an answer that breaks off': (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': '4096' });
       res.write('{"tombstones":['); setTimeout(() => res.destroy(), 20);

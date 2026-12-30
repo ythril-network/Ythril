@@ -11,8 +11,8 @@
  * - **Many writers that each fit alone and pass the limit together.** Between two measurements every promise counts beside the figure.
  * - **A refusal by an old figure.** Somebody deletes to make room and is refused all the same. So a refusal rests on a measurement that began after
  *   the question. A pass does not need one: the kept figure with the promises is never below what is stored. What arrives from another member is the
- *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once. Behind that refusal room is made and the figure
- *   renewed for the next time.
+ *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once, and where there is none it waits for the first one and
+ *   for nothing else. Behind either refusal room is made and the figure renewed for the next time.
  * - **A store that is measured to death.** All who wait at one moment share one measurement; the figure behind a pass is renewed after
  *   {@link RENEW_AFTER_MS} at the earliest and never sooner than {@link REST_PER_MEASURED} times what the last one took. The second holds behind a
  *   refused arrival too: a member may offer hundreds of files that do not fit.
@@ -45,7 +45,10 @@ export interface Growth extends Partial<Amount> { readonly replaced?: (() => Pro
 
 /** The room an operation was promised. Every call after the first `end` or `cancel` does nothing. */
 export interface RoomHold {
-  /** This much of it is written now; the rest is still to come. */
+  /**
+   * This much is written now; the rest is still to come. It counts whole, also where less was promised: the parts of a file that brings nothing, because
+   * it lies here already, take room until the upload is over.
+   */
   landed(part: Partial<Amount>): void;
   /**
    * This much of what was written is written once more, in the place of what goes: the parts of an upload that become its file. It is promised without a
@@ -65,7 +68,7 @@ export type RoomAnswer = { readonly held: RoomHold; readonly short?: undefined }
 export interface AskOptions {
   /** It comes again by itself when it is refused: the kept figure decides, however old, unless the store gives none now. Only a first one is waited for. */
   readonly arriving?: boolean | undefined;
-  /** Free what can be freed; true when something was. Asked once, before a refusal, or behind one that the kept figure decided. */
+  /** Free what can be freed; true when something was. Asked once: before a refusal, or behind it when the operation is `arriving`. */
   readonly makeRoom?: (() => Promise<boolean>) | undefined;
   /** The marks from which on somebody is told how full it is: an operation that passes one is promised only what it adds. */
   readonly near?: readonly RoomLimit[] | undefined;
@@ -192,7 +195,7 @@ export class RoomLedger<F extends Amount = Amount> {
     }
     let until = this.now() + ROOM_WAIT_MS;
     let again = 0;
-    let mayMakeRoom = makeRoom !== undefined;
+    let mayMakeRoom = !arriving;
     for (;;) {
       const outcome = await this.measuredFromNow(until);
       if (!outcome.measured) {
@@ -206,6 +209,8 @@ export class RoomLedger<F extends Amount = Amount> {
       if (mayMakeRoom) {
         mayMakeRoom = false;
         if (await makeRoom?.()) { until = this.now() + ROOM_WAIT_MS; continue; }
+      } else if (arriving && makeRoom) {
+        this.makeRoomBehind(makeRoom);
       }
       return { short };
     }
@@ -244,7 +249,11 @@ export class RoomLedger<F extends Amount = Amount> {
     };
     let isOver = false;
     return {
-      landed: (part) => { this.endedSince = plus(this.endedSince, take(whole(part))); },
+      landed: (part) => {
+        if (isOver) return;
+        take(whole(part));
+        this.endedSince = plus(this.endedSince, whole(part));
+      },
       comesAgain: (part) => {
         if (isOver) return;
         mine = plus(mine, whole(part));
@@ -297,10 +306,19 @@ export class RoomLedger<F extends Amount = Amount> {
   /** Behind a refusal that the kept figure decided: make room, then measure, so that the next one is judged by what is stored then. */
   private renewBehindRefusal(makeRoom: AskOptions['makeRoom']): void {
     if (this.makingRoom || this.isMeasuredOrRests(0)) return;
-    if (!makeRoom) { void this.begin(); return; }
+    if (makeRoom) this.makeRoomBehind(makeRoom);
+    else void this.begin();
+  }
+
+  /** Make room while nobody waits for it, once at a time, and then measure. Where nothing was freed the store keeps its rest. */
+  private makeRoomBehind(makeRoom: () => Promise<boolean>): void {
+    if (this.makingRoom) return;
     this.makingRoom = true;
-    const measure = (): void => { this.makingRoom = false; void this.begunFromNow(); };
-    void makeRoom().then(measure, measure);
+    const isOver = (freed: boolean): void => {
+      this.makingRoom = false;
+      if (freed || !this.isMeasuredOrRests(0)) void this.begunFromNow();
+    };
+    void makeRoom().then(isOver, () => isOver(false));
   }
 
   /**

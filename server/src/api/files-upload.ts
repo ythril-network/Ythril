@@ -165,16 +165,18 @@ async function answeredPeerCopy(
 }
 
 /**
- * What a peer's upload in parts brings when it becomes a conflict copy, which takes the place of nothing: the whole file, or nothing when that very version
- * lies here already. `undefined` when it does not land beside ours. As far as its first part can tell: the last one decides over what stands at the path then
- * ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
+ * What a peer's upload in parts brings when it does not take the place of ours: the whole file as a conflict copy, or nothing when that very version lies here
+ * already, or is an older one than ours and only skipped. `undefined` when it is stored at the path. As far as its first part can tell: the last one decides
+ * over what stands at the path then ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
  */
 async function growthBesideOurs(
   spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,
 ): Promise<Growth | undefined> {
   const { key } = fileKeyOf(spaceId, filePath);
   const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256 ?? '', from.instanceId);
-  if (action !== 'conflict-copy' || sameBytes) return undefined;
+  if (sameBytes) return undefined;
+  if (action === 'skip') return { files: 0 };
+  if (action !== 'conflict-copy') return undefined;
   const isKept = sha256 !== undefined && await keptCopyOf(spaceId, key, sha256, from.instanceId, size) !== undefined;
   return { files: isKept ? 0 : size };
 }
@@ -298,6 +300,7 @@ export function registerUploadRoute(router: Router): void {
           // (below): the blocker may appear between the two.
           if (firstChunk) await assertDestinationReachable(targetSpace, filePath);
           const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total, {
+            version: expectedSha256,
             growth: async () => (arrivedFrom && await growthBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom, range.total))
               ?? fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {}),
             hasLeft: () => req.socket.destroyed,

@@ -299,9 +299,14 @@ describe('a conflicting version is stored beside the local file once', { skip },
     assert.deepEqual([sha256, size], [door.sha256Of(THERE), THERE.length]);
   });
 
-  it('a sync fetches a version once while it is kept here', async () => {
-    await differ();
+  const STANDS_AT_THE_PATH = {
+    'a file': differ,
+    'a folder': async () => { fs.mkdirSync(path.join(root(), FILE), { recursive: true }); door.seedPeerFile(S, FILE, THERE); },
+  };
+  for (const [what, put] of Object.entries(STANDS_AT_THE_PATH)) it(`a sync fetches a version once while it is kept beside ${what}`, async () => {
+    await put();
     for (let i = 0; i < 3; i++) await door.sync();
+    assert.deepEqual(texts(), [THERE], 'fixture: the version was not kept');
     assert.equal(fetched(), 1, 'the whole file was transferred again');
   });
 });

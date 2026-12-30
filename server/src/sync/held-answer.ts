@@ -43,6 +43,18 @@ export interface ReasonedDecline { readonly verdict: 'declined'; readonly reason
  */
 export type TransferRefusal = 'held' | 'family-held' | 'no-room' | 'declined' | 'failed' | ReasonedDecline;
 
+/** Closed over every word: a new one does not compile until it is said here whether it ends the turn. */
+const ENDS_TURN = {
+  held: true, declined: true, 'family-held': false, 'no-room': false, failed: false,
+} as const satisfies Readonly<Record<Extract<TransferRefusal, string>, boolean>>;
+type EndsTurn = { [V in keyof typeof ENDS_TURN]: (typeof ENDS_TURN)[V] extends true ? V : never }[keyof typeof ENDS_TURN];
+
+/**
+ * Does this refusal end the space's exchange with the member for the cycle? The one answer for the turn and for whoever decides what follows a refused
+ * request: one that took a refusal for the end of the turn, which went on, let files go past a deletion the member had not taken.
+ */
+export const endsTurn = (verdict: TransferRefusal): verdict is EndsTurn | ReasonedDecline => typeof verdict !== 'string' || ENDS_TURN[verdict];
+
 /**
  * One space's exchange with one member, as the transfer modules see it: the unit in flight takes `signal`, the loops ask
  * `mayContinue()` between units, a refusal the peer answered is handed to `refusedBy`, and `served` says that a door of the space answered 2xx.
