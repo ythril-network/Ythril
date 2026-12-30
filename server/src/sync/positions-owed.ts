@@ -61,7 +61,7 @@ import { carryMarksToPositions } from './receive-marks.js';
 import { markTripleIndexStale } from '../rdf/triple-index/stale-mark.js';
 import { syncedBy56 } from './member-status.js';
 import {
-  COUNTERS, forgetPositionsReady, holdPositionsUntilDetected, positionsHeldUntilDetected, positionsOwed, releasePositionsHold, type PositionsOwed,
+  COUNTERS, forgetPositionsReady, holdPositionsUntilDetected, moveDatesHold, positionsHeldUntilDetected, positionsOwed, releasePositionsHold, type PositionsOwed,
 } from './positions-ready.js';
 
 export {
@@ -133,6 +133,8 @@ export async function createReadyCounter(spaceId: string): Promise<void> {
  * id had none.
  */
 export async function moveCounterDoc(oldId: string, newId: string): Promise<SpaceCounterDoc | null> {
+  // How far the stored dates were read is a field of the document, and that they are being read is not: it goes along here, document or none.
+  moveDatesHold(oldId, newId);
   const old = await counters().findOne(asFilter<SpaceCounterDoc>({ _id: oldId }));
   if (!old) return null;
   const existing = await counters().findOne(asFilter<SpaceCounterDoc>({ _id: newId }));
@@ -155,7 +157,7 @@ export async function moveCounterDoc(oldId: string, newId: string): Promise<Spac
  * that had no document to take puts nothing back.
  */
 export const undoOfCounterMove = (oldId: string, newId: string): Promise<() => Promise<void>> =>
-  snapshotKeyedMove(counters(), [[oldId, newId]], () => { forgetPositionsReady(oldId); forgetPositionsReady(newId); });
+  snapshotKeyedMove(counters(), [[oldId, newId]], () => { moveDatesHold(newId, oldId); forgetPositionsReady(oldId); forgetPositionsReady(newId); });
 
 // ── the work of one space ─────────────────────────────────────────────────────────────────────────────────────────
 

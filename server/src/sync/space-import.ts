@@ -74,6 +74,7 @@ import type { BrainCollection } from '../config/types.js';
 import { log, logSafe, peerList, peerText } from '../util/log.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { boundedRows } from '../brain/write-validation.js';
+import { withArrivedDates } from '../brain/stated-dates.js';
 import { watchArrivals, recordedOf, sayRecordedTally, newRecordedTally, tallyRecorded, type RecordedTally } from './arrival-recording.js';
 import { isNewerCopy } from './held-tombstone-rules.js';
 import { writeArrivals, arrivalId, arrivalRefusal, NAMED_IN_SUMMARY, type ArrivalOutcome } from './arrivals.js';
@@ -322,9 +323,11 @@ export function newImportAccumulator(spaceId: string): ImportAccumulator {
  * pages and `importDocuments` both come here). A repeated id inside the page keeps its highest seq (the writer's rule); across pages the
  * caller hands each id once (`readFamilyPages`).
  */
-export async function importPage(family: BrainCollection, docs: readonly unknown[], acc: ImportAccumulator, opts: ImportOptions = {}): Promise<void> {
+export async function importPage(family: BrainCollection, page: readonly unknown[], acc: ImportAccumulator, opts: ImportOptions = {}): Promise<void> {
   const spaceId = acc.spaceId;
-  if (docs.length === 0) return;
+  if (page.length === 0) return;
+  // An export of 6.x holds dates in every form: read as an arriving entry's are, before the copies of the page are compared or judged (Q-631).
+  const docs = family === 'chrono' ? page.map(withArrivedDates) : page;
   const result = acc.results[family];
 
   /*

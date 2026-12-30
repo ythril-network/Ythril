@@ -156,6 +156,9 @@ export async function startConfiguredInstanceServices(): Promise<void> {
   // The work every space that owes its positions needs (the first carry, a repair, a failed index build), retried every minute; retries the detector while it is held.
   const { startPositionsOwedJob } = await import('./sync/positions-owed.js');
   startPositionsOwedJob();
+  // Every space takes no part in sync until its stored dates were read (Q-631): held here, before the scheduler starts and the server listens.
+  const { startStoredDatesJob } = await import('./sync/stored-dates.js');
+  startStoredDatesJob();
   // The swap of a space's FULL edge identity index for the partial one that lets a fork edge be stored (Q-624): retried every minute until each space has it.
   const { startEdgeIdentityOwedJob } = await import('./spaces/edge-identity-owed.js');
   startEdgeIdentityOwedJob();

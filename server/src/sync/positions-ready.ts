@@ -18,8 +18,9 @@
  *
  * {@link positionsOwed}, {@link positionsReady} (a yes is remembered for 10 minutes in a bounded LRU; a no and a store that does not
  * answer are read again), {@link forgetPositionsReady} (every writer of the counter document that changes readiness calls it) and
- * {@link assertPositionsReady}, which throws {@link PositionsBuilding}; and the one hold the re-upgrade detector needs: from boot until it has run
- * ({@link holdPositionsUntilDetected}), every space reads as owing, so no transfer can run on a position a 5.6 build left stale.
+ * {@link assertPositionsReady}, which throws {@link PositionsBuilding}; and two holds. From boot until the re-upgrade detector has run
+ * ({@link holdPositionsUntilDetected}), every space reads as owing, so no transfer can run on a position a 5.6 build left stale. And a space whose stored
+ * dates were not read yet ({@link holdDatesOf}, `sync/stored-dates.ts`) reads as owing until they were, so no entry is compared or sent in two texts.
  *
  * Fails towards HELD: a store that does not answer is not "ready" (the read throws and nothing is cached), so a door answers the store's own 503.
  */
@@ -91,9 +92,34 @@ export function releasePositionsHold(): void {
 /** Has the boot's re-upgrade check still to run? The job asks it to know it must retry the detector. */
 export const positionsHeldUntilDetected = (): boolean => unchecked;
 
+/**
+ * The spaces whose stored dates are still to be read since this start or their restore (Q-631). In memory alone: every start holds every space again, and one
+ * read to its end before is released at the cost of one read.
+ */
+const datesUnread = new Set<string>();
+
+/** Hold `spaceIds` until {@link releaseDatesOf}: each reads as owing, whatever is remembered of it. */
+export function holdDatesOf(spaceIds: Iterable<string>): void {
+  for (const id of spaceIds) datesUnread.add(id);
+}
+
+/** The dates of the space were read to their end. */
+export function releaseDatesOf(spaceId: string): void { datesUnread.delete(spaceId); }
+
+/** A space goes by another id now: its hold goes with it. */
+export function moveDatesHold(oldId: string, newId: string): void {
+  if (datesUnread.delete(oldId)) datesUnread.add(newId);
+}
+
+/** Are the stored dates of the space still being read? An answer about them is not complete until then. */
+export const datesHeld = (spaceId: string): boolean => datesUnread.has(spaceId);
+
+/** The held spaces, as they are now. */
+export const spacesWithDatesHeld = (): string[] => [...datesUnread];
+
 /** What the space owes now, from the store unless it was read as ready lately. A store that does not answer THROWS: the caller answers its own 503. */
 async function owedNow(spaceId: string): Promise<PositionsOwed | undefined> {
-  if (unchecked) return 'repair';
+  if (unchecked || datesUnread.has(spaceId)) return 'repair';
   const until = readyUntil.get(spaceId);
   if (until !== undefined && until > Date.now()) return undefined;
   const owed = await positionsOwed(spaceId);

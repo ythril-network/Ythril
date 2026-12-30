@@ -1612,16 +1612,16 @@ syncPositionBehindTotal.labels({ network: '' }).inc(0);
  * How many spaces owe their positions right now, by what they owe (`carry`: the first carry into position space; `repair`: rows a 5.6 build changed without
  * one): the spaces that answer `503 positions_building` to every sync door (`sync/positions-owed.ts`). Set by the owed job at each tick, and by the detector
  * when it marks spaces. A value that stays above 0 for longer than a tick or two is a carry or an index build that does not finish; the walk reporter's line
- * names the space and the unit.
+ * names the space and the unit. `dates` counts the spaces that answer the same because their stored dates are still being read (`sync/stored-dates.ts`): from a
+ * start or a restore until each was read to its end.
  */
 export const positionsBuildingSpaces = new Gauge({
   name: 'ythril_positions_building_spaces',
-  help: 'Spaces that owe their positions (503 positions_building to every sync door), by what they owe: carry or repair',
+  help: 'Spaces that answer 503 positions_building to every sync door, by what is still to do: carry or repair of their positions, or dates to read',
   labelNames: ['kind'] as const,
   registers: [register],
 });
-positionsBuildingSpaces.labels({ kind: 'carry' }).set(0);
-positionsBuildingSpaces.labels({ kind: 'repair' }).set(0);
+for (const kind of ['carry', 'repair', 'dates'] as const) positionsBuildingSpaces.labels({ kind }).set(0);
 
 /**
  * How many spaces are not ready to store a fork edge right now: their edge identity index is still the full one, or the partial one is not confirmed

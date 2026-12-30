@@ -72,6 +72,8 @@ import { authoredContentHash } from './authored-content.js';
 import { rekeyedRow } from './local-only-fields.js';
 import { REPLICATED_FAMILIES, RECORD_TYPE_OF, familyOf, type PayloadKey, type ReplicatedFamily } from './replicated-families.js';
 import { readPageTombstones, readPushStored, readForkContext, deleteSupersededTombstones } from './push-reads.js';
+import { dropRepeatedVersions } from './repeated-versions.js';
+import { withArrivedDates } from '../brain/stated-dates.js';
 import { watchArrivals, recordedOf, sayRecorded, summarise, type ArrivalWatch, type RecordedSummary } from './arrival-recording.js';
 import type { SchemaViolation } from '../spaces/schema-validation.js';
 import { assertPositionsReady } from './positions-ready.js';
@@ -155,8 +157,9 @@ export async function acceptArrivingPage(
       results[key] = res;
       const { admitted, refused } = admitArrivals(key, docs);
       for (const r of refused) { res.reasons[r.index] = r.reason; res.invalid[r.index] = r.invalid; }
-      for (const a of admitted) res.docs[a.index] = a.doc as Arrived;
-      sound[key] = admitted.map(a => ({ index: a.index, doc: a.doc as Arrived }));
+      // The dates of an entry are read as this instance's own were, before any copy is hashed: one moment in two texts would fork (Q-631).
+      sound[key] = admitted.map(a => ({ index: a.index, doc: (key === 'chrono' ? withArrivedDates(a.doc) : a.doc) as Arrived }));
+      for (const s of sound[key]) res.docs[s.index] = s.doc;
       warnArrivalsNotStored(where, spaceId, key, 'refused', refused.map((r): ArrivalRefusal => ({ _id: r._id, reason: r.reason })));
       // A repeated id is a sender's bug or a page that overlapped itself; the plan decides its copies in order and
       // writes the newest — said once per page, as the writer says it for a page it is handed whole.
@@ -383,6 +386,9 @@ export async function acceptArrivingPage(
       // A swap the store could not take for a reason of the record (a unique index another record holds, a body moved meanwhile) keeps today's outcome:
       // the arriving copy is kept as a fork under the id ITS body derives, so both texts are stored. Named once per page below.
       if (refusedSwaps.length > 0) await writeForks(refusedSwaps);
+      // From the verdicts and not from what landed, so that a page sent again after a failure here asks again.
+      const { docs, verdicts } = results.chrono;
+      await dropRepeatedVersions(spaceId, [...new Set(docs.flatMap((d, i) => (d?.forkOf ?? (verdicts[i] === 'forked' ? d?._id : undefined)) ?? []))]);
     } finally {
       // Said once for the page, whatever the forks did: what landed is stored, and an operator is told what it carried.
       say();

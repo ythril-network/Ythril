@@ -131,6 +131,19 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       assert.equal((await datesOf(LONG)).dots, ENTRIES.dots[SENT]);
     });
 
+    it('offers a turned entry that has an open version again, and no other entry: which of the two contents is the entry goes by their texts', async () => {
+      await door.coll(LONG, 'chrono').insertMany(['dots', 'standard'].map((id, i) => build.chrono(LONG, `open version of ${id}`, 20 + i, { forkOf: id, forkAt: i + 1, startsAt: '25 Dec 2026', pos: 20 + i, posAtSeq: 20 + i })));
+      await door.setCounter(LONG, 30);
+      const positions = rows => Object.fromEntries(Object.entries(rows).map(([id, { pos }]) => [id, pos]));
+      const before = positions(await rowsOf(LONG));
+      for (let turn = 0; turn < NAMES.length && !(await pass(LONG)).finished; turn++) { /* what was moved up meanwhile */ }
+      const { dots, ...others } = positions(await rowsOf(LONG));
+      const { dots: old, ...othersBefore } = before;
+      assert.ok(dots > Math.max(old, ...Object.values(othersBefore)), `the entry with an open version stands at ${dots}, it stood at ${old}`);
+      assert.deepEqual(others, othersBefore);
+      assert.equal((await datesOf(LONG))['open version of dots'], '25 Dec 2026', 'an open version keeps its text');
+    });
+
     it('raises neither the version nor the time of change of an entry', async () => {
       const versions = rows => Object.fromEntries(Object.entries(rows).map(([id, { seq, updatedAt }]) => [id, { seq, updatedAt }]));
       const before = versions(await rowsOf(LONG));

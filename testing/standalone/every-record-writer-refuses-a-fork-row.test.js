@@ -100,6 +100,12 @@ const EXEMPT = {
   ...reasoned('it writes landing stamps or a provenance stamp: a position, or who delivered a row, never body', [
     'sync/positions-owed.ts:carryRows', 'sync/positions-owed.ts:repairRows', 'sync/delivered-by-backfill.ts:stampCollection',
   ]),
+  ...reasoned('the pass over the stored dates (Q-631) leaves every row with `forkOf` as it is: it turns the dates of the entries alone, and gives an entry with open versions a new position', [
+    'sync/stored-dates.ts:turnRows', 'sync/stored-dates.ts:offerAgain',
+  ]),
+  ...reasoned('it removes an open version that says what stands beside it (Q-631): a delete of fork rows alone, never an edit of one', [
+    'sync/repeated-versions.ts:dropRepeatedVersions',
+  ]),
   ...reasoned('a boot migration or a restore rewrites every row of a collection, forks with the rest, before any door opens', [
     'db/drop-link-arrays.ts:dropLinkArrays', 'db/rekey-memory-kind-to-fact.ts:rekeyMemoryKindToFact', 'db/restore.ts:backupLoader',
     'spaces/_shared.ts:repairStaleSpaceIdsReporting', 'db/keyed-move-undo.ts:snapshotKeyedMove',
