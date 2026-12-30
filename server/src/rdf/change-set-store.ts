@@ -87,8 +87,11 @@ function hasVariable(t: unknown): boolean {
   return term.termType === 'Quad' && (hasVariable(term.subject) || hasVariable(term.predicate) || hasVariable(term.object));
 }
 
-/** A statement in the form the space holds it in: the same one, or another spelling of it. */
+/** A statement in the form the space holds it in. One that can be written in a single form only is answered as itself, the same object. */
 export type AsHeld = (q: N3.Quad) => N3.Quad;
+
+/** The form of a space that holds every statement as it is written. */
+export const asWritten: AsHeld = (q) => q;
 
 /**
  * An RDF/JS store that records an Update's changes in the space's graph `graph`: what `remove` is handed is removed, what `import` is handed
@@ -105,7 +108,7 @@ export class ChangeSetStore {
   constructor(opts: { graph: string; meter: ChangeMeter; asHeld?: AsHeld | undefined }) {
     this.graph = DataFactory.namedNode(opts.graph);
     this.meter = opts.meter;
-    this.asHeld = opts.asHeld ?? ((q) => q);
+    this.asHeld = opts.asHeld ?? asWritten;
   }
 
   /** The statements inserted that fit the pattern (the store's content, as an RDF/JS source reads it). */

@@ -10,7 +10,8 @@
  * - **A date lost while the stored one is not in the standard form.** The stored text is compared by its moment too, and one that is not clear by
  *   itself, so the comparison holds before an entry's dates were brought into the standard form and where they cannot be.
  * - **Two parts of one Update that disagree on a date.** The parts read each other's changes before anything is compared with the store, so a date
- *   removed by one spelling would still stand for the next part. Each date enters the change set in the standard form ({@link dateInStandardForm}).
+ *   removed by one spelling would still stand for the next part. Each date enters the change set as the literal the space writes for it, a clear one
+ *   in the standard form ({@link dateInStandardForm}).
  * - **A guess written.** Who writes an Update states each date in it, so one that is not clear refuses the Update in every mode, where an import
  *   records it and keeps it ({@link refusalsOfUpdate}).
  *
@@ -19,6 +20,7 @@
 import { DataFactory } from 'n3';
 import type * as N3 from 'n3';
 import { clearDate } from '../util/clear-date.js';
+import type { AsHeld } from './change-set-store.js';
 import { readChronoDate } from './chrono-dates.js';
 import { literalForTemporal, type Quad } from './literals.js';
 import { FIELDS, recordKey, type ReasonEntry, type StoredRecord } from './quads-to-ops.js';
@@ -54,14 +56,17 @@ function storedDate(q: Quad, names: AddressNames, stored: ReadonlyMap<string, St
   return typeof text === 'string' ? text : undefined;
 }
 
-/** What brings a statement of a clear date of a chrono entry into the literal of its standard form; every other statement stays as it is. */
-export function dateInStandardForm(names: AddressNames): (q: N3.Quad) => N3.Quad {
+/**
+ * What brings a statement of a date of a chrono entry into the literal the space writes for it: a clear date in its standard form, an unclear one with
+ * its own text and the datatype that text has. Every other statement is answered as itself.
+ */
+export function dateInStandardForm(names: AddressNames): AsHeld {
   return (q) => {
     if (q.subject.termType !== 'NamedNode' || q.object.termType !== 'Literal') return q;
     if (dateOfEntry(q.subject.value, q.predicate.value, names) === null) return q;
     const object = fromRdfJsTerm(q.object);
     const sent = object.kind === 'literal' ? readChronoDate(object) : null;
-    return sent?.clear ? DataFactory.quad(q.subject, q.predicate, toRdfJsTerm(literalForTemporal(sent.text)) as N3.Literal, q.graph) : q;
+    return sent === null ? q : DataFactory.quad(q.subject, q.predicate, toRdfJsTerm(literalForTemporal(sent.text)) as N3.Literal, q.graph);
   };
 }
 

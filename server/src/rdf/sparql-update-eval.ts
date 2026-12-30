@@ -22,8 +22,8 @@
  *   source's lost race: a record read at two seqs ({@link SparqlUpdateChanges.lostRace}).
  * - **A removal of what the Update itself made.** A statement an earlier part inserted and a later part deletes is taken back, and counted
  *   as removed only when the space holds it ({@link ChangeSetStore.fold}).
- * - **A date one part removed and the next still finds.** The parts may spell one date differently, so each enters the change set in the
- *   standard form (`dateInStandardForm`, `sparql-update-dates.ts`).
+ * - **A date one part removed and the next still finds.** The parts may spell one date differently, so each enters the change set as the
+ *   literal the space writes for it (`dateInStandardForm`, `sparql-update-dates.ts`), and is looked for in the space by that form too.
  *
  * Comunica evaluates a DELETE/INSERT's WHERE once: the bindings are cloned to both templates (`ActorQueryOperationUpdateDeleteInsert`), and
  * the DELETE is handed to the destination before the INSERT.
@@ -34,7 +34,7 @@ import { graphIri } from './term-iri.js';
 import { canonicalSourceAddresses } from './source-address-canonical.js';
 import { rdfMembers } from './rdf-members.js';
 import { createQuadSource, type LostRace, type ReadRecord } from './quad-source.js';
-import { CHANGE_SET_MAX_BYTES, CHANGE_SET_MAX_QUADS, ChangeMeter, ChangeSetStore, type AsHeld } from './change-set-store.js';
+import { asWritten, CHANGE_SET_MAX_BYTES, CHANGE_SET_MAX_QUADS, ChangeMeter, ChangeSetStore, type AsHeld } from './change-set-store.js';
 import {
   checkSparqlUpdateAlgebra, recordedEnd, runSparqlUpdatePart, type SparqlAlgebra, type SparqlCheckRefusal, type SparqlUpdateDataset,
 } from './sparql-engine.js';
@@ -79,15 +79,28 @@ function partsOf(algebra: SparqlAlgebra): SparqlAlgebra[] {
   return root.type === 'compositeupdate' && Array.isArray(root.updates) ? root.updates : [algebra];
 }
 
-/** Does `source` hold `q`? One read, its stream let go at the first statement; a read that failed is the evaluation's failure. */
-async function isStored(source: UpdateSource, q: N3.Quad): Promise<boolean> {
-  const statements = source.match(q.subject, q.predicate, q.object, q.graph)[Symbol.asyncIterator]();
-  const first = await statements.next();
-  await statements.return?.();
-  const found = first.done !== true;
+/**
+ * Does `source` hold a statement of `q`'s subject and predicate with this `object` (null: with any) that `is` it? One read, its stream let go at the
+ * first one found; a read that failed is the evaluation's failure.
+ */
+async function holds(source: UpdateSource, q: N3.Quad, object: N3.Term | null, is: (held: N3.Quad) => boolean): Promise<boolean> {
+  let found = false;
+  for await (const held of source.match(q.subject, q.predicate, object, q.graph)) {
+    found = is(held as N3.Quad);
+    if (found) break;
+  }
   const failed = recordedEnd(source);
   if (failed) throw failed.error;
   return found;
+}
+
+/**
+ * Does `source` hold `q`, a statement of a change set and so in the form `asHeld` gives? The source may still hold it in another spelling, which only
+ * a read of every object finds; a statement with one spelling (the one `asHeld` answers as itself) is asked for once.
+ */
+async function isStored(source: UpdateSource, q: N3.Quad, asHeld: AsHeld): Promise<boolean> {
+  if (await holds(source, q, q.object, () => true)) return true;
+  return asHeld(q) !== q && holds(source, q, null, (held) => q.object.equals(asHeld(held).object));
 }
 
 /** `source` with `changes` laid over it: a statement they removed is gone, one they inserted is there, once. */
@@ -122,12 +135,13 @@ function layered(source: UpdateSource, changes: ChangeSetStore): UpdateSource & 
 export async function changeSetOf(algebra: SparqlAlgebra, source: UpdateSource, ownGraph: string, opts: ChangeSetOptions): Promise<SparqlChangeSet> {
   const parts = partsOf(algebra);
   const meter = new ChangeMeter(opts.maxQuads ?? CHANGE_SET_MAX_QUADS, opts.maxBytes ?? CHANGE_SET_MAX_BYTES);
-  const emptySet = (): ChangeSetStore => new ChangeSetStore({ graph: ownGraph, meter, asHeld: opts.asHeld });
+  const asHeld = opts.asHeld ?? asWritten;
+  const emptySet = (): ChangeSetStore => new ChangeSetStore({ graph: ownGraph, meter, asHeld });
   const total = emptySet();
   for (const part of parts) {
     const destination = emptySet();
     await runSparqlUpdatePart(part, total.isEmpty() ? source : layered(source, total), destination, opts);
-    await total.fold(destination, (q) => isStored(source, q));
+    await total.fold(destination, (q) => isStored(source, q, asHeld));
   }
   return { removed: total.removed(), inserted: total.inserted(), parts: parts.length };
 }
