@@ -47,7 +47,7 @@ export { canonicalJson } from './canonical-json.js';
 export { schemaFingerprintTextOf, SCHEMA_FINGERPRINT_FORMAT, SCHEMA_FINGERPRINT_FIELD, isSchemaFingerprint, type FingerprintedMeta } from './schema-fingerprint.js';
 export { errorHeader, textOf, render, escapeLineBreaks, redact, redactSecrets, logSafe } from './text.js';
 export {
-  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds, conditionIssues,
+  ruleEngine, ENGINE_INPUT_CAPS, compileRule, propertiesNamedIn, rulesIn, namesKinds, spaceRuleKinds, conditionIssues,
   type CompiledRule, type Refs, type StoredRule,
 } from './rules.js';
 export {

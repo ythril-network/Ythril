@@ -26,7 +26,7 @@
 import { performance } from 'node:perf_hooks';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  ruleEngine, ENGINE_INPUT_CAPS, compileRule, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING, effectiveTypeSchemas, rdfIsOn,
+  ruleEngine, ENGINE_INPUT_CAPS, compileRule, propertiesNamedIn, rulesIn, namesKinds, spaceRuleKinds, LONGEST_CHECKED_STRING, effectiveTypeSchemas, rdfIsOn,
   type CompiledRule, type Refs, type StoredRule,
 } from '@ythril-network/schema/internal';
 import { KNOWLEDGE_TYPES } from '../config/types-knowledge.js';
@@ -88,14 +88,18 @@ function engineSelf(kind: ViewKind, view: RecordView, typeSchema?: TypeSchema): 
 
 // ── Write time: what the rules say about one record ─────────────────────────────────────────────────────────────────────────────────
 
-/** A compiled rule for one kind and one declared-property set: the program and what it reads, or dead. */
+/** A compiled rule for one kind: the program and what it reads, or dead. */
 type Program = CompiledRule;
+const DEAD: Program = Object.freeze({ ok: false });
+
+/** A rule as it is kept: the properties its text names, and its program: of a type's rule where every one of them is declared, of a space's rule over the open map. */
+interface KeptRule { names: readonly string[]; program: Program }
 
 let compileHits = 0;
 let compileMisses = 0;
 let compileEvictions = 0;
 const onEvict = (): void => { compileEvictions++; };
-let programs = new LruMap<string, Program>(PROGRAM_CACHE_FLOOR, onEvict);
+let programs = new LruMap<string, KeptRule>(PROGRAM_CACHE_FLOOR, onEvict);
 
 /**
  * A program map one call owns: the rules of a meta bound to it ({@link compileRulesInto}) compile into it, never into the shared cache.
@@ -105,7 +109,7 @@ let programs = new LruMap<string, Program>(PROGRAM_CACHE_FLOOR, onEvict);
  * to one text per stamp on a page, and in the shared cache each of those would evict a program every write of a live space needs. A map
  * the call owns is dropped with the call.
  */
-export type RulePrograms = Map<string, Program>;
+export type RulePrograms = Map<string, KeptRule>;
 /** A new, empty {@link RulePrograms} for one call. */
 export const ownRulePrograms = (): RulePrograms => new Map();
 /** Which metas compile into which call's map: keyed by the meta object, so a meta the call dropped takes its binding with it. */
@@ -119,15 +123,23 @@ export function compileRulesInto<M extends SpaceMeta>(meta: M, programs: RulePro
   return meta;
 }
 
-/** The program for `text` in `kind` against `declared` (`null`: a space rule's open map). Dead when it no longer compiles or reads what is not declared. */
+/**
+ * The program for `text` in `kind` against `declared` (`null`: a space rule's open map). Dead when it no longer compiles or reads what is
+ * not declared. Of the declared properties a program depends on those its text names, and on nothing but whether each is declared: so it
+ * is kept once for a kind, a level and a text, and the names are asked for the type in hand. `own`: the call's map, for a rule the shared
+ * cache does not hold.
+ */
 function programFor(kind: ViewKind, level: 'type' | 'space', declared: ReadonlySet<string> | null, text: string, own?: RulePrograms): Program {
-  const key = `${kind}\u0000${level}\u0000${declared === null ? '*' : [...declared].sort().join('\u0001')}\u0000${text}`;
-  const cached = programs.get(key) ?? own?.get(key);
-  if (cached) { compileHits++; return cached; }
-  compileMisses++;
-  const program = compileRule(kind, level, declared, text);
-  (own ?? programs).set(key, program);
-  return program;
+  const key = `${kind}\u0000${level}\u0000${text}`;
+  let kept = programs.get(key) ?? own?.get(key);
+  if (kept) compileHits++;
+  else {
+    compileMisses++;
+    const names = propertiesNamedIn(text);
+    kept = { names, program: compileRule(kind, level, declared === null ? null : new Set(names), text) };
+    (own ?? programs).set(key, kept);
+  }
+  return declared === null || kept.names.every(name => declared.has(name)) ? kept.program : DEAD;
 }
 
 let evaluations = 0;
@@ -378,8 +390,8 @@ export async function checkStoredRules(): Promise<{ invalid: number; engine: boo
   for (const space of getConfig().spaces) {
     const meta = withLibraryDefinitions(space.meta ?? {});
     ruleCount += Object.keys(isPlainObject(meta.rules) ? meta.rules : {}).length;
-    // Q-772: a type's inherited rules compile against ITS declared set (a program per descendant), so the cache is sized by the rules each
-    // type is held to, its ancestors' and equivalents' counted under it.
+    // The rules each type is held to, its ancestors' and equivalents' counted under it (Q-772). A rule that several types hold is kept once and
+    // counted for each of them, so the size is never too small.
     for (const types of Object.values(effectiveTypeSchemas(meta.typeSchemas, rdfIsOn(meta)) ?? {})) {
       for (const t of Object.values(types ?? {})) ruleCount += Object.keys(isPlainObject((t as Record<string, unknown>)['rules']) ? (t as Record<string, Record<string, unknown>>)['rules']! : {}).length;
     }
@@ -395,7 +407,7 @@ export async function checkStoredRules(): Promise<{ invalid: number; engine: boo
   }
   invalidTotal = total;
   const wanted = Math.max(PROGRAM_CACHE_FLOOR, 2 * ruleCount);
-  if (wanted > programs.max) programs = new LruMap<string, Program>(wanted, onEvict);
+  if (wanted > programs.max) programs = new LruMap<string, KeptRule>(wanted, onEvict);
   return { invalid: total, engine: true };
 }
 
