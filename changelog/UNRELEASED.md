@@ -375,6 +375,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Start-up:** the web app starts when the browser blocks site storage; reading the saved language threw before the first page.
 - **Data model:** type counts on the Data model and Overview no longer count fork rows. An edge to a fact, chrono entry or file that exists no longer counts as dangling; `danglingByKind` splits the count by the kind of record gone, and the panel names it.
 - **Tokens:** a peer token whose handshake expired unfinished is revoked at start and at the peer's next handshake, as 5.6.1 said.
+- **Tokens:** a token that holds more than you could grant can be renamed, in the token editor and with `PATCH /api/tokens/:id`: an unchanged `rights`, `mfa` or `rateLimitPerMinute` is no edit. It answered `403`. A name of spaces only is refused `400`.
 - **Recall:** finds a record you just saved at once, without `waitForEmbedding`; a failed or empty recall stops its text search, which ends at `maxTimeMS`.
 - **Audit:** a request to a brain route of a space called `files`, `facts`, `entities`, `edges` or `chrono` was recorded under another route's operation.
 - **Brain:** the Data model tab of a space of many types no longer freezes the page while it opens: the tab shows how far the drawing is, and the list, the panels, the switches and the search work meanwhile.

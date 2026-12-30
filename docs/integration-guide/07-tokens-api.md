@@ -42,7 +42,7 @@ Returns the effective identity and permissions of the caller token.
 }
 ```
 
-Returns the full stored token record minus its `hash`. `lastUsedIp` is the address of the last request made with the token, set beside `lastUsed`: the last address only, not a history, and absent on a token never used. It is the request's address as this instance resolves it, so behind a reverse proxy it is the client's address only when `TRUST_PROXY` trusts that reverse proxy; otherwise it is the reverse proxy's. Like `lastUsed` it is kept in memory and written with the next configuration save, and it is never replicated. MCP `list_tokens` returns the same field. **Whose address a caller reads:** an instance administrator reads every token's; any other caller (a space administrator listing or editing tokens) reads its own token's and `null` for the rest, the instance administrator's included. MCP `list_tokens` is instance-administrator only. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
+Returns the stored token record without its `hash` and without [the three removed scope fields](#the-three-removed-scope-fields), which a record from before 3.1 can still hold. `lastUsedIp` is the address of the last request made with the token, set beside `lastUsed`: the last address only, not a history, and absent on a token never used. It is the request's address as this instance resolves it, so behind a reverse proxy it is the client's address only when `TRUST_PROXY` trusts that reverse proxy; otherwise it is the reverse proxy's. Like `lastUsed` it is kept in memory and written with the next configuration save, and it is never replicated. MCP `list_tokens` returns the same field. **Whose address a caller reads:** an instance administrator reads every token's; any other caller (a space administrator listing or editing tokens) reads its own token's and `null` for the rest, the instance administrator's included. MCP `list_tokens` is instance-administrator only. Besides the fields above it also includes `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId` when those apply to the token. `approvedByTokenId` is on an AI connector's token: the id of the token whose holder approved the connector at the consent step. It is local to this instance (tokens are never replicated) and an id, not a live link: the approving token may since have been revoked, in which case the id resolves to nothing in `GET /api/tokens`, and the connector is not revoked with it. The settings table marks a peer's token (**Peer**) and a connector's token (**Approved by** and the first characters of that id).
 
 ---
 
@@ -566,13 +566,17 @@ Changing one of those fields is a `400` that names it, rather than being silentl
 They are `createdAt`, `peerInstanceId`, `schemaLibrary`, `oauthClientId` and `approvedByTokenId`: set when the token is minted, and
 not editable on any route.
 
+**A field you can edit is no edit while it is unchanged.** `rights`, `mfa`, `rateLimitPerMinute` and `expiresAt` are held to their rules only
+when they differ from the stored value. So you can rename a token that holds more than you could grant.
+
 **What the server itself keeps is ignored, not compared:** `id`, `hash`, `prefix`, `rateLimitEffective`, `lastUsed` and `lastUsedIp`.
 A token may be used between your read and your edit, so an older `lastUsed` does not stop the edit.
 
 A field name this route has never heard of is still a `400` — a mis-spelled `spaceIds` must not be accepted
 and dropped.
 
-Returns `404` if no token has that id, `400` for an empty/oversized name or a body that changes nothing.
+Returns `404` if no token has that id, `400` for a name that is empty, holds only spaces or is over 200 characters, and `400` for a body
+without a field to edit. The spaces around a name are not kept, here and on `POST /api/tokens`.
 
 ---
 

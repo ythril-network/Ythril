@@ -224,9 +224,7 @@ export class TokenCreateDialogComponent {
     this.creating.set(true);
     this.createError.set('');
 
-    // ONE description of access, always the matrix. The legacy `spaces`/`admin`/`readOnly` trio is mutually
-    // exclusive with `rights` on the server, so a form offering both could compose a body the API refuses —
-    // and the operator would read that 400 as a bug rather than as a choice they had made.
+    // ONE description of access, always the matrix: the server takes no other, and answers `spaces`, `admin` or `readOnly` with a 400.
     const body: { name: string; expiresAt?: string; rights: TokenRights; rateLimitPerMinute?: number } = {
       name: this.newName.trim(),
       rights: this.draftRights(),

@@ -95,12 +95,11 @@ export interface TokenRecord {
    */
   rateLimitPerMinute?: number;
   /**
-   * The per-space rights matrix, derived from `admin`/`readOnly`/`spaces` by `migrateToken()` at load.
+   * The per-space rights matrix: all a token may do. A token stored before 3.1 is given it at load, derived from its
+   * `admin`/`readOnly`/`spaces` by `migrateToken()`; a token without it reaches nothing.
    *
-   * **Not authoritative yet.** Enforcement still reads the legacy fields; this is written and compared
-   * first, so a defect in the derivation shows up as a mismatch rather than as access somebody has and
-   * nobody granted. Shape is `MigratedRights` in `auth/rights-migration.ts` — typed loosely here because
-   * `config/types.ts` must not import from `auth/`, which imports this file.
+   * Shape is `MigratedRights` in `auth/rights-migration.ts` — typed loosely here because `config/types.ts` must not
+   * import from `auth/`, which imports this file.
    */
   rights?: TokenRights;
 

@@ -1,5 +1,6 @@
 ﻿import { Router } from 'express';
 import type { Request, Response } from 'express';
+import { isDeepStrictEqual } from 'node:util';
 import { refusalOfParse, peerText } from '../util/log.js';
 import type { TokenRecord } from '../config/types.js';
 import { requireAuth, requireAdminOrSpaceAdmin, requireAdminOrSpaceAdminMfa, isInstanceAdmin } from '../auth/middleware.js';
@@ -220,7 +221,7 @@ const UNKNOWN_SPACE_STATUS = 400;
 const TOKEN_GONE_STATUS = 404;
 
 export const CreateTokenBody = z.object({
-  name: z.string().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
   expiresAt: TokenExpiresAt,
   /*
    * `spaces`, `admin` and `readOnly` ARE GONE FROM THIS SCHEMA (`D-5`). The per-space matrix has been
@@ -560,7 +561,7 @@ export const EditedTokenExpiresAt = TokenExpiresAt.refine(
 
 export const RenameTokenBody = z.object({
   // Same bound as create's `name`, so a label can't be edited to something the create flow would reject.
-  name: z.string().min(1).max(200).optional(),
+  name: z.string().trim().min(1).max(200).optional(),
   // `.strict()` for the same reason as create, and here the edge is sharper: this route once accepted a
   // rename ONLY. A body carrying `spaces` or `admin` beside the name was dropped and answered 200, so an
   // attempt to widen a token through it looked exactly like one that had worked.
@@ -622,6 +623,31 @@ function withoutEchoedExpiry(body: unknown, id: string): unknown {
   return rest;
 }
 
+/** The fields an edit sets beside the name and the expiry. Each has a rule about who may set it to what. */
+type EditedFields = Pick<z.infer<typeof RenameTokenBody>, 'rights' | 'mfa' | 'rateLimitPerMinute'>;
+
+/**
+ * The edited fields of a body, without each one that is the stored value sent back: an echo, not an edit, like the expiry's.
+ *
+ * It prevents the rules about who may set a value from being asked of a value nobody sets: a row read from the list and sent back with a
+ * new name was refused for `rights` its caller could not grant, for an exemption without a live code, and for a quota above a ceiling
+ * that was lowered since. `rights` are compared as they were sent, because the schema gives a matrix the parts it lacks.
+ *
+ * `echoed` says that such a value was sent: a body with nothing else is answered `200`, not told that it sent nothing.
+ */
+function changedOnly(parsed: EditedFields, sent: Readonly<Record<string, unknown>>, stored: Omit<TokenRecord, 'hash'>): EditedFields & { echoed: boolean } {
+  const sameRights = parsed.rights !== undefined && isDeepStrictEqual(sent['rights'], stored.rights);
+  // An absent `mfa` IS `inherit`, and an absent quota is the instance's, which an edit says with `null`.
+  const sameMfa = parsed.mfa === (stored.mfa ?? 'inherit');
+  const sameQuota = parsed.rateLimitPerMinute === (stored.rateLimitPerMinute ?? null);
+  return {
+    rights: sameRights ? undefined : parsed.rights,
+    mfa: sameMfa ? undefined : parsed.mfa,
+    rateLimitPerMinute: sameQuota ? undefined : parsed.rateLimitPerMinute,
+    echoed: sameRights || sameMfa || sameQuota,
+  };
+}
+
 // PATCH /api/tokens/:id — edit a token's name, rights, second-factor exemption, rate-limit quota or expiry — admin + MFA
 tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   if (refusedForRemovedScope(req.body, res)) return;
@@ -631,12 +657,14 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
     return;
   }
   const id = req.params['id'] as string;
-  const { name, rights, mfa, rateLimitPerMinute, expiresAt } = parsed.data;
+  const { name, expiresAt } = parsed.data;
   const previous = listTokens().find(t => t.id === id);
   if (!previous) {
     res.status(404).json({ error: 'Token not found' });
     return;
   }
+  const sentBody = (stripServerOwnedToken(req.body) ?? {}) as Record<string, unknown>;
+  const { rights, mfa, rateLimitPerMinute, echoed } = changedOnly(parsed.data, sentBody, previous);
 
   // A SPACE-RESTRICTED administrator may only touch its own spaces' rows.
   //
@@ -659,7 +687,6 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   // An echoed field is a round-trip and is ignored; a CHANGED one is refused by name. Presence is read off
   // the raw body rather than the parsed data, because `z.unknown()` cannot distinguish an absent key from
   // one explicitly set to `undefined` — and "absent" vs "present and null" is the whole question here.
-  const sentBody = (stripServerOwnedToken(req.body) ?? {}) as Record<string, unknown>;
   const stored = previous as unknown as Record<string, unknown>;
   const attempted = ECHOABLE_FIELDS
     .filter(f => Object.prototype.hasOwnProperty.call(sentBody, f))
@@ -690,7 +717,7 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   }
 
   // The quota counts as an edit on its own (Q-473): a body carrying only `rateLimitPerMinute` was refused here.
-  if (name === undefined && rights === undefined && mfa === undefined && rateLimitPerMinute === undefined && !expiryChanged) {
+  if (name === undefined && rights === undefined && mfa === undefined && rateLimitPerMinute === undefined && !expiryChanged && !echoed) {
     res.status(400).json({ error: 'Provide `name`, `rights`, `mfa`, `rateLimitPerMinute`, `expiresAt`, or any combination' });
     return;
   }
