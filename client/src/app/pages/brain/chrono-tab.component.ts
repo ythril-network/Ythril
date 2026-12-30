@@ -53,7 +53,7 @@ import { WriteWarningsComponent } from '../../shared/write-warnings.component';
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule, FormsModule, TranslocoPipe, TagInputComponent, EntityRefFieldComponent, FactRefFieldComponent, PropertiesEditorComponent, PhIconComponent, ErrorStateComponent, RecordSearchBarComponent, SortableHeaderComponent, RecordOrderLineComponent, HscrollTopDirective, TimestampComponent, ChronoDateComponent, ChronoDateFieldComponent, SupersededBadgeComponent, ForkMarkerComponent, RefusalAlertComponent, WriteWarningsComponent, DefinitionChipsComponent],
-  styles: [BRAIN_CHIP_STYLES, BRAIN_RECORD_TABLE_STYLES, `.until { margin-top: 4px; font-size: 11px; color: var(--text-muted); }`],
+  styles: [BRAIN_CHIP_STYLES, BRAIN_RECORD_TABLE_STYLES, `.until { margin-top: 4px; font-size: 12px; color: var(--text-muted); }`],
   template: `
 
           <div class="content-header">
