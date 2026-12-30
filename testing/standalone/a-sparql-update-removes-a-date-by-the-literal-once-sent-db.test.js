@@ -141,6 +141,16 @@ describe('the dates of a SPARQL Update', { skip, timeout: 240_000 }, () => {
         assert.equal((await entry()).endsAt, undefined, gone.said);
       });
 
+      it('an insert that is taken back takes the stored end with it, in whatever form the entry holds it', async () => {
+        const literal = typed('2026-12-24T10:00:00+01:00', 'dateTimeStamp');
+        for (const endsAt of ['2026-12-24T09:00:00.000Z', '2026-12-24T10:00:00+01:00']) {
+          await store({ ...STORED, endsAt });
+          const answer = await update(`INSERT ${says(END, literal)} ; DELETE ${says(END, literal)}`);
+          assert.equal(answer.status, 200, answer.said);
+          assert.equal((await entry()).endsAt, undefined, `stored as ${endsAt}: ${answer.said}`);
+        }
+      });
+
       it('a repeat whose end is stated again is not removed with the rest of it', async () => {
         const recurrence = { freq: 'weekly', interval: 1, until: '2027-01-31' };
         await store({ ...STORED, recurrence });

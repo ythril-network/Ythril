@@ -53,6 +53,7 @@ const lines = (qs) => qs.map(line).sort();
 const ENTRY = `${G}chrono/meeting`;
 const START = 'http://schema.org/startDate';
 const END = 'http://schema.org/endDate';
+const STAMP = 'http://www.w3.org/2001/XMLSchema#dateTimeStamp';
 const day = (text) => literal(text, namedNode('http://www.w3.org/2001/XMLSchema#date'));
 /** A source with one chrono entry of this end, in the space's graph. */
 const entryStore = (end) => new Store([quad(namedNode(ENTRY), namedNode(END), end, namedNode(G))]);
@@ -155,9 +156,29 @@ describe('a SPARQL Update is evaluated into a bounded change set', () => {
       assert.deepEqual(got, { removed: ['endDate 2026-12-31'], inserted: [] });
     });
 
+    it('an insert that is taken back takes the stored date with it, in whatever form the entry holds its moment', async () => {
+      const sent = `<${ENTRY}> <${END}> "2026-12-24T10:00:00+01:00"^^<${STAMP}>`;
+      const got = await datesOf([`INSERT DATA { ${sent} }`, `DELETE DATA { ${sent} }`], literal('2026-12-24T10:00:00+01:00', namedNode(STAMP)));
+      assert.deepEqual(got, { removed: ['endDate 2026-12-24T09:00:00.000Z'], inserted: [] });
+    });
+
+    it('a later part reads one date where an earlier one inserted the stored moment in another form', async () => {
+      const got = await datesOf([
+        `INSERT DATA { <${ENTRY}> <${END}> "2026-12-31"^^<http://www.w3.org/2001/XMLSchema#date> }`,
+        `INSERT { <${ENTRY}> <${TAG}> ?end } WHERE { <${ENTRY}> <${END}> ?end }`,
+      ], literal('31.12.2026'));
+      assert.deepEqual(got, { removed: [], inserted: ['endDate 2026-12-31', 'tag 2026-12-31'] });
+    });
+
+    it('a stored time without a zone that one part removes as plain text is gone for the next', async () => {
+      const got = await datesOf([`DELETE DATA { <${ENTRY}> <${END}> "2026-12-24T10:00:00" }`, END_IF_NONE],
+        literal('2026-12-24T10:00:00', namedNode('http://www.w3.org/2001/XMLSchema#dateTime')));
+      assert.deepEqual(got, { removed: ['endDate 2026-12-24T10:00:00'], inserted: ['endDate 2027-01-31'] });
+    });
+
     it('a removal is taken back by another spelling of its moment', async () => {
       const got = await datesOf([
-        `DELETE DATA { <${ENTRY}> <${START}> "2026-12-24T09:00:00.000Z"^^<http://www.w3.org/2001/XMLSchema#dateTimeStamp> }`,
+        `DELETE DATA { <${ENTRY}> <${START}> "2026-12-24T09:00:00.000Z"^^<${STAMP}> }`,
         `INSERT DATA { <${ENTRY}> <${START}> "2026-12-24T10:00+01:00" }`,
       ]);
       assert.deepEqual(got, { removed: [], inserted: ['startDate 2026-12-24T09:00:00.000Z'] });
