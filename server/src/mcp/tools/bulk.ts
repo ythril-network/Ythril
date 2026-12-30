@@ -8,7 +8,7 @@
  */
 
 import type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
-import { TTL_DAYS_SCHEMA, SUPERSEDED_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, recurrenceSchema, uuidSchema, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
+import { TTL_DAYS_SCHEMA, SUPERSEDED_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, recurrenceSchema, CHRONO_DATE_FORMS, uuidSchema, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { bulkWrite, bulkWriteTotal, bulkBodyRefusal, bulkStorageRefusal, BULK_BODY_KEYS, BULK_MAX_PER_TYPE } from '../../brain/bulk.js';
 import { writeDoorOfTransport } from '../../contract/judged-write-operations.js';
 import { emitWebhookEvent } from '../../webhooks/dispatcher.js';
@@ -246,13 +246,13 @@ export const save_bulkTool: ToolHandler = {
                   type:        { type: 'string', description: 'Entry type (e.g. event, deadline, plan, prediction, milestone, or a custom type defined in the space schema). Checked against the space\'s allowlist, and a type outside it rejects THIS item by index.' },
                   startsAt:    {
                     type: 'string',
-                    description: 'ISO 8601 date/time the entry is ABOUT, not when it was recorded. Required. '
+                    description: 'The day or time the entry is ABOUT, not when it was recorded. Required. '
                       + 'With no `endsAt` it is also the due moment, so a past value on an `upcoming` entry '
-                      + 'makes it read back as `overdue` at once.',
+                      + 'makes it read back as `overdue` at once. ' + CHRONO_DATE_FORMS + ' Here it rejects THIS item, by index in `errors`.',
                   },
                   endsAt:      {
                     type: 'string',
-                    description: 'Optional ISO 8601 end. When present it REPLACES `startsAt` as the due '
+                    description: 'Optional end, in the forms of `startsAt`. When present it REPLACES `startsAt` as the due '
                       + 'moment. Nothing validates the order — an `endsAt` before `startsAt` is stored as '
                       + 'sent and the entry then reads as `overdue` immediately.',
                   },
