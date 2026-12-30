@@ -197,15 +197,19 @@ A date you compare `startsAt`, `endsAt` or `recurrence.until` with may be writte
 
 - **A bound takes or leaves a whole day together with its first moment.** A whole day (`2026-12-24`) begins at 00:00 UTC, so
   `$gt: "2026-12-24"` leaves out an entry of `2026-12-24T00:00:00.000Z` too, and `$lte` takes both.
-- **`$eq`, `$ne`, `$in` and `$nin` tell the two apart:** a whole day is a value of its own.
+- **`$eq`, `$ne`, `$in`, `$nin` and `$all` tell the two apart:** a whole day is a value of its own.
 - **A date with no clear meaning is a `400`** that names the field and what to send: `03/04/2026` is 3 April or 4 March, and
   `2026-12-24T10:00` is another moment in each country until it has its zone.
-- **A year or a month alone (`2026`, `2026-12`), a `$regex` and `null` are compared as you sent them.**
+- **A year or a month alone (`2026`, `2026-12`), a `$regex`, `null` and a date inside `$expr` are compared as you sent them.**
 
 #### Entries with an unclear date
 
-An entry stored before 7.0 can hold a date with no clear meaning. It stays as it was written, and it is never `overdue`:
-it keeps its stored status, in the rows and in a `status` you filter on with `deriveStatus`.
+An entry stored before 7.0 can hold a date with no clear meaning. The date stays as it was written, and a filter and a sort
+compare it as text. An entry whose due moment (`endsAt`, or `startsAt` without one) is such a date is never `overdue`: it keeps
+its stored status, in the rows and in a `status` you filter on with `deriveStatus`.
+
+An unresolved version of an entry keeps its dates as they were sent. When its due moment is not written as `2026-12-24` or
+`2026-12-24T10:00:00.000Z`, it keeps its stored status too.
 
 Every row of `filter` names such dates in `unclearDates`, for example `"unclearDates": ["startsAt", "recurrence.until"]`; a row
 without one has no such field, and a date your `projection` leaves out is not named. `unclearDates: true` answers only these

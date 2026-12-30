@@ -7,7 +7,7 @@
  * A stored date is text in the standard form, so text order is time order. A caller's date is not: `24.12.2026` sorts after every ISO date, and
  * `2026-12-24T10:00+01:00` after a moment later than it. {@link withClearDates} turns each into the standard form, at any depth, and refuses one with
  * no clear meaning, naming the field and what to send. Kept as sent: a year or a month (`2026-12`, compared as the beginning of a text), a pattern,
- * `null`, an existence test, a list compared as a whole, and a field of another name.
+ * an expression (`$expr`), `null`, an existence test, a list compared as a whole, and a field of another name.
  *
  * ## A whole day and its first moment
  *
@@ -31,13 +31,13 @@ const DATE_PATHS: readonly string[] = ['startsAt', 'endsAt', 'recurrence.until']
 export const DATES_IN_A_FILTER = 'On a chrono entry\'s `startsAt`, `endsAt` and `recurrence.until`, a date to compare with may be written in any form with one clear '
   + 'meaning (`2026-12-24`, `24.12.2026`, `2026-12-24T10:00+01:00`) and means that day or moment: a bound takes or leaves a whole day together with its first '
   + 'moment in UTC. One with no clear meaning (`03/04/2026`, a time without its zone) is refused, naming the field and what to send. A year or a month alone '
-  + '(`2026-12`) and a pattern are compared as text.';
+  + '(`2026-12`), a pattern and a date inside `$expr` are compared as text.';
 
 const FIRST_MOMENT = 'T00:00:00.000Z';
 const LOGICAL: ReadonlySet<string> = new Set(['$and', '$or', '$nor']);
 /** The operators that compare with one date and with a list of them, in both grammars of a filter (`$gte` and `gte`). */
 const WITH_ONE: ReadonlySet<string> = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte']);
-const WITH_A_LIST: ReadonlySet<string> = new Set(['in', 'nin']);
+const WITH_A_LIST: ReadonlySet<string> = new Set(['in', 'nin', 'all']);
 
 const isDoc = (v: unknown): v is Doc => v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date);
 const nameOf = (operator: string): string => operator.replace(/^\$/, '');

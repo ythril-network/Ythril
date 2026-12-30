@@ -101,6 +101,9 @@ export function datePassedPolicy(
   return fromSchema ?? stated(meta?.whenDuePasses) ?? DEFAULT_DATE_PASSED;
 }
 
+/** The chrono types a passed due moment does not make overdue: the ones listed, or all but the ones listed, an entry without a type among them. */
+export type TypesExemptFromTheClock = readonly string[] | { readonly allBut: readonly string[] };
+
 /**
  * The chrono types in this space whose passed dates mean NOTHING — what the query builder needs.
  *
@@ -109,15 +112,14 @@ export function datePassedPolicy(
  * the whole failure this module exists to prevent, and it would land in the one door where it is hardest to
  * see: a filter that silently matches records reading as something else.
  *
- * **When the SPACE tier says `nothing`, the set is not enumerable** — every type is exempt, including types
- * no schema declares. `null` says that, and the builder branches on it; an empty array would say the
- * opposite while looking similar, which is the absent-versus-empty conflation this codebase has paid for
- * more than once.
+ * **When the SPACE tier says `nothing`, the set is not enumerable** — a type no schema declares is exempt too.
+ * So the answer names the other side then, `allBut` the types whose own schema says `overdue`: a type overrides
+ * its space in both directions, as it does for one entry.
  */
 export function typesWhereDatePassedMeansNothing(
   meta: Pick<SpaceMeta, 'typeSchemas' | 'whenDuePasses'> | undefined,
-): readonly string[] | null {
-  if (datePassedPolicy(meta, undefined) === 'nothing') return null;
+): TypesExemptFromTheClock {
   const declared = meta?.typeSchemas?.chrono ?? {};
-  return Object.keys(declared).filter(t => stated(declared[t]?.whenDuePasses) === 'nothing');
+  const typesSaying = (policy: DatePassedPolicy) => Object.keys(declared).filter(t => stated(declared[t]?.whenDuePasses) === policy);
+  return datePassedPolicy(meta, undefined) === 'nothing' ? { allBut: typesSaying('overdue') } : typesSaying('nothing');
 }

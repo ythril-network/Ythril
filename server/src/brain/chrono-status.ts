@@ -22,8 +22,10 @@ import type { DatePassedPolicy } from '../config/types-knowledge.js';
  * every chrono read path (see `getChronoById` and `withDerivedStatusForPage`), and the status filter is
  * translated to match.
  *
- * A due moment with no clear meaning (`util/clear-date.ts`) has not passed: the entry keeps its stored status. The JavaScript date parser
- * is not asked, because it guesses: it reads `03/04/2020` as 4 March and a time without a zone by the clock of the server.
+ * A due moment outside the standard form (`util/clear-date.ts`) has not passed: the entry keeps its stored status. Every stored date with a clear
+ * meaning is in that form, but for an open version of an entry, whose dates stay as they were sent. The status filter compares the stored text, so
+ * it asks for the same form (`duePassed`), and a row never says `overdue` where that filter cannot find it. The JavaScript date parser is not
+ * asked about another form, because it guesses: it reads `03/04/2020` as 4 March and a time without a zone by the clock of the server.
  *
  * Known limitation: the entry's embedding is built from the stored status, so a derived-`overdue` entry
  * still embeds as `upcoming` — semantic search for "overdue" won't rank it. That is the trade-off for
@@ -50,6 +52,6 @@ export function deriveChronoStatus(
   // now the schema's to say. `nothing` returns the STORED status, which is what the reporter needed — there
   // is no second field to read, because the field means what it says again.
   if (datePassed === 'nothing') return entry.status;
-  const due = clearDate(entry.endsAt ?? entry.startsAt).date;
-  return due !== undefined && Date.parse(due) < now.getTime() ? 'overdue' : entry.status;
+  const due = entry.endsAt ?? entry.startsAt;
+  return clearDate(due).date === due && Date.parse(due) < now.getTime() ? 'overdue' : entry.status;
 }
