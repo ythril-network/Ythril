@@ -12,6 +12,9 @@
  * - A row says the status the filter finds it by: whatever fields the caller asks for, and whichever types of the space go overdue.
  * - The rows of `filter` name the unclear dates of an entry (`unclearDates`), and `filter` finds such entries with `unclearDates: true`. The mark is
  *   computed at each read, never stored, so it goes when the date is corrected. An open version of an entry is left out: nobody can edit one.
+ * - After a start, the dates a space stores are read once more, and a clear one from before 7.0 is turned then (`sync/stored-dates.ts`). Until that has
+ *   ended, a filter on dates can miss an entry. So an answer about chrono names the spaces it read whose dates are still being read
+ *   (`datesBeingRead`), and an answer that names none is complete.
  *
  * Asked in a space for each way the rule on passed dates can stand, because the filter is built differently for each: no rule, a type for which a
  * passed date means nothing, and a space for which it means nothing with one type that goes overdue all the same.
@@ -159,6 +162,35 @@ for (const [space, { says }] of Object.entries(SPACES)) for (const [transport, f
     });
   });
 }
+
+describe('an answer while the stored dates of a space are still being read', { skip }, () => {
+  const [HELD, READ] = Object.keys(SPACES);
+  /** The spaces an answer names as still being read, by each transport. */
+  const NAMED = {
+    REST: async args => (await d.rest(admin, 'POST', '/api/filter', { limit: 1, ...args })).body?.data,
+    MCP: async args => (await d.mcp(admin, 'filter', { limit: 1, ...args })).structured,
+  };
+
+  for (const [transport, answerTo] of Object.entries(NAMED)) {
+    it(`${transport}: names the space, for chrono alone, until its dates were read to the end`, async () => {
+      const { holdDatesOf, releaseDatesOf } = await import('../../server/dist/sync/positions-ready.js');
+      const named = async (args) => {
+        const answer = await answerTo(args);
+        assert.equal(typeof answer?.total, 'number', `no answer to ${JSON.stringify(args)}`);
+        return answer.datesBeingRead;
+      };
+      holdDatesOf([HELD]);
+      try {
+        assert.deepEqual(await named({ space: HELD, collection: 'chrono', unclearDates: true }), [HELD]);
+        assert.deepEqual(await named({ space: HELD, collection: 'chrono' }), [HELD]);
+        assert.deepEqual(await named({ collection: 'chrono' }), [HELD], 'of all spaces it read, the one');
+        assert.equal(await named({ space: READ, collection: 'chrono' }), undefined, 'another space');
+        assert.equal(await named({ space: HELD, collection: 'entities' }), undefined, 'a collection without such dates');
+      } finally { releaseDatesOf(HELD); }
+      assert.equal(await named({ space: HELD, collection: 'chrono' }), undefined, 'read to the end');
+    });
+  }
+});
 
 describe('one page over several spaces', { skip }, () => {
   for (const [transport, filter] of Object.entries(DOORS)) {
