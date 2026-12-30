@@ -228,6 +228,30 @@ describe('a removed record takes the edges written here that name it (real Mongo
     await holds({ gone: [old], kept: [fresh] });
   });
 
+  it('a file uploaded while a delete is repeated whose bytes are gone already keeps the edge it was given', async () => {
+    await acts.seed('a.txt');
+    const old = await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
+    // What a delete leaves that a failure stopped once its bytes had gone.
+    fs.rmSync(path.join(acts.root(), 'a.txt'));
+    const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+    const original = proto.insertMany;
+    let fresh;
+    // When the repeated delete is noted, which is after it looked for the bytes.
+    proto.insertMany = async function uploading(...args) {
+      const answer = await original.apply(this, args);
+      if (fresh === undefined && this.collectionName === `${S}_file_tombstones`) {
+        fs.writeFileSync(path.join(acts.root(), 'a.txt'), 'another document');
+        const looked = Date.now();
+        while (Date.now() === looked) { /* the edge is written in a later millisecond than the look, as its time says */ }
+        fresh = await edges.put({ from: 'e2', to: 'a.txt', toKind: 'file', at: new Date().toISOString() });
+      }
+      return answer;
+    };
+    try { done(await acts.del('REST', 'a.txt')); } finally { proto.insertMany = original; }
+    assert.ok(fresh, 'fixture: the repeated delete was not noted, so no file was uploaded during it');
+    await holds({ gone: [old], kept: [fresh] });
+  });
+
   it('a file uploaded into a folder while it is deleted inherits no edge of the file that was at its path, and keeps its own', async () => {
     await acts.seed('dir/a.txt');
     const old = await edges.put({ from: 'e1', to: 'dir/a.txt', toKind: 'file' });

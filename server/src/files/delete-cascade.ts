@@ -91,6 +91,7 @@ let steps: Partial<DeleteSteps> | null = null;
 export function setDeleteStepsForTest(next: Partial<DeleteSteps> | null): void { steps = next; }
 
 export async function deleteFileCascade(spaceId: string, filePath: string, actor?: WebhookActor): Promise<void> {
+  const lookedAt = new Date().toISOString();   // BEFORE the look at the bytes
   // The bytes under whichever spelling they are held (Q-581): the name a listing gives acts on the file the byte doors serve under it.
   const abs = await storedAbsOf(spaceId, filePath);
   const present = await bytesPresent(abs);
@@ -102,7 +103,8 @@ export async function deleteFileCascade(spaceId: string, filePath: string, actor
   // refuses the delete (`ActNotRecorded`) before a byte goes.
   let movedHere: MoveMarker[] = [];
   const bytesGoFrom = await withPendingTombstones(spaceId, [filePath], {}, async (pending) => {
-    const from = new Date().toISOString();   // from here on another file can be uploaded at the path, and an edge written since is that file's
+    // From here on another file can be uploaded at the path, and an edge written since is that file's. Where the bytes were gone already, from the look on.
+    const from = present ? new Date().toISOString() : lookedAt;
     // A concurrent delete that got there first has done this half; anything else is the caller's failure.
     await actUnderPendingTombstones(pending, async () => {
       if (!present) return;
