@@ -239,13 +239,26 @@ describe('a chrono entry that arrives', { skip }, () => {
     assert.deepEqual(await open(), beside(maxOpenVersions));
   });
 
+  it('a copy that wins and is overtaken by a newer entry leaves no content open twice', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses, version(BEFORE_7[loses]));
+    await page(copy(wins), newer());
+    assert.equal((await chrono().findOne({ _id: 'P' })).seq, SEQ + 1);
+    assert.deepEqual(await open(), [loses]);
+  });
+
   it('copies that win and are overtaken by a newer entry bring one content more than eleven, however many come', async () => {
     const [{ pair: [wins, loses] }] = await pairsThatStay();
     const later = [0, 1, 2], at = (n, startsAt) => entry('P', { startsAt }, { seq: SEQ + n });
-    await withOpen(maxOpenVersions + 1 - later.length, loses, ...later.map(n => version(wins, { forkAt: SEQ + n })));
+    const others = maxOpenVersions + 1 - later.length;
+    await withOpen(others, loses, ...later.map(n => version(wins, { forkAt: SEQ + n })));
     // The content the copy displaces is set aside before the copy becomes the entry, and by then the entry is the newer one of the page.
     for (const n of later) await page(at(n, wins), at(n + 1, loses));
     assert.equal((await chrono().findOne({ _id: 'P' })).seq, SEQ + later.length);
+    assert.equal((await idsOf()).length, maxOpenVersions + 2);
+    // A second text of every one of them in one page is the most that an entry has open for a time.
+    const before7 = [...Array.from({ length: others }, (_, i) => other(i, '31 Dec 2026')), ...later.map(n => version(BEFORE_7[wins], { forkAt: SEQ + n })), version(BEFORE_7[loses])];
+    assert.equal((await page(...before7)).forkDepthRefused, 0);
     assert.equal((await idsOf()).length, maxOpenVersions + 2);
   });
 
