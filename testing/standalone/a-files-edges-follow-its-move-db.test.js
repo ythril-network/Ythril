@@ -567,6 +567,51 @@ describe('a file\'s edges follow its move (real MongoDB)', { skip }, () => {
     assert.deepEqual(await edges.all(), ['e1 -> a.txt']);
   });
 
+  // The same while the edges are going, whatever moment of it: the new file keeps the edge it is given, and every edge that had not gone yet.
+  for (const [when, method, runsAgain, gone] of [
+    ['between two transactions of edges', 'insertMany', false, 1],
+    ['once a transaction of edges has begun and before it reads them', 'find', false, 1],
+    ['while a transaction of edges runs that has to run again', 'find', true, 0],
+  ]) {
+    it(`a file uploaded at the old path ${when} keeps the edge it is given`, async () => {
+      edgesATransaction(1);
+      await acts.seed('a.txt');
+      const old = [];
+      for (const n of [1, 2, 3]) old.push(await edges.put({ from: `e${n}`, to: 'a.txt', toKind: 'file' }));
+      let uploaded = false;
+      const upload = async () => {
+        uploaded = true;
+        fs.writeFileSync(path.join(acts.root(), 'a.txt'), 'another document');
+        await edges.put({ from: 'e9', to: 'a.txt', toKind: 'file' });
+        // A write to the edge that the open transaction is about to take: the store ends the transaction, and it runs from its start.
+        if (runsAgain) await acts.door.coll(S, 'edges').updateMany({ _id: { $in: old.map(e => e._id) } }, { $set: { weight: 1 } });
+      };
+      const proto = Object.getPrototypeOf(acts.door.mongo.col('probe'));
+      const original = proto[method];
+      const isTheMoves = (coll, args) => !uploaded && coll.collectionName === `${S}_edges` && args[1]?.session !== undefined;
+      proto[method] = method === 'insertMany'
+        ? async function uploading(...args) {
+          const answer = await original.apply(this, args);
+          if (isTheMoves(this, args)) await upload();
+          return answer;
+        }
+        : function uploading(...args) {
+          const cursor = original.apply(this, args);
+          if (!isTheMoves(this, args)) return cursor;
+          const read = cursor.toArray.bind(cursor);
+          cursor.toArray = async () => { await upload(); return await read(); };
+          return cursor;
+        };
+      try { await acts.move('REST', 'a.txt', 'b.txt'); } finally { proto[method] = original; }
+      assert.ok(uploaded, 'fixture: no transaction of the move read or wrote an edge');
+
+      const now = await edges.all();
+      assert.ok(now.includes('e9 -> a.txt'), `the edge of the new file followed the old one: ${now.join(', ')}`);
+      assert.equal(now.filter(e => e.endsWith('-> b.txt')).length, gone, `the edges that went are not the ones taken before the upload: ${now.join(', ')}`);
+      assert.equal(now.length, 4, 'an edge is at both paths, or at neither');
+    });
+  }
+
   it('someone who keeps writing edges to the old path cannot keep the move running: it stops, is owed, and a retry finishes it', async () => {
     await acts.seed('a.txt');
     await edges.put({ from: 'e1', to: 'a.txt', toKind: 'file' });
