@@ -81,9 +81,10 @@ export interface ArrivedBytes {
   sha256: string;
   door: FileArrivalDoor;
   /**
-   * The peer that delivered the bytes: the author of a row NEW here, whose deliverer stamp it carries. Absent for a repair, which
-   * only ever brings an EXISTING row up to date: that row keeps the author and deliverer it already has, so no peer is handed the
-   * power an upstream's deletion stands on (`sync/deletion-authority.ts`) over a file it may never have sent.
+   * The peer that delivered the bytes: the author of a row NEW here, whose deliverer stamp it carries. Absent for a repair that brings
+   * an EXISTING row up to date: that row keeps the author and deliverer it already has, so no peer is handed the power an upstream's
+   * deletion stands on (`sync/deletion-authority.ts`) over a file it may never have sent. A repair of bytes with no row names the peer
+   * that gave its record.
    */
   from?: AuthorRef;
   /** Set when this is a repair of a file already held: counted under its reason instead of `recorded`. */

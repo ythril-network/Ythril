@@ -372,7 +372,11 @@ export async function syncFiles(
               // a decomposed name the bytes are not at it.
               const recorded = await recordHeldFile({
                 member, spaceId, remoteSpaceId, networkId, key, local, opts, turn,
-                stillHeld: async () => diskStillHolds((await heldFileAt(spaceId, local.diskPath)).abs, local),
+                // A deletion that began since the cycle's first read counts as well, as it does before pulled bytes are written below.
+                stillHeld: async () => {
+                  const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: local.sha256 }]);
+                  return !again.shadowed.has(key) && !again.undecided.has(key) && diskStillHolds((await heldFileAt(spaceId, local.diskPath)).abs, local);
+                },
               });
               if (recorded) await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
               reportSpaceRecovered(REPAIR_STEP, spaceId, key);
