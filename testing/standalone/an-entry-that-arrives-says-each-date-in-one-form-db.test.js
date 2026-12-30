@@ -16,7 +16,9 @@
  *   way round: the member that sent the copy was sent the entry before that, and would keep its own for good.
  * - Where an entry has as many open versions as it may have, places are counted by content: one that says what the entry or another one says takes
  *   none, in whichever text it arrives or is held, and a copy that becomes the entry gives up its own. Refused, it would leave two members with two
- *   entries for good. Other content is refused there as ever, and a redacted version takes its place.
+ *   entries for good. Other content is refused there as ever, what the page itself brought counted in, and a redacted version takes its place.
+ * - No content goes that is still open somewhere: one that says what the entry says goes only where its place is needed. An entry that moves on from a
+ *   content that is open beside it can have one more than ten for good, and even then what is open already is not refused.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -143,12 +145,18 @@ describe('a chrono entry that arrives', { skip }, () => {
 
   const saysOf = ({ startsAt }) => Object.keys(BEFORE_7).find(day => BEFORE_7[day] === startsAt) ?? startsAt;
   const copy = (startsAt) => entry('P', { startsAt });
-  /** `P` with one open version less than it may have, each of another content, and beside them `open`. */
-  async function almostFull(startsAt, ...open) {
+  const OTHER = '2026-12-31', NEW = '2027-01-01';
+  const other = (i, startsAt = OTHER) => version(startsAt, { title: `title ${i}` });
+  /** `P` with `others` open versions, each of another content, and beside them `open`. */
+  async function withOpen(others, startsAt, ...open) {
     await stored(copy(startsAt));
-    const others = Array.from({ length: maxOpenVersions - 1 }, (_, i) => version('2026-12-31', { title: `title ${i}` }));
-    for (const v of [...others, ...open]) await stored({ ...v, seq: SEQ + 1 });
+    for (const v of [...Array.from({ length: others }, (_, i) => other(i)), ...open]) await stored({ ...v, seq: SEQ + 1 });
   }
+  /** `P` with one open version less than it may have, and beside them `open`. */
+  const almostFull = (startsAt, ...open) => withOpen(maxOpenVersions - 1, startsAt, ...open);
+  /** What the open versions of `P` say, and what `others` open versions of another content each say beside `contents`. */
+  const open = async () => (await rows()).filter(r => r.forkOf === 'P').map(saysOf).sort();
+  const beside = (others, ...contents) => [...contents, ...Array(others).fill(OTHER)].sort();
   /**
    * What says nothing new to an entry that has as many open versions as it may have. `wins` is the content that is the entry of the two and `loses`
    * the other one: `was` is stored as the entry, `open` as the last of its versions, and each ends with `wins` as the entry and `loses` open once.
@@ -167,16 +175,63 @@ describe('a chrono entry that arrives', { skip }, () => {
   for (const [what, make] of Object.entries(NOTHING_NEW)) {
     it(`${what} is not refused at the most open versions an entry may have, and takes no place`, async () => {
       const [{ pair: [wins, loses] }] = await pairsThatStay();
-      const { was, open, arrive } = make(wins, loses);
-      await almostFull(was, ...(open ? [version(open)] : []));
+      const { was, open: last, arrive } = make(wins, loses);
+      await almostFull(was, ...(last ? [version(last)] : []));
       assert.equal((await page(...arrive)).forkDepthRefused, 0);
       assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
-      const versions = (await rows()).filter(r => r.forkOf === 'P').map(saysOf);
-      assert.deepEqual(versions.sort(), [loses, ...Array(maxOpenVersions - 1).fill('2026-12-31')].sort());
+      assert.deepEqual(await open(), beside(maxOpenVersions - 1, loses));
       // Any other content still finds no room.
-      assert.equal((await page(version('2027-01-01'))).forkDepthRefused, 1);
+      assert.equal((await page(version(NEW))).forkDepthRefused, 1);
     });
   }
+
+  const newer = () => entry('P', { startsAt: '2027-02-01' }, { seq: SEQ + 1 });
+  /** What a page brings before another content that finds no room behind it; `last` is the open version that stands beside the others before the page. */
+  const COUNTED = {
+    'a copy it sets aside': (wins, loses) => ({ bring: copy(loses), stay: loses }),
+    'an open version it brings': (wins, loses) => ({ bring: version(loses), stay: loses }),
+    'a newer entry, beside which the content of the older one takes a place': (wins) => ({ last: version(wins), bring: newer(), stay: wins }),
+  };
+  for (const [what, make] of Object.entries(COUNTED)) {
+    it(`a page counts ${what}`, async () => {
+      const [{ pair: [wins, loses] }] = await pairsThatStay();
+      const { last, bring, stay } = make(wins, loses);
+      await almostFull(wins, ...(last ? [last] : []));
+      assert.equal((await page(bring, version(NEW))).forkDepthRefused, 1);
+      assert.deepEqual(await open(), beside(maxOpenVersions - 1, stay));
+    });
+  }
+
+  it('an open version that says what the entry says stays when a second text of one beside it arrives, because no place is needed', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(maxOpenVersions - 2, wins, version(wins), version(BEFORE_7[loses]));
+    assert.equal((await page(version(loses))).forkDepthRefused, 0);
+    assert.deepEqual(await open(), beside(maxOpenVersions - 2, wins, loses));
+  });
+
+  it('an entry that moves on from a content that is open beside it keeps every open version, and what is open already is not refused', async () => {
+    const [{ pair: [wins] }] = await pairsThatStay();
+    await almostFull(wins, version(wins));
+    // The content of the entry takes no place when the new one arrives, and stands for itself as soon as the entry says something else.
+    assert.equal((await page(version(NEW), newer())).forkDepthRefused, 0);
+    const all = beside(maxOpenVersions - 1, wins, NEW);
+    assert.deepEqual(await open(), all);
+    assert.equal((await page(other(0, '31 Dec 2026'))).forkDepthRefused, 0);
+    assert.equal((await open()).length, all.length);
+    assert.equal((await page(version('2027-01-02'))).forkDepthRefused, 1);
+  });
+
+  it('a page with very many texts of one content leaves that content open once', async () => {
+    const [{ pair: [wins] }] = await pairsThatStay();
+    await almostFull(wins);
+    const two = n => String(n).padStart(2, '0');
+    // Noon in UTC, as the clocks of 24 zones show it.
+    const texts = Array.from({ length: 24 }, (_, hour) => `2026-12-25T${two(hour)}:00${hour < 12 ? '-' : '+'}${two(Math.abs(hour - 12))}:00`);
+    await page(...texts.map(text => version(text)));
+    const [moment, ...more] = (await rows()).filter(r => texts.includes(r.startsAt));
+    assert.ok(moment, 'the moment is open');
+    assert.deepEqual([more.length, (await idsOf()).length], [0, maxOpenVersions]);
+  });
 
   it('a redacted open version takes a place whatever it said, so what it was made from finds none beside it', async () => {
     const [{ pair: [wins, loses] }] = await pairsThatStay();
@@ -184,6 +239,15 @@ describe('a chrono entry that arrives', { skip }, () => {
     const before = await idsOf();
     assert.equal((await page(version(BEFORE_7[loses]))).forkDepthRefused, 1);
     assert.deepEqual(await idsOf(), before);
+  });
+
+  it('two redacted open versions that read alike both stay, because what they said is not known', async () => {
+    const redacted = ['one', 'two'].map(was => ({ ...version('2026-12-25', { contentRedacted: true, contentRedactedAt: '2026-09-02T00:00:00.000Z' }), _id: `made from text ${was}` }));
+    await withOpen(0, '2026-12-24', ...redacted);
+    // One in a text from before 7.0 makes the server compare them.
+    const compared = version('31 Dec 2026');
+    await page(compared);
+    assert.deepEqual(await idsOf(), [...redacted, compared].map(v => v._id).sort());
   });
 
   for (const [held, arriving] of PAIRS) {
