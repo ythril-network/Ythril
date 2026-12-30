@@ -483,7 +483,7 @@ export class BrainComponent implements OnInit, OnDestroy {
   /** THE flag: the open id is one of the caller's personal views. Every write control on the page asks it (a view never writes). */
   readonly isView = computed(() => this.viewsStore.isView(this.activeSpaceId()));
   /** What this page does with the schema and the conversion: the settings pop-up on a space or a type, the Review tab's count, the data model's pencil. */
-  readonly links = brainSchemaLinks(this.spaceSettings, this.activeSpaceId, this.isView);
+  readonly links = brainSchemaLinks(this.spaceSettings, this.activeSpaceId, this.isView, () => this.spaceMeta.read(this.isView() ? null : this.activeSpaceId()));
   /** The open view with what it reads now, or undefined while a space is open. */
   readonly activeView = computed(() => this.viewsStore.byId(this.activeSpaceId()));
   /** The spaces the caller reads, as the create dialog's member picker offers them (a view is never a member). */
@@ -511,14 +511,12 @@ export class BrainComponent implements OnInit, OnDestroy {
    * The dialog patches `SpacesStore`, but that instance is provided per host — the one here is empty and
    * nothing reads it. Refetching the list instead would also discard the per-space stats hanging off each
    * row, which cost one request each. So the record is merged in place and the stats are left alone: a
-   * label or quota edit does not change any count. The Review tab's count of unconverted records is read again when the pop-up
-   * closes (`brain-schema-links.ts`), after the run a converting save started has had its chance to finish.
-   *
-   * The open space's meta is read again: the save may have changed its types or its validation, which the forms and the Data model tab show.
+   * label or quota edit does not change any count. The Review tab's count of unconverted records, and the space's meta with the types and the
+   * validation the forms and the Data model tab show, are read again when the pop-up closes (`brain-schema-links.ts`), after the run a converting
+   * save started has had its chance to finish.
    */
   onSpaceSaved(space: Space): void {
     this.spaces.update(list => list.map(sv => sv.space.id === space.id ? { ...sv, space } : sv));
-    if (space.id === this.activeSpaceId()) this.spaceMeta.read(space.id);
   }
 
   /** The chip's record count and network tooltip are `space-chip.ts`'s. */

@@ -1,7 +1,7 @@
 /**
  * The Brain page's read of the open space's meta: its types, their fields and its validation, which the forms and the Data model tab take from
- * `BrainStore.spaceMeta`. The page asks for it when a space is opened, when a view is opened (which has none), and when the open space was saved in
- * its settings.
+ * `BrainStore.spaceMeta`. The page asks for it when a space is opened, when a view is opened (which has none), and when the settings pop-up closes: a
+ * save in it may have changed the space, and records a save converts are converted while the pop-up still stands.
  *
  * - `BrainStore.spaceMeta` is never another space's than the open one's: what was read of the space that was left goes at once. The same space read
  *   again keeps what it has until the new answer comes, and for good when none does.

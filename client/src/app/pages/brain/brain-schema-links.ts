@@ -46,6 +46,7 @@ export class BrainSchemaLinks {
     private readonly state: SpaceSettingsState,
     private readonly spaceId: Signal<string>,
     private readonly isView: Signal<boolean>,
+    settingsClosed: () => void,
     private readonly injector: Injector,
   ) {
     this.api(AuthApi)?.verifyToken().subscribe({ next: me => this.rights.set(me.rights ?? null), error: () => this.rights.set(null) });
@@ -58,7 +59,7 @@ export class BrainSchemaLinks {
     let settingsOpen = false;
     effect(() => {
       const open = this.state.settingsSpace() !== null;
-      if (settingsOpen && !open) untracked(() => this.refresh());
+      if (settingsOpen && !open) untracked(() => { this.refresh(); settingsClosed(); });
       settingsOpen = open;
     });
   }
@@ -125,7 +126,10 @@ export class BrainSchemaLinks {
   }
 }
 
-/** The Brain page's links into the schema and the conversion; call as a field initializer, AFTER the signals it reads are declared. */
-export function brainSchemaLinks(state: SpaceSettingsState, spaceId: Signal<string>, isView: Signal<boolean>): BrainSchemaLinks {
-  return new BrainSchemaLinks(state, spaceId, isView, inject(Injector));
+/**
+ * The Brain page's links into the schema and the conversion; call as a field initializer, AFTER the signals it reads are declared. `settingsClosed` is
+ * called each time the settings pop-up closes.
+ */
+export function brainSchemaLinks(state: SpaceSettingsState, spaceId: Signal<string>, isView: Signal<boolean>, settingsClosed: () => void): BrainSchemaLinks {
+  return new BrainSchemaLinks(state, spaceId, isView, settingsClosed, inject(Injector));
 }

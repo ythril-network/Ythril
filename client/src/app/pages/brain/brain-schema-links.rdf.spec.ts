@@ -23,7 +23,7 @@ function links(spaceId = 'platform') {
   TestBed.configureTestingModule({ imports: [getTranslocoModule()], providers: [SpaceSettingsState] });
   const state = TestBed.inject(SpaceSettingsState);
   const id = signal(spaceId);
-  const l = runInInjectionContext(TestBed.inject(Injector), () => new BrainSchemaLinks(state, id, signal(false), TestBed.inject(Injector)));
+  const l = runInInjectionContext(TestBed.inject(Injector), () => new BrainSchemaLinks(state, id, signal(false), () => undefined, TestBed.inject(Injector)));
   return { l, state, id, runs: TestBed.inject(RdfExportRuns) };
 }
 
