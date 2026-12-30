@@ -28,9 +28,9 @@ export function peerBoundTo(record: object | null | undefined): string | undefin
  * consent carries the peer's rights matrix and NO peer binding, so every `peerBoundTo()` reader and every peer revocation takes it
  * for the operator's own tooling and it outlives the peer.
  *
- * One question, asked by both doors, so the two cannot disagree on what counts as special-purpose. The rest of the middleware keeps
- * `schemaLibrary` out of every other route (`performAuth`), but the consent route authenticates a token pasted in its body and never
- * passes through it. `view-acts.ts` asks a narrower question ("may this own a view": peer-bound only) and keeps its own.
+ * One question, asked by both doors, so the two cannot disagree on what counts as special-purpose. The guards keep `schemaLibrary` out
+ * of every other route (`resolveAuthTimed`), but the consent route authenticates a token pasted in its body and never passes through
+ * one. `view-acts.ts` asks a narrower question ("may this own a view": peer-bound only) and keeps its own.
  *
  * @param act  What was attempted; the refusal says it cannot, and says what to do instead.
  */

@@ -241,6 +241,12 @@ async function resolveAuthTimed(
     res.status(PEER_DOOR_STATUS).json({ error: PEER_DOOR_MESSAGE, code: PEER_DOOR_CODE });
     return null;
   }
+  // A library access token reads the published schema library and nothing else: refused here, on every other route and tool, whatever its
+  // rights say. The published library resolves its own token (`acceptSchemaLibraryToken`).
+  if ('schemaLibrary' in record && record.schemaLibrary) {
+    res.status(403).json({ error: 'Library access tokens may only be used on the schema library public endpoint' });
+    return null;
+  }
   return { record, bearer };
 }
 
@@ -513,7 +519,7 @@ function announceViewMembers(res: Response, spaces: readonly string[]): void {
 /**
  * Middleware that requires a valid Bearer PAT token.
  * Sets req.authToken on success.
- * SchemaLibrary-scoped tokens are rejected here — they are only valid on
+ * A library access token is refused here as by every guard (`resolveAuthTimed`): it is only valid on
  * GET /api/schema-library/public* via acceptSchemaLibraryToken.
  */
 export async function requireAuth(
@@ -553,12 +559,6 @@ async function performAuth(
   const auth = await resolveAuthOrFail(req, res, { onChallenge, recordInvalidMetric: true });
   if (!auth) return;
   const { record, bearer } = auth;
-
-  // schemaLibrary tokens have no space/admin access — reject them on all other routes
-  if ('schemaLibrary' in record && record.schemaLibrary) {
-    res.status(403).json({ error: 'Library access tokens may only be used on the schema library public endpoint' });
-    return;
-  }
 
   authAttemptsTotal.inc({ result: 'success' });
   attachToken(req, res, next, record, bearer);

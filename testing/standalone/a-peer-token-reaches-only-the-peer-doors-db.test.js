@@ -9,6 +9,9 @@
  * answered `403 { code: 'peer_door' }` and nothing runs. On the file door it also meets the sync doors' own guards: a space no network
  * shared with that peer carries is refused, and an upload from a peer the network's direction does not let push here is refused.
  *
+ * A schema-library token is the other token made for one purpose, and is held to the same rule by the same walk: every authenticated route
+ * but the published library (`/api/schema-library/public*`) answers it `403` and names the library, whatever its rights say.
+ *
  * ## What was true before
  *
  * A peer token passed every route its rights matrix reached (`performAuth` refused only library tokens), so a pub/sub subscriber
@@ -45,7 +48,11 @@ function isPeerDoor(method, path) {
   return false;
 }
 
-let door; let server; let peerKey; let adminKey;
+/** The one door of a schema-library token. */
+const isLibraryDoor = (path) => path === '/api/schema-library/public' || path.startsWith('/api/schema-library/public/');
+const isLibraryRefusal = (a) => a.status === 403 && /[Ll]ibrary access tokens/.test(String(a.body.error));
+
+let door; let server; let peerKey; let adminKey; let libraryKey;
 
 /** A route pattern made concrete: a space parameter names the test space, every other parameter a value nothing matches. */
 function concrete(path) {
@@ -84,27 +91,44 @@ describe('a peer-bound token reaches only the peer doors', { skip }, () => {
       rights: { instanceAdmin: false, createSpaces: false, floor: null, perSpace: { [S]: area, [OTHER]: area } },
     })).plaintext;
     adminKey = (await tokens.createToken({ name: 'admin', admin: true })).plaintext;
+    libraryKey = (await tokens.createToken({
+      name: 'library', schemaLibrary: true,
+      rights: { instanceAdmin: false, createSpaces: true, floor: area, perSpace: {}, spaceAdmin: { floor: true, spaces: [] } },
+    })).plaintext;
     server = await listenApp();
   });
   after(async () => { await server?.close(); await door?.close(); });
   beforeEach(async () => { await door.reset(); });
 
-  it('every authenticated route but the peer doors answers a peer token 403 peer_door (derived from the mounted routes)', async () => {
+  /** Ask every authenticated route that is no door of the token's own, and name each one that answered anything but its refusal. */
+  async function walk(key, isOwnDoor, isRefusal) {
     const asked = [];
     const open = [];
     for (const r of mountedRoutes()) {
       const method = r.method.toUpperCase();
       if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || r.path.includes('*') || r.path.includes('(')) continue;
-      if (isPeerDoor(method, r.path)) continue;
+      if (isOwnDoor(method, r.path)) continue;
       const path = concrete(r.path);
       const probe = await ask(method, path, 'ythril_zqnotatoken0000000000000000000000');
       if (probe.status !== 401) continue;   // a public route: it never resolves a token, so no token kind is refused there
-      const a = await ask(method, path, peerKey);
+      const a = await ask(method, path, key);
       asked.push(`${method} ${r.path}`);
-      if (!isPeerDoorRefusal(a)) open.push(`${method} ${r.path} -> ${a.status} ${JSON.stringify(a.body).slice(0, 120)}`);
+      if (!isRefusal(a)) open.push(`${method} ${r.path} -> ${a.status} ${JSON.stringify(a.body).slice(0, 120)}`);
     }
     assert.ok(asked.length >= 150, `only ${asked.length} authenticated route(s) were asked: the walk is wrong, not the code`);
+    return open;
+  }
+
+  it('every authenticated route but the peer doors answers a peer token 403 peer_door (derived from the mounted routes)', async () => {
+    const open = await walk(peerKey, isPeerDoor, isPeerDoorRefusal);
     assert.deepEqual(open, [], `a peer-bound token passed ${open.length} route(s) that are not peer doors`);
+  });
+
+  it('every authenticated route but the published library answers a schema-library token 403, whatever its rights say', async () => {
+    const open = await walk(libraryKey, (_method, path) => isLibraryDoor(path), isLibraryRefusal);
+    assert.deepEqual(open, [], `a schema-library token passed ${open.length} route(s) that are not the library`);
+    const library = await ask('GET', '/api/schema-library/public', libraryKey);
+    assert.equal(library.status, 200, 'the library refused its own token');
   });
 
   it('/mcp answers a peer token 403 peer_door, so no tool is reachable', async () => {
