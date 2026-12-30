@@ -39,6 +39,8 @@
  * - **Yes, and it lies in facts under the name from before 5.0** (`<space>_memories`, left beside `<space>_facts` for a person to merge): the
  *   same, with a line of its own that says to merge first. No conversion reads that collection, so a mark would let the start after the merge
  *   clear those links.
+ * - **Yes, and it names a fact that lies only in that collection:** the same line. A conversion would write a link to a fact that the space does
+ *   not serve, and mark the space with it. This is asked before the plain question, because its way out is another one.
  * - **No:** there is nothing to convert, so it is marked, and needs no start on an older version.
  *
  * One that could not be asked ends the start as well: nobody knows what it holds. A space whose deletion is registered is asked like any other.
@@ -56,7 +58,9 @@
  *
  * Its lists are cleared when every link in them is settled (`brain/listed-links.ts`). One that is not is the only copy of a link: facts were
  * copied into the space after it was converted. Then nothing of the space is cleared, the mark is taken off, and it ends the start with the
- * unconverted ones, whose way out is its own as well.
+ * unconverted ones, whose way out is its own as well. When such a link names a fact that lies only under the name from before 5.0, it ends the start
+ * with those to merge first instead. Links that the facts under that name hold themselves are not asked of a marked space: nothing reads them, and
+ * the start after a merge asks the merged lists.
  *
  * Clearing an unmarked space without asking would lose its links silently, because an empty array and a converted array look identical to
  * everything downstream.
@@ -72,7 +76,7 @@
 import { getDb } from './mongo.js';
 import { getConfig } from '../config/loader.js';
 import type { Config, PendingSpaceOp } from '../config/types.js';
-import { holdsUnsettledListedLinks } from '../brain/listed-links.js';
+import { holdsUnsettledListedLinks, listsAnUnmergedFact } from '../brain/listed-links.js';
 import type { ResumeResult } from '../spaces/held-rename.js';
 import { isWorkableSpaceOp, nextSpaceOp, standingSpaceOps, whyARenameIsHeld } from '../spaces/space-op-marker.js';
 import { updateSpace } from '../spaces/spaces.js';
@@ -99,12 +103,14 @@ export interface LinkArrayDropOutcome extends SpacesNotToServe {
 }
 
 /**
- * {@link formerFactsWithLinks} for a walk, by a start and by the script, before a space is marked.
+ * The facts collection from before 5.0 when it has to be merged into today's before `spaceId` is converted, or null: a fact in it holds a link, or a
+ * list of the space names a fact that lies only there. Asked by a start and by the script before either marks a space.
  *
  * Outside the housekeeping bound for the reason the clear is (below), as every question of this walk: the read ends at the first link it finds,
  * and a space that holds none is read whole once and then marked.
  */
-export const oldFactsWithLinks = (spaceId: string): Promise<string | null> => outsideWriteBound(() => formerFactsWithLinks(spaceId));
+export const olderFactsToMerge = (spaceId: string): Promise<string | null> => outsideWriteBound(async () =>
+  await formerFactsWithLinks(spaceId) ?? (await listsAnUnmergedFact(spaceId) ? spaceId + OLD_SUFFIX : null));
 
 /** A rename that stands after the start has tried to finish it. */
 type StandingRename = PendingSpaceOp & { newId: string };
@@ -170,10 +176,10 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
     }
     const holdsLinks = (): Promise<boolean> => outsideWriteBound(() => servedRecordsHoldLinks(space.id));
     if (space.completeLinkage !== true) {
-      const former = await oldFactsWithLinks(space.id);
-      const holds = former === null && await holdsLinks();
+      const mergeFirst = await olderFactsToMerge(space.id) !== null;
+      const holds = !mergeFirst && await holdsLinks();
       answered.add(space.id);
-      if (former !== null || holds) {
+      if (mergeFirst || holds) {
         // Named before the file is written, as below. Called here because the lifecycle module reaches this one.
         (holds ? out.unconverted : out.mergeFirst).push(space.id);
         if (!cfg.spaces.some(s => s.id === space.id)) (await import('../spaces/lifecycle.js')).listGeneralSpace();
@@ -182,12 +188,13 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
       // Null for `general` when it is not listed: the start that adds it marks it.
       if (updateSpace(space.id, { completeLinkage: true }) === null) return;
     } else {
-      const unsettled = await holdsLinks() && await outsideWriteBound(() => holdsUnsettledListedLinks(space.id));
+      const mergeFirst = await outsideWriteBound(() => listsAnUnmergedFact(space.id));
+      const unsettled = !mergeFirst && await holdsLinks() && await outsideWriteBound(() => holdsUnsettledListedLinks(space.id));
       answered.add(space.id);
-      if (unsettled) {
+      if (mergeFirst || unsettled) {
         // Named before the mark is taken off: a settings file that cannot be written must not lose the name. Without the mark the next start, or
         // the script, treats the space as what it is, one to convert.
-        out.unconverted.push(space.id);
+        (unsettled ? out.unconverted : out.mergeFirst).push(space.id);
         updateSpace(space.id, { completeLinkage: false });
         return;
       }
@@ -228,8 +235,8 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
       + `${peerList(out.unconverted)}. No link was converted or removed. The start ends, and its last line says what to do first.`);
   }
   if (out.mergeFirst.length > 0) {
-    log.error(`${out.mergeFirst.length} space(s) hold facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}): `
-      + `${peerList(out.mergeFirst)}. No link was converted or removed. `
+    log.error(`${out.mergeFirst.length} space(s) hold facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}), or list a link to a `
+      + `fact that is only there: ${peerList(out.mergeFirst)}. No link was converted or removed. `
       + `Merge that collection into <space>${NEW_SUFFIX}, remove it and start again; the start then says what is left to convert. ${MERGE_STEPS_AT}`);
   }
   return out;

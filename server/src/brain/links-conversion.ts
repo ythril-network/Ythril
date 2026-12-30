@@ -39,7 +39,8 @@ import { LINK_CLASSES, legacyField } from './link-adjacency.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { oldFactsWithLinks } from '../db/drop-link-arrays.js';
+import { olderFactsToMerge } from '../db/drop-link-arrays.js';
+import { MERGE_STEPS_AT } from '../db/rename-memories-to-facts.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 
@@ -295,26 +296,35 @@ export function unreconciledReason(report: ConversionReport): string {
 }
 
 /**
- * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed, no links lie in facts under the name
- * from before 5.0 (`notMarked` says which of the two it was), and no act stands for it. A space that
- * is converted already owes nothing, so under an act it is passed over and not called failed.
+ * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed and no act stands for it. One whose older facts
+ * collection has to be merged first is left as it is, for the run after the merge (`notMarked` says which of the two it was). A space that is
+ * converted already owes nothing: under an act it is passed over and not called failed, and its older facts are not asked, because a start names it
+ * when they hold what its lists need.
  */
 async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[], notMarked: Map<string, string>): Promise<void> {
-  if (reloadConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true) {
+  const converted = reloadConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true;
+  if (converted) {
     const why = spaceWriteRefusal(spaceId);
-    if (why !== null) { log.info(`Link conversion: space '${peerText(spaceId)}' is converted already and was passed over, because ${why}`); return; }
+    if (why !== null) {
+      log.info(`Link conversion: space '${peerText(spaceId)}' is converted already and was passed over, its file records with it, because ${why}`);
+      return;
+    }
+  }
+  askTheGateFromDisk(spaceId);
+  // Asked before the walk, which writes a link for every listed one, also to a fact that is only in the older collection: after it the question
+  // would find no such link open, and the space would be marked with a link that leads nowhere.
+  const olderFacts = converted ? null : await olderFactsToMerge(spaceId);
+  if (olderFacts !== null) {
+    notMarked.set(spaceId, `'${olderFacts}' holds facts under the name from before 5.0 that have links, or that a list of the space links to; `
+      + `merge it into the space's facts first. ${MERGE_STEPS_AT}`);
+    return;
   }
   const report = await convertSpaceInWalk(spaceId);
-  const oldFacts = await oldFactsWithLinks(spaceId);
   // Asked last, with nothing awaited before the mark: an act registered while the space was walked is seen. The server is another process, so
   // this narrows the moment in which one could start unseen; it does not close it.
   askTheGateFromDisk(spaceId);
   reports.push(report);
   if (report.failed > 0) { notMarked.set(spaceId, unreconciledReason(report)); return; }
-  if (oldFacts !== null) {
-    notMarked.set(spaceId, `'${oldFacts}' still holds facts with links under the name from before 5.0; merge it into the space's facts first`);
-    return;
-  }
   updateSpace(spaceId, { completeLinkage: true });
 }
 

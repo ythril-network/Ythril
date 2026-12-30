@@ -13,6 +13,8 @@
  *   file hold nothing a conversion would turn into a link.
  * - **Its facts lie under the name from before 5.0 as well, with a link:** it stays unmarked, and a line of its own says that the two collections have
  *   to be merged first. Marked, it would lose the links of the merged facts at the next start.
+ * - **A list names a fact that lies only under the name from before 5.0:** the same line, whether the space is marked or not. No conversion finds that
+ *   fact, so each would drop the link without a word; after the merge the link can be converted.
  * - **It cannot be read:** it stays unmarked and is named with the reason, and the space after it is still asked.
  *
  * A marked space is asked as well, because facts can have been copied into it since. A listed link that is a record, was removed (its tombstone
@@ -35,6 +37,14 @@ const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ythril-start-links-'));
 process.env['CONFIG_PATH'] = path.join(tmpDir, 'config.json');
 
 const ENTITY = 'aaaaaaaa-0000-4000-8000-000000000061';
+const FACT = 'aaaaaaaa-0000-4000-8000-000000000062';
+const ENTRY = 'aaaaaaaa-0000-4000-8000-000000000063';
+/** What each list names: the collection and the row of a record that exists. */
+const TARGET_OF = {
+  entityIds: ['entities', { _id: ENTITY, name: 'E', type: 'thing', seq: 1 }],
+  memoryIds: ['facts', { _id: FACT, fact: 'a listed fact', seq: 1 }],
+  chronoIds: ['chrono', { _id: ENTRY, title: 'a listed entry', seq: 1 }],
+};
 
 /** The six lists, by the collection of the record that held them: a space with a link in any one of them is held back. */
 const OLD_LISTS = [
@@ -56,8 +66,21 @@ const MARKED_RECORD = 'marked-link-is-a-record';
 const MARKED_REMOVED = 'marked-link-was-removed';
 const MARKED_TARGET_GONE = 'marked-target-is-gone';
 const MARKED = [MARKED_NOWHERE, MARKED_CHRONO, MARKED_RECORD, MARKED_REMOVED, MARKED_TARGET_GONE];
+/** Marked, with the one unsettled link of each list on the last record, behind more records than one page of the read holds. */
+const LONG = OLD_LISTS.map(([collection, list]) => ({ id: `long-${collection}-${list.toLowerCase()}`, collection, list }));
+const LONG_ROWS = 230;
+/** Marked, with the only listed link on a deleted file: no conversion ever made a link of it. */
+const MARKED_GONE_FILE = 'marked-deleted-file';
+/** A list names a fact that lies only in the older of two facts collections. */
+const UNMERGED = ['chrono', 'files'].flatMap(collection => [true, false].map(isMarked => ({
+  id: `${isMarked ? 'marked' : 'unmarked'}-${collection}-lists-an-older-fact`, collection, isMarked,
+})));
+/** The same, where that link is a record already, and where the fact lies in both collections. */
+const OLDER_RECORD = 'marked-older-fact-has-its-record';
+const OLDER_IN_BOTH = 'marked-older-fact-is-served-too';
+const WITH_MARK = [...MARKED, ...LONG.map(l => l.id), MARKED_GONE_FILE, ...UNMERGED.filter(u => u.isMarked).map(u => u.id), OLDER_RECORD, OLDER_IN_BOTH];
 const LAST = 'comes-last';
-const SPACES = [...MARKED,...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, TWICE, TWICE_NO_LINK, LAST];
+const SPACES = [...WITH_MARK, ...UNMERGED.filter(u => !u.isMarked).map(u => u.id), ...HOLDING.map(h => h.id), NONE, EMPTY, GONE, UNREADABLE, TWICE, TWICE_NO_LINK, LAST];
 
 let mongo, loader, outcome;
 const lines = [];
@@ -103,10 +126,33 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
       if (id === MARKED_RECORD) await db.collection(`${id}_links`).insertOne({ _id: linkId, spaceId: id, from: listing._id, fromKind: kind, to: ENTITY, toKind: 'entity', seq: 3 });
       if (id === MARKED_REMOVED) await db.collection(`${id}_tombstones`).insertOne({ _id: linkId, spaceId: id, type: 'link', seq: 3, deletedAt: '2026-01-01T00:00:00.000Z' });
     }
+    for (const { id, collection, list } of LONG) {
+      const [of, target] = TARGET_OF[list];
+      await db.collection(`${id}_${of}`).insertOne({ ...target, spaceId: id });
+      // Each of these names a record that is gone, so its link is settled; the ids sort before the one that is not.
+      await db.collection(`${id}_${collection}`).insertMany([
+        ...Array.from({ length: LONG_ROWS }, (_, i) => row(id, collection, { _id: `0-${String(i).padStart(4, '0')}`, path: `${i}.md`, [list]: [`gone-${i}`] })),
+        row(id, collection, { _id: 'with-a-link', [list]: [target._id] }),
+      ]);
+    }
+    await db.collection(`${MARKED_GONE_FILE}_entities`).insertOne({ _id: ENTITY, spaceId: MARKED_GONE_FILE, name: 'E', type: 'thing', seq: 1 });
+    await db.collection(`${MARKED_GONE_FILE}_files`).insertMany([
+      row(MARKED_GONE_FILE, 'files', { entityIds: ['gone'] }),
+      row(MARKED_GONE_FILE, 'files', { _id: 'deleted', path: 'deleted.md', entityIds: [ENTITY], deletedAt: '2026-01-01T00:00:00.000Z' }),
+    ]);
+    for (const { id, collection } of [...UNMERGED, { id: OLDER_RECORD, collection: 'chrono' }, { id: OLDER_IN_BOTH, collection: 'chrono' }]) {
+      await db.collection(`${id}_facts`).insertOne(row(id, 'facts'));
+      await db.collection(`${id}_memories`).insertOne(row(id, 'facts', { _id: FACT }));
+      await db.collection(`${id}_${collection}`).insertOne(row(id, collection, { _id: 'lists-it', memoryIds: [FACT] }));
+    }
+    await db.collection(`${OLDER_RECORD}_links`).insertOne({
+      _id: linkIdFor('lists-it', 'chrono', FACT, 'fact'), spaceId: OLDER_RECORD, from: 'lists-it', fromKind: 'chrono', to: FACT, toKind: 'fact', seq: 3,
+    });
+    await db.collection(`${OLDER_IN_BOTH}_facts`).insertOne(row(OLDER_IN_BOTH, 'facts', { _id: FACT }));
 
     fs.writeFileSync(process.env['CONFIG_PATH'], JSON.stringify({
       instanceId: 'start-links-test', instanceLabel: 'test', tokens: [], networks: [],
-      spaces: SPACES.map(id => ({ id, label: id, folders: [], ...(MARKED.includes(id) ? { completeLinkage: true } : {}) })),
+      spaces: SPACES.map(id => ({ id, label: id, folders: [], ...(WITH_MARK.includes(id) ? { completeLinkage: true } : {}) })),
     }), { mode: 0o600 });
     loader = await import('../../server/dist/config/loader.js');
     loader.loadConfig();
@@ -166,6 +212,36 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
       assert.ok(outcome.unconverted.includes(id), JSON.stringify(outcome));
     });
   }
+
+  for (const { id, collection, list } of LONG) {
+    it(`a marked space with one unsettled link in ${collection}.${list}, behind ${LONG_ROWS} settled ones, keeps every list and loses the mark`, async () => {
+      assert.equal(marked(id), false, 'the read did not reach the last list');
+      assert.equal(await mongo.getDb().collection(`${id}_${collection}`).countDocuments({ [`${list}.0`]: { $exists: true } }), LONG_ROWS + 1);
+      assert.ok(outcome.unconverted.includes(id), JSON.stringify(outcome));
+    });
+  }
+
+  it('a marked space whose only listed link is that of a deleted file is cleared and stays marked', async () => {
+    assert.equal(marked(MARKED_GONE_FILE), true, 'the list of a deleted file took the mark off');
+    assert.equal(await mongo.getDb().collection(`${MARKED_GONE_FILE}_files`).countDocuments({ entityIds: { $exists: true } }), 0);
+  });
+
+  for (const { id, collection, isMarked } of UNMERGED) {
+    it(`a ${isMarked ? 'marked' : 'unmarked'} space whose ${collection} list names a fact only the older collection holds keeps the list and is told to merge first`, async () => {
+      assert.deepEqual((await mongo.getDb().collection(`${id}_${collection}`).findOne({ _id: 'lists-it' })).memoryIds, [FACT], 'the start cleared the only copy of a link');
+      assert.equal(marked(id), false, 'the space says that every link of it is a record');
+      assert.deepEqual([outcome.mergeFirst.includes(id), outcome.unconverted.includes(id)], [true, false], JSON.stringify(outcome));
+      const naming = errorLines().filter(l => l.includes(id));
+      assert.equal(naming.length, 1, lines.join('\n'));
+      assert.match(naming[0], /[Mm]erge/, 'a conversion before the merge drops this link, and the line does not say to merge');
+    });
+  }
+
+  it('a list that names an older fact is no reason to merge when its link is a record, or when the fact is served as well', async () => {
+    assert.equal(marked(OLDER_RECORD), true, JSON.stringify(outcome));
+    assert.equal(await mongo.getDb().collection(`${OLDER_RECORD}_chrono`).countDocuments({ memoryIds: { $exists: true } }), 0, 'a left-over list was not cleared');
+    assert.deepEqual([outcome.mergeFirst.includes(OLDER_IN_BOTH), outcome.unconverted.includes(OLDER_IN_BOTH)], [false, true], JSON.stringify(outcome));
+  });
 
   for (const [id, why] of [[MARKED_RECORD, 'is a record'], [MARKED_REMOVED, 'was removed'], [MARKED_TARGET_GONE, 'names a record that is gone']]) {
     it(`a marked space whose listed link ${why} is cleared and stays marked`, async () => {

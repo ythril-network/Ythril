@@ -179,6 +179,33 @@ describe('the link conversion leaves a space under an act alone (real MongoDB)',
       assert.deepEqual([markedOnDisk(HELD), markedOnDisk(FREE)], [false, true]);
       assert.deepEqual(failedSpaces.map(f => f.spaceId), [HELD]);
       assert.match(failedSpaces[0].reason, new RegExp(`${HELD}_memories`));
+      assert.match(failedSpaces[0].reason, /04g-links-api\.md/, 'the reason says to merge and not where the steps are; facts copied without them reach no other instance');
+    } finally { await old.drop(); }
+  });
+
+  it('a space with a list that names a fact only the old collection holds is not marked, and is named', T, async () => {
+    const db = mongo.getDb();
+    const old = db.collection(`${HELD}_memories`);
+    await old.insertOne({ _id: 'left-over', spaceId: HELD, fact: 'an older fact', seq: 1 });
+    await db.collection(`${HELD}_chrono`).insertOne({ _id: 'lists-it', spaceId: HELD, title: 'an entry', memoryIds: ['left-over'], seq: 3 });
+    try {
+      const { failedSpaces } = await conversion.convertAllLinks();
+      assert.deepEqual([markedOnDisk(HELD), markedOnDisk(FREE)], [false, true], 'marked, the space would lose the list at the next start');
+      assert.deepEqual(failedSpaces.map(f => f.spaceId), [HELD]);
+      assert.match(failedSpaces[0].reason, new RegExp(`${HELD}_memories`));
+    } finally { await old.drop(); await db.collection(`${HELD}_chrono`).drop(); }
+  });
+
+  it('a space that is converted already is no failure for what its old facts collection holds', T, async () => {
+    const old = mongo.getDb().collection(`${HELD}_memories`);
+    await old.insertOne({ _id: 'left-over', spaceId: HELD, fact: 'an older fact', entityIds: [ENTITY], seq: 1 });
+    writeDisk({ ...onDisk(), spaces: onDisk().spaces.map(s => (s.id === HELD ? { ...s, completeLinkage: true } : s)) });
+    loader.loadConfig();
+    try {
+      const { reports, failedSpaces } = await conversion.convertAllLinks();
+      assert.deepEqual(failedSpaces, [], 'the script calls a converted space not converted');
+      assert.deepEqual(reports.map(r => r.spaceId), [HELD, FREE], 'its file records are given no version');
+      assert.equal(markedOnDisk(HELD), true);
     } finally { await old.drop(); }
   });
 

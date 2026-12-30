@@ -5,16 +5,16 @@
  *
  * Before 5.0 a space's facts lay under the name `memories`, and a link was an id in a list on the fact, the chrono entry or the file. The
  * restore knows no collection `<space>_memories`, so it would empty the space and load no facts. The lists would be stored, no reader looks at
- * them, no start makes links of them, and the next start clears them off a space whose links are converted (`drop-link-arrays.ts`). Each
- * door would answer that all went well.
+ * them and no start makes links of them: the next start would end over the space (`old-link-lists.ts`). Each door
+ * would answer that all went well.
  *
  * ## The rule
  *
  * A door that would lose what is stored this way refuses before it replaces any data, and says which version reads it. It converts nothing:
  * the version that wrote the data and the 6.5 start do that.
  *
- * - **Facts under the old name** are refused where nothing lies under today's name. A database that holds both serves today's
- *   (`rename-memories-to-facts.ts` says so at every start), so its backup restores what it served.
+ * - **Facts under the old name** are refused where there is no collection under today's name. A database that holds both serves today's,
+ *   an empty one too (`rename-memories-to-facts.ts` says so at every start), so its backup restores what it served.
  * - **Old lists** are refused for every space, whether its links are converted or not: no later start converts what arrives in them. A row
  *   that is no live file is not asked, because no conversion ever read its lists.
  */

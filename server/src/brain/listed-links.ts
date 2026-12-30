@@ -1,5 +1,5 @@
 /**
- * Does a space hold a link in a 4.x list that is not settled: nowhere a link record, and not known to be gone?
+ * What the links in a space's 4.x lists still wait for: a conversion, or first a merge of two facts collections.
  *
  * ## What it prevents
  *
@@ -13,11 +13,19 @@
  * - a tombstone stands under that id: the link was removed on purpose, and its list entry is a left-over; or
  * - the record it names does not exist: no reader could follow the link.
  *
+ * ## A fact that lies only under the collection name from before 5.0
+ *
+ * It does not exist for the last rule, because the space does not serve it, so a start would clear the list of a marked space and lose the link,
+ * although a merge of the two collections brings the fact back. A conversion would write a link that leads nowhere until then. So that is a question
+ * of its own ({@link listsAnUnmergedFact}), asked before the other one and before a conversion.
+ *
  * A row outside its class's scope (a deleted file, a chunk) is not asked: no conversion makes links of it.
  */
+import { col } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { idKeysetPage } from '../db/id-keyset-page.js';
 import { readStoredById } from '../db/read-by-id.js';
+import { OLD_SUFFIX } from '../db/rename-memories-to-facts.js';
 import { missingRefs } from './entity-refs.js';
 import { LINK_CLASSES, legacyField, type LinkClass } from './link-adjacency.js';
 import { linkIdFor } from './link-id.js';
@@ -28,24 +36,25 @@ const PAGE = 200;
 /** A row of a page: its id and the one list the page was read for. */
 type ListingRow = Readonly<Record<string, unknown>> & { _id: string };
 
-/** Does a row of the page list a link that is not settled? */
-async function pageHoldsUnsettled(spaceId: string, { kind, toKind }: LinkClass, rows: readonly ListingRow[]): Promise<boolean> {
+/** What the rows of the page name in links of which neither the record nor a tombstone stands, each once. */
+async function openTargets(spaceId: string, { kind, toKind }: LinkClass, rows: readonly ListingRow[]): Promise<string[]> {
   const targetOf = new Map<string, string>();
   for (const row of rows) {
     const list = row[legacyField(toKind)];
     for (const to of Array.isArray(list) ? list : []) if (typeof to === 'string') targetOf.set(linkIdFor(row._id, kind, to, toKind), to);
   }
   for (const settledIn of [spaceCollection(spaceId, 'links'), spaceCollection(spaceId, 'tombstones')]) {
-    if (targetOf.size === 0) return false;
+    if (targetOf.size === 0) return [];
     for (const id of (await readStoredById(settledIn, [...targetOf.keys()], {})).keys()) targetOf.delete(id);
   }
-  const targets = [...new Set(targetOf.values())];
-  return (await missingRefs(spaceId, toKind, targets)).length < targets.length;
+  return [...new Set(targetOf.values())];
 }
 
-/** True at the first listed link that is not settled; a space without one is read whole, a page at a time. */
-export async function holdsUnsettledListedLinks(spaceId: string): Promise<boolean> {
-  for (const c of LINK_CLASSES) {
+/** True at the first page of the lists of `classes` with open targets that `holds` says yes to; a space without one is read whole, a page at a time. */
+async function somePageOfLists(
+  spaceId: string, classes: readonly LinkClass[], holds: (toKind: LinkClass['toKind'], targets: readonly string[]) => Promise<boolean>,
+): Promise<boolean> {
+  for (const c of classes) {
     const field = legacyField(c.toKind);
     const spec = {
       collection: spaceCollection(spaceId, c.collection),
@@ -53,9 +62,27 @@ export async function holdsUnsettledListedLinks(spaceId: string): Promise<boolea
     };
     for (let after: string | undefined, end = false; !end;) {
       const page = await idKeysetPage<ListingRow>(spec, after);
-      if (await pageHoldsUnsettled(spaceId, c, page.rows)) return true;
+      const targets = await openTargets(spaceId, c, page.rows);
+      if (targets.length > 0 && await holds(c.toKind, targets)) return true;
       ({ last: after, end } = page);
     }
   }
   return false;
+}
+
+/** Does a list of the space hold a link that is not settled? The list is then the only copy of it. */
+export async function holdsUnsettledListedLinks(spaceId: string): Promise<boolean> {
+  return somePageOfLists(spaceId, LINK_CLASSES, async (toKind, targets) =>
+    (await missingRefs(spaceId, toKind, targets)).length < targets.length);
+}
+
+/**
+ * Does a list of the space name a fact that lies only in the facts collection from before 5.0, in a link that is not settled? The two collections
+ * have to be merged before a conversion then. A space without a record in that collection is asked nothing more.
+ */
+export async function listsAnUnmergedFact(spaceId: string): Promise<boolean> {
+  const older = spaceId + OLD_SUFFIX;
+  if (await col(older).findOne({}, { projection: { _id: 1 } }) === null) return false;
+  return somePageOfLists(spaceId, LINK_CLASSES.filter(c => c.toKind === 'fact'), async (toKind, targets) =>
+    (await readStoredById(older, await missingRefs(spaceId, toKind, targets), {})).size > 0);
 }

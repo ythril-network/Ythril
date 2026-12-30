@@ -85,7 +85,7 @@ export interface SpacesNotToServe {
   unconverted: string[];
   /** Those of `unconverted` and `mergeFirst` that 6.5 would take for converted, because the settings file could not be written. */
   markStays: SpaceWithReason[];
-  /** Facts under the name from before 5.0 hold a link: the two collections have to be merged first. */
+  /** Facts under the name from before 5.0 hold a link, or a list names a fact that lies only there: the two collections have to be merged first. */
   mergeFirst: string[];
   /** Not marked, and the space could not be asked. */
   notAsked: SpaceWithReason[];
@@ -128,7 +128,7 @@ const SAID_BEFORE_THE_STEP: Record<Exclude<keyof SpacesNotToServe, 'unconverted'
   },
   mergeFirst: {
     stops: true,
-    say: out => `Facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}): ${named(out.mergeFirst)}. `
+    say: out => `Facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}), or a listed link to a fact that is only there: ${named(out.mergeFirst)}. `
       + `Merge that collection into <space>${NEW_SUFFIX}, remove it and start this version again. ${MERGE_STEPS_AT}`,
   },
   notAsked: {
