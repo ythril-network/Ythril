@@ -89,8 +89,11 @@ const READ_BACK_MS = BOUND.writeTimeoutMs;
  * server owns can be read from it.
  */
 let SEAL_MS, KILL_WAIT_MS, CAP_MS;
-/** A write from another session to a job row: a free row answers in milliseconds; a row an open transaction holds is refused at this. */
-const JOB_ROW_PROBE_MS = 500;
+/**
+ * A write from another session to a job row: a free row answers in milliseconds; a row an open transaction holds is refused at this. The database
+ * ends such a transaction only after 60 s, so 5 s tells a held row from a slow machine, which 500 ms did not.
+ */
+const JOB_ROW_PROBE_MS = 5_000;
 /** Sessions taken from the pool to see whether the orphan's lsid is among them (probe 6 c: the LIFO pool hands it to the first). */
 const POOL_PROBE_SESSIONS = 20;
 const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'findAndModify', 'findandmodify']);
@@ -531,6 +534,16 @@ describe('a bounded transaction ends, holds no horizon, and ends its session', {
 
   // ── Q-530: a bound-ended transaction leaves nothing to land and nothing held (design rev 4.3, step 7) ──────────
 
+  it('control: a job row that an open transaction holds answers "held" to the probe, and "free" once it is let go', { timeout: 30_000 }, async () => {
+    const jobId = 'job-q530-probe';
+    await seedJob(jobId);
+    const lock = await holdDocumentLock(mongo, JOBS, { filter: { _id: jobId } });
+    let whileHeld;
+    try { whileHeld = await jobRowAnswer(jobId); } finally { await lock.release(); }
+    assert.match(whileHeld, /^held /);
+    assert.equal(await jobRowAnswer(jobId), 'free');
+  });
+
   it('Q-530 (i): after the bound ended a fenced write whose first statement was still on the wire, the next fenced write AND a revokingClaims write on that job row succeed', { timeout: 60_000 }, async () => {
     const jobId = 'job-q530-i';
     const run = await boundEndedFencedWrite(jobId);
@@ -553,8 +566,8 @@ describe('a bounded transaction ends, holds no horizon, and ends its session', {
         + `delivered after the bound had ended its call (server answered: ${replyText(late)}), opened a transaction nobody owns on session `
         + `${run.orphan.slice(0, 8)}, and it holds the job row (Q-530)`);
       assert.equal(revoke.error, undefined, `a revokingClaims write on ${jobId} failed (${revoke.error?.name}: ${revoke.error?.message}): the orphan transaction holds the row`);
-      assert.equal(row, 'free', `the job row was ${row} for a write from another session after the late statement`);
       assert.deepEqual(open, [], `the bounded session ${run.orphan.slice(0, 8)} still has a transaction open on the server after its call answered`);
+      assert.equal(row, 'free', `the job row was ${row} for a write from another session after the late statement`);
       assert.equal(late?.code, 225, `the late statement of transaction ${run.n} was answered ${replyText(late)}; a sealed transaction answers 225 TransactionTooOld`);
     } finally {
       if (occupy) { occupy.serverSession.isDirty = true; await occupy.endSession(); }

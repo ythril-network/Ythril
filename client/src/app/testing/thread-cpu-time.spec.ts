@@ -85,11 +85,12 @@ describe('leastThreadCpuMs, the least CPU time of several passes', () => {
 
   it('runs the setup before every pass of every reading and leaves its cost out of the time', () => {
     let setups = 0, passes = 0;
-    const { result, ms } = leastThreadCpuMs((input: number) => { passes++; fewMs(3); return input; }, 2, () => { fewMs(20); return ++setups; }, 10);
+    // The clock ticks in 10 ms steps. Setups of 20 to 29 ms put the passes at every point of a step; setups of 20 ms alone could put a tick into each of them.
+    const { result, ms } = leastThreadCpuMs((input: number) => { passes++; fewMs(3); return input; }, 2, () => { fewMs(20 + (setups % 10)); return ++setups; }, 10);
     expect(setups).toBe(20);
     expect(passes).toBe(20);
     expect(result, 'the last setup\'s value').toBe(20);
-    expect(ms, 'a setup of 20 ms before each 3 ms pass is not counted (it would read 23)').toBeLessThan(10);
+    expect(ms, 'a setup of 20 ms or more before each 3 ms pass is not counted (it would read 23 or more)').toBeLessThan(10);
   });
 
   it('refuses a number of passes per reading that is not a whole number of at least one', () => {
