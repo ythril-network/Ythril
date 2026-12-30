@@ -8,9 +8,16 @@
  * the prune takes it for one that every member has. The clock's first read in a process looks at two things: the highest place that is stored, and the
  * highest place that a member has acknowledged for the space. The second one counts when the prune has removed the rows that carried the first.
  *
+ * A record of a member that can stand for no place is passed over by the clock and by the prune alike, and the member's next acknowledgement replaces it.
+ *
+ * A rename carries the stored places and the members' records to another id, so the clock there is read again, of the deletions and of the records
+ * (`a-position-clock-read-again-only-rises.test.js` holds the clock itself).
+ *
  * Its date (`deletedAt`) is another thing than its place: the time at which it was made, which a member compares with the creation of a file at the same
  * path when the deletion names no version. So the date stays the time of now, however far ahead the place lies. A deletion that an earlier release stored
- * carries its place as its date: the start and every prune lower a date of this instance's own that lies ahead to now.
+ * carries its place as its date: the start and every prune lower a date of this instance's own that lies ahead to now. The note that an act writes before
+ * it touches a file is dated in the same way: what an act left undone is taken up again by that date. And a move's marker is kept for a day by the date,
+ * not by the place.
  *
  * ## How the case is reached
  *
@@ -32,15 +39,16 @@ import { toolDoor } from './_file-act-doors.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const SPACES = ['kept', 'highest', 'unreadable', 'last-year', 'foreign', 'usual', 'again', 'stored'];
+const SPACES = ['kept', 'highest', 'unreadable', 'last-year', 'foreign', 'usual', 'again', 'stored', 'begun', 'moved', 'carried'];
 const HOUR_MS = 3_600_000;
 const MARK = 'lastFileTombstoneAckedAt';
 const inHours = (h) => new Date(Date.now() + h * HOUR_MS).toISOString();
 const hashOf = (text) => createHash('sha256').update(text).digest('hex');
-/** What the first member has acknowledged at the start, by space. In `highest` a second member has acknowledged more. */
+/** What the first member has acknowledged at the start, by space. In `highest` a second member has acknowledged more. The value of `last-year` is the first
+ *  one that leaves no room. */
 const ACKNOWLEDGED = {
-  kept: inHours(1), highest: inHours(1), unreadable: '2099-01-01T00:00:00+02:00', 'last-year': '9999-12-31T23:59:59.999Z', usual: inHours(1), again: inHours(1),
-  stored: inHours(-1),
+  kept: inHours(1), highest: inHours(1), unreadable: '2099-01-01T00:00:00+02:00', 'last-year': '9999-01-01T00:00:00.000Z', usual: inHours(1), again: inHours(1),
+  stored: inHours(-1), begun: inHours(1), moved: inHours(2),
 };
 const HIGHER = inHours(2);
 /** Deletions as an earlier release stored them: the place is the date. One of its own is not ahead, and the last two are another instance's. */
@@ -54,7 +62,8 @@ describe('a file deletion takes its place above what a member acknowledged', { s
   let door, prune, ack;
 
   before(async () => {
-    door = await openPullDoor({ suite: 'ackedplace', spaces: SPACES, files: true, direction: 'both', lateral: ['highest'] });
+    // `there` is in no network, so its id is free for another space once it has a new one.
+    door = await openPullDoor({ suite: 'ackedplace', spaces: SPACES, extraSpaces: ['there'], files: true, direction: 'both', lateral: ['highest'] });
     prune = await import('../../server/dist/brain/tombstone-prune.js');
     ack = await import('../../server/dist/sync/file-tombstone-ack.js');
     const other = door.config().networks.find(n => n.id === door.LATERAL_NET).members.find(m => m.instanceId === LATERAL);
@@ -72,8 +81,7 @@ describe('a file deletion takes its place above what a member acknowledged', { s
     await door.coll(space, 'files').insertOne(build.filemeta(space, name, 3, { sizeBytes: text.length, sha256: hashOf(text), ...extra }));
   }
   /** A file, or only its bytes (`row: false`), deleted through the real tool. Returns the deletion that is on record. */
-  async function deleteAFile(space, { row = true } = {}) {
-    const name = 'a.txt';
+  async function deleteAFile(space, { row = true, name = 'a.txt' } = {}) {
     if (row) await putAFile(space, name); else door.writeLocalFile(space, name, 'bytes that no row names');
     const { tool } = await toolDoor(space);
     const answer = await tool('delete_file', { path: name });
@@ -135,9 +143,14 @@ describe('a file deletion takes its place above what a member acknowledged', { s
   });
 
   it('a record that leaves no room for a place above it is passed over, and the deletion takes the place of now', async () => {
+    const S = 'last-year';
     const from = inHours(0);
-    const { positionAt } = await deleteAFile('last-year');
+    const { positionAt } = await deleteAFile(S);
     assert.ok(positionAt >= from && positionAt <= inHours(0), `the place is ${positionAt}`);
+    assert.equal(ack.fileTombstoneFloorForSpace(door.config(), S).prune, false, 'the prune goes by a record that the clock passes over, so it removes a deletion that was sent to nobody');
+    await door.sync();
+    assert.deepEqual(sentPaths(S), ['a.txt'], 'the member was not sent the deletion');
+    assert.equal(door.member()[MARK][S], positionAt, 'the member took the deletion, and its record is not the place it took');
   });
 
   it('its date is the time of now, so a file made again at the path outlives a deletion that names no version', async () => {
@@ -153,6 +166,49 @@ describe('a file deletion takes its place above what a member acknowledged', { s
     await putAFile(S, 'a.txt', { author: { instanceId: door.instanceId, instanceLabel: 'Receiver' }, createdAt: now, updatedAt: now });
     await door.sync();
     assert.deepEqual(sentPaths(S), [], 'the member was sent a deletion that takes the new file');
+  });
+
+  it('the note of an act that has begun is dated by the time of now too', async () => {
+    const S = 'begun';
+    const { writePendingFileTombstones } = await import('../../server/dist/files/tombstones.js');
+    const from = inHours(0);
+    await writePendingFileTombstones(S, ['a.txt'], { from: 'a.txt', to: 'b.txt' });
+    const [note] = await stored(S);
+    assert.ok(note.pending === true && note.writtenAt > ACKNOWLEDGED[S], `fixture: the note is not placed above ${ACKNOWLEDGED[S]}: ${JSON.stringify(note)}`);
+    assert.ok(note.deletedAt >= from && note.deletedAt <= inHours(0), `the note is dated ${note.deletedAt}: a move that stops halfway is not finished before that time`);
+  });
+
+  it('the marker of a finished move leaves a day after its date, though its place lies ahead', async () => {
+    const S = 'moved';
+    await door.coll(S, 'file_tombstones').insertMany([['old', inHours(-25)], ['recent', inHours(-1)]].map(([id, deletedAt]) => (
+      { _id: id, spaceId: S, path: `${id}.txt`, deletedAt, positionAt: inHours(1), origin: 'own', move: { from: `${id}.txt`, to: `${id}-moved.txt` } })));
+    await pruneNow(S);
+    assert.deepEqual((await stored(S)).map(t => t._id), ['recent'], 'the deletions that the prune left, both confirmed by the member');
+  });
+
+  it('a space that takes the id another one had goes on above what a member has confirmed of it', async () => {
+    const { renameSpace } = await import('../../server/dist/spaces/rename.js');
+    const { saveConfig } = await import('../../server/dist/config/loader.js');
+    const saveAFact = async (fact) => {
+      const { tool } = await toolDoor('there');
+      const answer = await tool('save_fact', { fact, checkDuplicates: false });
+      assert.equal(answer.code, 200, JSON.stringify(answer.body));
+      return door.coll('there', 'facts').findOne({ fact });
+    };
+    await deleteAFile('there');
+    await saveAFact('the first');
+    await renameSpace('there', 'elsewhere');
+    const place = inHours(1), pos = Date.parse(place) * 1000;
+    const member = door.member();
+    member[MARK] = { ...member[MARK], carried: place };
+    member.lastPosPushed = { ...member.lastPosPushed, carried: pos };
+    saveConfig(door.config()); // a rename reads the file first
+    await renameSpace('carried', 'there');
+    assert.deepEqual([door.member()[MARK].there, door.member().lastPosPushed.there], [place, pos], 'fixture: the rename did not carry the records of the member');
+    const deletion = await deleteAFile('there', { name: 'b.txt' });
+    assert.ok(deletion.positionAt > place, `the deletion's place ${deletion.positionAt} is not above ${place}`);
+    const fact = await saveAFact('the second');
+    assert.ok(fact.pos > pos, `the record's place ${fact.pos} is not above ${pos}: the member is never sent it`);
   });
 
   it('what a member has acknowledged in another space does not move this one', async () => {
