@@ -25,7 +25,9 @@ import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, countError } from '../util/request-bounds.js';
 import { sendCaughtFailure } from './send-failure.js';
-import { RecordWriteRaceLost, RequestRefusal } from '../util/errors.js';
+import { spaceActAnswer } from '../spaces/space-act-answer.js';
+import { writeRefusalAnswer } from '../brain/write-validation.js';
+import { RequestRefusal } from '../util/errors.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
 
 export const conflictsRouter = Router();
@@ -264,7 +266,8 @@ interface FailedResolution { id: string; error: string; code?: string; status?: 
 /**
  * A bulk resolution's failure for one id, in the file act's one answer (`fileActAnswer`), never `err.message`, which for a file-system
  * failure names the server's absolute data path. A failure that is not one of the file acts' is the store's answer when it is the
- * store's, a `400` for a path outside the space, and otherwise the file-system-fault sentence (its code, no path); the cause is logged.
+ * store's, a `400` for a path outside the space, a refused record's own status and code, and otherwise the file-system-fault sentence
+ * (its code, no path); the cause is logged.
  */
 function failedResolution(id: string, err: unknown, where: string): FailedResolution {
   const act = answerFileActFailure(err, where);
@@ -272,8 +275,13 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
   if (err instanceof RequestRefusal) return { id, error: err.message, status: 400, ...(err instanceof NotAFileCopy ? { code: err.code } : {}) };
-  // The file's record was changed by another write on every try (Q-1207): the conflict stays open, and the same action can be sent again.
-  if (err instanceof RecordWriteRaceLost) return { id, error: err.message, code: err.code, status: err.status };
+  // A record's write that was refused, in the answer the single resolution gives: the space closed for an act, or another write changed the
+  // record on every try. The conflict stays open, and the same action can be sent again.
+  const refused = spaceActAnswer(err) ?? writeRefusalAnswer(err, 'update');
+  if (refused) {
+    const { error, code } = refused.body as { error: string; code?: string };
+    return { id, error, ...(code !== undefined ? { code } : {}), status: refused.status };
+  }
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure
