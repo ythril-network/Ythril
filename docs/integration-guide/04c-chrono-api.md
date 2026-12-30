@@ -221,6 +221,10 @@ entries, without the [unresolved versions](04-brain-api.md#forks-list-them-and-k
 
 The field is computed at each read and never stored. Write the date again in a clear form and it is gone.
 
+**After a start, the server reads the stored dates of each space once more** and turns the clear ones that are not in the standard form yet.
+Until it has read a space, a filter on a date can miss an entry there, so `filter` names that space in its answer:
+`"datesBeingRead": ["work"]`. Ask again once the field is gone.
+
 #### The route's own filters, as predicates
 
 `tag`, `type`, `description`, `properties` and `search` are arguments `filter` takes by name — documented
