@@ -24,6 +24,7 @@ import { resolveSafePathChecked } from '../files/sandbox.js';
 import { deleteStoredIfPresent } from '../files/stored-bytes.js';
 import { fileConflictIdFor, carryingNetworks, conflictNetworkFor } from './metadata-conflict.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { readStoredById } from '../db/read-by-id.js';
 import { log, peerText } from '../util/log.js';
 import { isTimeBoundEnded, withinFsBound } from '../util/time-bound.js';
 import { toDocId } from '../util/paths.js';
@@ -98,6 +99,39 @@ export function copiesOf(doc: Pick<ConflictDoc, 'conflictPath' | 'detectedAt' | 
     ...(doc.size !== undefined ? { size: doc.size } : {}), ...(doc.sha256 !== undefined ? { sha256: doc.sha256 } : {}),
   };
   return [newest, ...(doc.olderCopies ?? [])];
+}
+
+/**
+ * Which of a peer's `versions` (the key of a file, and the hash the peer lists or sends for it) lie here already as a copy in the open conflict with
+ * that peer. The answer is a look-up: the path of the copy that holds the version, or nothing. Both byte doors ask it before they store a
+ * conflict copy, so a version is kept beside ours once.
+ *
+ * The BYTES decide: `hashAt` answers the hash of what lies at a path now, or nothing. A copy that somebody deleted, renamed or changed by hand
+ * holds nothing back, and neither does one nobody can look at: each doubt costs one more copy, none hides a version. A copy whose record names
+ * another version is not asked about: it stands for that version on the page, whatever lies in it.
+ */
+export async function heldConflictCopies(
+  spaceId: string, peerId: string, versions: readonly { key: string; sha256: string }[],
+  hashAt: (path: string) => string | undefined | Promise<string | undefined>,
+): Promise<(key: string, sha256: string) => string | undefined> {
+  const idOf = (key: string): string => fileConflictIdFor(spaceId, key, peerId);
+  const docs = await readStoredById<ConflictDoc>(spaceCollection(spaceId, 'conflicts'), versions.map(v => idOf(v.key)),
+    { conflictPath: 1, detectedAt: 1, sha256: 1, olderCopies: 1, deleteOnlyPaths: 1 });
+  // By key AND hash: a peer that keeps two spellings of one name offers two versions of one key, and a copy of one says nothing of the other.
+  const versionOf = (key: string, sha256: string): string => JSON.stringify([key, sha256]);
+  const held = new Map<string, string>();
+  for (const { key, sha256 } of versions) {
+    const doc = docs.get(idOf(key));
+    if (doc?.conflictPath == null) continue;   // the page lists no record without a newest copy, so it shows nobody this version
+    for (const copy of copiesOf(doc)) {
+      if (doc.deleteOnlyPaths?.includes(copy.path)) continue;   // a resolution is to delete it, whatever is chosen next
+      if (copy.sha256 !== undefined && copy.sha256 !== sha256) continue;
+      if (await hashAt(copy.path) !== sha256) continue;
+      held.set(versionOf(key, sha256), copy.path);
+      break;
+    }
+  }
+  return (key, sha256) => held.get(versionOf(key, sha256));
 }
 
 /** How many times a write on one key is tried when a racing writer took the key first (a concurrent first insert, a guarded write that missed). */
