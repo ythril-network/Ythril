@@ -1,7 +1,7 @@
 import type { ToolHandler, ToolContext, ToolResult, ToolSchemas } from './types.js';
 import { shapeError } from '../../brain/write-shape.js';
 import { CHRONO_STATUSES } from '../../config/types.js';
-import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, recurrenceSchema, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
+import { TTL_DAYS_SCHEMA, SUPPRESS_EMBEDDINGS_SCHEMA, SUPERSEDED_SCHEMA, ttlDaysFromArgs, recurrenceSchema, CHRONO_DATE_FORMS, unitScoreSchema, uuidSchema, waitForEmbeddingSchema, DELETION_REACH, FORKS_GO_WITH_THEIR_SUBJECT, FORK_ROWS_ARE_READ_ONLY } from './shared.js';
 import { createChrono, deleteChrono, getChronoById, updateChrono, parseRecurrence } from '../../brain/chrono.js';
 import { readEditAudit } from '../../brain/edit-audit.js';
 // The API layer's write gate, imported rather than reimplemented — see the note in memory.ts.
@@ -22,11 +22,11 @@ import { schemaWarningAnswer, UNDECLARED_KEY_RULE, UNKNOWN_ARGUMENT_RULE, VIOLAT
 const WHAT_A_PASSED_DATE_MEANS =
   'WHAT A PASSED DUE MOMENT MEANS IS THE TYPE\'S TO DECIDE, and by default it means late. With no setting, '
   + 'an entry stored `upcoming` or `active` whose due moment has passed reads back as `overdue` from '
-  + '`filter`, `recall` and a single-entry get — so you never need to set `overdue` yourself. A space '
+  + '`recall`, a single-entry get and `filter` with `deriveStatus: true` — so you never need to set `overdue` yourself. A space '
   + 'or a chrono type that sets `whenDuePasses: "nothing"` turns that off for its records, and the STORED '
   + 'status is then what you get back: for entries recording something that HAPPENED — a deploy, a backup '
-  + 'run, an alert episode — a past date is the normal condition and does not mean late. `filter` and sync '
-  + 'always see the stored value, whatever the setting.';
+  + 'run, an alert episode — a past date is the normal condition and does not mean late. `filter` without '
+  + '`deriveStatus`, and sync, always see the stored value, whatever the setting.';
 import { getConfig } from '../../config/loader.js';
 import { checkQuota } from '../../quota/quota.js';
 import { findFirstAcrossMembers } from '../../spaces/across-members.js';
@@ -68,14 +68,14 @@ export const save_chronoTool: ToolHandler = {
             type: { type: 'string', minLength: 1, description: 'Entry type. Rejected unless it is one of the space\'s allowed chrono types: the defaults are event, deadline, plan, prediction, milestone, or the custom set declared in the space\'s typeSchemas.chrono.' },
             startsAt: {
               type: 'string', minLength: 1,
-              description: 'ISO 8601 date/time the entry is ABOUT — not when you recorded it, which is '
+              description: 'The day or time the entry is ABOUT — not when you recorded it, which is '
                 + '`createdAt` and is what `filter`\'s `after`/`before` narrow on. Required. With no '
                 + '`endsAt` this is also the DUE MOMENT, so on a type that derives, a past `startsAt` on an '
-                + '`upcoming` entry makes it read back as `overdue` straight away.',
+                + '`upcoming` entry makes it read back as `overdue` straight away. ' + CHRONO_DATE_FORMS,
             },
             endsAt: {
               type: 'string',
-              description: 'Optional ISO 8601 end. When present it REPLACES `startsAt` as the due moment, so '
+              description: 'Optional end, in the forms of `startsAt`. When present it REPLACES `startsAt` as the due moment, so '
                 + 'an entry that started last month and ends next year is not overdue. NOTHING VALIDATES THE '
                 + 'ORDER — an `endsAt` before `startsAt` is stored as sent, and the entry then reads as '
                 + '`overdue` immediately.',
@@ -249,7 +249,7 @@ export const update_chronoTool: ToolHandler = {
     + '- `title` — replaced when sent.\n'
     + '- `type` — `event`, `deadline`, `plan`, `prediction`, `milestone`, or any custom type the space schema '
     + 'defines. Re-validated against the allowlist.\n'
-    + '- `startsAt` / `endsAt` — ISO 8601. NOTHING VALIDATES THE ORDER: an `endsAt` before `startsAt` is '
+    + '- `startsAt` / `endsAt` — a day, or a time with its zone. NOTHING VALIDATES THE ORDER: an `endsAt` before `startsAt` is '
     + 'stored as sent, and because `endsAt` becomes the due moment the entry then reads as `overdue` at '
     + 'once. Check it yourself if it matters.\n'
     + '- `status` — `upcoming`, `active`, `completed`, `overdue`, `cancelled`. What you set here is the '
@@ -295,7 +295,7 @@ export const update_chronoTool: ToolHandler = {
             type: { type: 'string', description: 'Entry type (e.g. event, deadline, plan, prediction, milestone, or a custom type defined in the space schema).' },
             startsAt: {
               type: 'string',
-              description: 'Replaces the stored ISO 8601 start. With no `endsAt` it is the DUE MOMENT, so '
+              description: 'Replaces the stored start. ' + CHRONO_DATE_FORMS + ' With no `endsAt` it is the DUE MOMENT, so '
                 + 'moving it forward is what un-overdues an entry that has gone late — the status is derived '
                 + 'from this, not stored.\n\n'
                 + 'AND A FILTER ON `status: overdue` RETURNS BOTH KINDS: entries the clock made overdue, and '
@@ -307,7 +307,7 @@ export const update_chronoTool: ToolHandler = {
             },
             endsAt: {
               type: 'string',
-              description: 'Replaces the stored ISO 8601 end, and takes over from `startsAt` as the due '
+              description: 'Replaces the stored end, in the forms of `startsAt`, and takes over from `startsAt` as the due '
                 + 'moment. NOTHING VALIDATES THE ORDER — an `endsAt` before `startsAt` is stored as sent and '
                 + 'makes the entry read as `overdue` at once. Clearing it needs `deleteFields: ["endsAt"]`.',
             },

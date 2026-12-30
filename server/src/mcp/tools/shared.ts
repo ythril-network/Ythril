@@ -186,6 +186,11 @@ export function filePathSchema(extra: string) {
   } as const;
 }
 
+/** Which dates a chrono entry takes, for every tool that writes one: said at `startsAt`, and the other dates point there. The forms are `util/clear-date.ts`'s. */
+export const CHRONO_DATE_FORMS = 'Send a whole day (`2026-12-24`) or a time WITH its zone (`2026-12-24T10:00+01:00`). Another form with one clear '
+  + 'meaning is taken too (`24.12.2026`, `24 Dec 2026`). Stored is the day, or the time in UTC. An unclear date is REFUSED, and the refusal says what to '
+  + 'send: `2026-12-24T10:00` has no zone, `03/04/2026` has two readings.';
+
 /**
  * The chrono `recurrence` block, shared by `save_chrono` and `update_chrono`.
  *
@@ -210,7 +215,7 @@ export function recurrenceSchema(lead: string) {
           + 'listed are the whole set — anything else is refused by name rather than ignored.',
       },
       interval: { type: 'integer', minimum: 1, default: 1, description: 'Repeat every N periods (positive integer, default 1).' },
-      until: { type: 'string', description: 'Optional ISO 8601 date the repetition stops at. Omit for open-ended.' },
+      until: { type: 'string', description: 'Optional day or time the repetition stops at, in the forms of `startsAt`. Omit for open-ended.' },
     },
     required: ['freq'],
     additionalProperties: false,
