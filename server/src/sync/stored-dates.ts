@@ -113,7 +113,7 @@ function rowsAfter(spaceId: string, place: Place, limit: number): Promise<Row[]>
   const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
   const { tie, range } = positionKeysetFilters(place, Infinity);
   return tieThenRange<Row, number>(
-    (filter, n) => chrono.find(asFilter<Row>(filter), { projection: READ }).sort({ ...POSITION_KEYSET_SORT }).limit(n).toArray(), tie, range, limit,
+    (filter, n) => chrono.find(asFilter<Row>(filter), { projection: READ }).sort(POSITION_KEYSET_SORT).limit(n).toArray(), tie, range, limit,
   );
 }
 

@@ -4,7 +4,7 @@
  * Split out of spaces.ts (A17.7 step 2). Renaming a space renames its `{spaceId}_*` collections and
  * then rewrites every config reference (networks, tokens, proxy members). Depends only on _shared.
  */
-import { moveCounterDoc, undoOfCounterMove } from '../sync/positions-owed.js';
+import { moveCounterDoc, rowsAreTaken, undoOfCounterMove } from '../sync/positions-owed.js';
 import { moveFileFeedFloor, undoOfFloorMove, FILE_FEED_FLOORS } from '../files/file-feed-floor.js';
 import { moveVersionMark, versionMarkOf } from '../util/version-mark.js';
 import { moveScanCursors, undoOfScanCursorMove } from '../brain/scan-cursor.js';
@@ -159,6 +159,7 @@ export async function moveSpaceData(
   const db = getDb();
   const errors: string[] = [];
   const there = directoryThere;
+  rowsAreTaken(oldId);
 
   // 1. Rename MongoDB collections ({oldId}_* → {newId}_*). Only collections still
   //    under the old prefix remain after a partial run, so this is idempotent.

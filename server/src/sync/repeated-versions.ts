@@ -34,6 +34,7 @@
  * because a member that still holds its full text would bring it back.
  */
 import { col, asFilter } from '../db/mongo.js';
+import { readRowsById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { turnDates } from '../brain/stated-dates.js';
 import { authoredContentHash, bodyProjectionOf } from './authored-content.js';
@@ -41,8 +42,10 @@ import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type PlacesByContent 
 
 type Row = Record<string, unknown> & ArrivalDoc;
 const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
-/** The most open versions an entry has for the time of one page: each it may have, and beside it the second copy of what it says. */
-const MOST_VERSIONS = MAX_FORKS_PER_RECORD + MAX_FORKS_PER_RECORD;
+/** The most contents an entry has open: each it may have, and one it moved on from. */
+const MOST_CONTENTS = MAX_FORKS_PER_RECORD + 1;
+/** The most open versions an entry has for the time of one page: beside each content a second copy of what it says. */
+const MOST_VERSIONS = MOST_CONTENTS + MOST_CONTENTS;
 
 /** What a row says that can be compared with nothing: no other row says it. */
 const itsOwn = (id: string): string => `only ${id}`;
@@ -64,8 +67,7 @@ const versionsOf = (spaceId: string, ids: readonly string[]): Promise<Row[]> =>
   chrono(spaceId).find(asFilter<Row>({ forkOf: { $in: ids } }), { projection: READ }).limit(ids.length * MOST_VERSIONS).toArray();
 
 /** The entries `ids` themselves. */
-const entriesOf = (spaceId: string, ids: readonly string[]): Promise<Row[]> =>
-  chrono(spaceId).find(asFilter<Row>({ _id: { $in: ids } }), { projection: READ }).limit(ids.length).toArray();
+const entriesOf = (spaceId: string, ids: readonly string[]): Promise<Row[]> => readRowsById<Row>(spaceCollection(spaceId, 'chrono'), ids, READ);
 
 /**
  * The places of the entries that the page `docs` can bring past the most open versions an entry may have; `siblings` is how many each has now.
@@ -92,8 +94,10 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
       if (held === undefined || held.size >= MOST_VERSIONS) return false;
       const contents = new Set(held.values());
       const says = saidBy(fork);
-      if (contents.has(says)) return true;
-      const byEntry = entryAfter === undefined ? entries.get(fork.forkOf!) : saidBy(entryAfter);
+      const next = entryAfter && saidBy(entryAfter);
+      // A copy that becomes the entry and is open already gives up its place to the content it sets aside.
+      if (contents.has(says) || (next !== undefined && contents.has(next))) return true;
+      const byEntry = next ?? entries.get(fork.forkOf!);
       return [...contents, says].filter(content => content !== byEntry).length <= MAX_FORKS_PER_RECORD;
     },
   };
