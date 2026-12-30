@@ -30,7 +30,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { blockAfter, enclosingBlocksMatching, statementAround } from './_structural-window.mjs';
+import { blockAfter, enclosingBlockMatching, enclosingBlocksMatching, statementAround } from './_structural-window.mjs';
 import { stripComments } from './_strip-comments.mjs';
 import { trackedSources, closeStringJoins } from './_sources.mjs';
 import { moveCascadeAsksDestinationFirst, guardPrecedesIrreversibleSteps, MOVE_CASCADE_STEPS } from './_cascade-order.mjs';
@@ -137,6 +137,19 @@ describe('delete_file describes the cascade it really performs', () => {
       'the not-found refusal is no longer conditional on a LIVE file record at the path being absent too — an orphan would be refused, or a flagged one completed');
   });
 
+  /**
+   * The first line of each block around `at` in which a failure can be survived: a `catch`, a `try` that has one, a `try` whose `finally` returns.
+   * A `try` with any other `finally` hands the failure on.
+   */
+  const survivorsAround = (text, at, label) => {
+    const block = enclosingBlockMatching(text, at, /\b(?:try|catch)\b[^{]*\{$/, label);
+    if (block === null) return [];
+    const [head] = block.split('\n');
+    const start = text.lastIndexOf(block, at);
+    const after = text.slice(start + block.length);
+    const handsOn = !/\bcatch\b/.test(head) && /^\s*finally\b/.test(after) && !/\breturn\b/.test(blockAfter(after, 0, label));
+    return [...(handsOn ? [] : [head]), ...survivorsAround(text, start, label)];
+  };
   // The two things that name a file by its path go in the same two passes: its links (Q-464) and its edges (Q-1141).
   // The second pass over the links is bounded in time; of the edges both are, because a file can be uploaded at the path as soon as the bytes go.
   for (const [what, remover, bound, bounded] of [['links', 'removeLinksOfDeletedFiles', 'createdUntil', [false, true]], ['edges', 'removeEdgesOfDeletedFiles', 'writtenUntil', [true, true]]])
@@ -163,7 +176,7 @@ describe('delete_file describes the cascade it really performs', () => {
     assert.ok(tree > -1 && rows > -1, `a directory delete must remove the tree and the rows (removeTree ${tree}, retireRowsUnderDirectory ${rows})`);
     // EVERY call of the remover in the cascades — never the first alone: the first pass stands after the bytes and before the row (the
     // row is last because it is what tells a retry the delete is still owed), the second pass after the row, and each is
-    // awaited directly and sits in no try or catch (a failure in it fails the delete, it is never logged and survived).
+    // awaited directly and sits in no block that survives a failure (a failure in it fails the delete, it is never logged and survived).
     for (const [where, text, first, last] of [['deleteFileCascade', file, bytes, row], ['deleteDirectoryCascade', dir, tree, rows]]) {
       const calls = callsOfRemover(text);
       assert.deepEqual(calls.map(c => c.bounded), bounded, `${where} must call ${remover} twice, before the row and after it, bounded by ${bound} as [${bounded}] (found ${calls.length} calls)`);
@@ -174,10 +187,16 @@ describe('delete_file describes the cascade it really performs', () => {
         // The statement the call sits in is the call itself, awaited: wrapped in a step that survives a failure it would be `unlessTheStoreFailed(…)` or `.catch(…)`.
         const statement = statementAround(text, at, `${where}: the ${what} remover's statement`);
         assert.match(statement.trimStart(), awaited, `${where} does not await ${remover} directly: a failure in it must fail the delete, never be logged and survived — ${statement.slice(0, 120)}`);
-        assert.deepEqual(enclosingBlocksMatching(text, at, /\b(?:try|catch)\b[^{]*\{$/, `${where}: blocks around the ${what} remover`), [],
+        assert.deepEqual(survivorsAround(text, at, `${where}: blocks around the ${what} remover`), [],
           `${where} calls ${remover} inside a try or a catch: the delete would answer done with the ${what} left`);
+        // The second pass is handed to `lastPass` and to nothing else, which could survive its failure unseen by the line above.
+        if (secondPass) for (const head of enclosingBlocksMatching(text, at, /=>\s*\{$/, `${where}: what the second pass is handed to`)) {
+          assert.match(head, /^\s*await lastPass\(/, `${where} hands its second pass over the ${what} to something that is not lastPass`);
+        }
       }
     }
+    // It names the path in the log, and has to throw the failure on.
+    assert.match(body('lastPass'), /\bcatch\s*\(err\)\s*\{[^{}]*\bthrow err;\s*\}/, 'lastPass logs a failure and survives it');
     // The delete of a path a move carried a file to takes what is left at the source too, as the cascades do: awaited directly, in no try or catch.
     const carried = body('removeWhatAMovedFileLeftAtItsSource');
     const carriedCalls = callsOfRemover(carried);
@@ -185,7 +204,7 @@ describe('delete_file describes the cascade it really performs', () => {
     assert.deepEqual([...new Set(carriedCalls.map(c => c.bounded))], [bounded[0]], `a moved source's ${remover} is not bounded by ${bound} as the first pass is`);
     for (const { at } of carriedCalls) {
       assert.match(statementAround(carried, at, `the moved source's ${what} remover statement`).trimStart(), awaited, `a moved source's ${remover} is not awaited directly`);
-      assert.deepEqual(enclosingBlocksMatching(carried, at, /\b(?:try|catch)\b[^{]*\{$/, `blocks around the moved source's ${what} remover`), [], `a moved source's ${remover} sits in a try or a catch`);
+      assert.deepEqual(survivorsAround(carried, at, `blocks around the moved source's ${what} remover`), [], `a moved source's ${remover} sits in a try or a catch`);
     }
   });
 
