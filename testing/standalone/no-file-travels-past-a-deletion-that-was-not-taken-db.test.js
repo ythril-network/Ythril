@@ -11,18 +11,24 @@
  *
  *  1. The member's deletions could not be read, or it could not take ours, for a reason that passes (429, 5xx, no connection, an answer nobody can read):
  *     no file goes in either direction in this cycle, the cycle's result says so, and the log says it once for as long as it lasts.
- *  2. The member refuses the request itself (400, 403, 404): that does not pass by waiting, and the files go.
+ *  2. The member refuses the request itself (400, 403, 404), or says that another try does not help (`retryable: false`, its answer about a file it
+ *     cannot remove): that does not pass by waiting, and the files go.
  *  3. One deletion that cannot be applied HERE holds up no other: the rest of its page and the pages behind it are applied, its path stays out in both
- *     directions, and every other file goes. A failure of this instance's database is not one deletion's: no file goes in that cycle.
+ *     directions, and every other file goes. A failure of this instance's database is not one deletion's, whether it meets the member's deletions or the
+ *     page of our own: no file goes in that cycle, and the cycle counts it as this instance's failure and not as the member's.
  *  4. A deletion from before positions existed gets its place when a transfer of deletions begins, so the first page names it, to a member that asks
- *     with a cursor, to one that asks without, and in what this instance sends itself. A clock that is not read fails the page, and rule 1 holds.
+ *     with a cursor, to one that asks without, and in what this instance sends itself. A clock that is not read fails the page: rule 1 at the member,
+ *     rule 3 here.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/no-file-travels-past-a-deletion-that-was-not-taken-db.test.js
  */
 import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { MongoNetworkError } from 'mongodb';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build } from './_push-door.mjs';
@@ -54,8 +60,10 @@ const realUnlink = fsp.unlink;
 /** How many removals were refused since the last `refuseTheRemovalOf`. A page stops at the first one, so each is one application of a page or of a part of it. */
 let refusals = 0;
 /** This instance may not remove `names`, as in a folder it has no right to write in. `chmod` cannot stage it: the test runner is root. */
-function refuseTheRemovalOf(...names) {
-  const refused = new Set(names.map(name => path.join(door.localFilesRoot(S), name)));
+const refuseTheRemovalOf = (...names) => refuseTheRemovalIn(door.localFilesRoot(S), names);
+/** The same for the instance whose files lie in `root`. */
+function refuseTheRemovalIn(root, names) {
+  const refused = new Set(names.map(name => path.join(root, name)));
   refusals = 0;
   fsp.unlink = async function refusing(target, ...rest) {
     if (refused.has(path.resolve(String(target)))) { refusals++; throw eacces(target, 'unlink'); }
@@ -92,6 +100,7 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
   /** What passes by itself, on each of the two requests about deletions. */
   const PASSES = {
     'a 503': (_req, res) => { res.status(503).json({ error: 'scripted: try again' }); },
+    'a 500 that does not say whether another try helps': (_req, res) => { res.status(500).json({ error: 'scripted: internal' }); },
     'a 429': (_req, res) => { res.status(429).json({ error: 'scripted: too many' }); },
     'an answer that breaks off': (_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': '4096' });
@@ -137,14 +146,41 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
       });
     }
 
-    it(`a 403 on ${leg} does not pass by waiting: the files go`, async () => {
-      await how.seed();
-      how.answerWith((_req, res) => { res.status(403).json({ error: 'scripted refusal' }); });
-      await door.cycle();
-      assert.ok(how.reached(), 'control: the request was never made');
-      assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [true, [NEW_HERE]]);
-    });
+    for (const [said, status, body] of [
+      ['a 403', 403, { error: 'scripted refusal' }],
+      ['a 500 that says that another try does not help', 500, { error: 'scripted: internal', code: 'internal', retryable: false }],
+    ]) {
+      it(`${said} on ${leg} does not pass by waiting: the files go, and the member is shown as failed`, async () => {
+        await how.seed();
+        how.answerWith((_req, res) => { res.status(status).json(body); });
+        const { out } = await door.cycle();
+        assert.ok(how.reached(), 'control: the request was never made');
+        assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [true, [NEW_HERE]], 'the files wait for something that waiting does not change');
+        assert.equal(door.memberOf(out)?.outcome, 'failed');
+      });
+    }
   }
+
+  it('a member that cannot remove one deleted file, by its own door: the other files go in both directions, and the deletion is offered until it is taken', async () => {
+    const text = 'bytes of the file that was deleted here';
+    const here = { instanceId: door.instanceId, instanceLabel: 'Receiver' };
+    door.seedPeerFile(S, GONE, text);
+    await door.coll(door.peerSide(S), 'files').insertOne(build.filemeta(door.peerSide(S), GONE, 3, { author: here, sizeBytes: text.length }));
+    await door.coll(S, 'file_tombstones').insertOne({ ...tomb(GONE, 1), spaceId: S, issuer: door.instanceId, issuedHere: true, origin: 'own',
+      contentHash: createHash('sha256').update(text).digest('hex') });
+    refuseTheRemovalIn(door.peerFilesRoot(S), [GONE]);
+    await door.cycle();
+    assert.ok(refusals > 0, 'control: the member did not try to remove the file');
+    assert.equal(door.state.fileTombstonePosts[0]?.answer?.code, 500, `control: the member took the deletion: ${JSON.stringify(door.state.fileTombstonePosts)}`);
+    assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [true, [NEW_HERE]], 'one file the member cannot remove keeps every other file back');
+    assert.ok(!door.localFileExists(S, GONE), 'the deleted file came back');
+    assert.equal(door.member().lastFileTombstoneAckedAt?.[S], undefined, 'the deletion counts as taken');
+
+    allowEveryRemoval();
+    await door.cycle();
+    assert.ok(door.member().lastFileTombstoneAckedAt?.[S], 'the deletion was not offered again');
+    assert.deepEqual([fs.existsSync(path.join(door.peerFilesRoot(S), GONE)), door.localFileExists(S, GONE)], [false, false]);
+  });
 
   it('a member that cannot take our deletions for a moment is not reported as whole, and is offered them again', async () => {
     // The answer of a member whose clock of deletions cannot be read yet.
@@ -171,6 +207,27 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
     door.state.fileTombstoneGet = null;
     await door.cycle();
     assert.deepEqual([door.localFileExists(S, GONE), sentPaths().includes(GONE)], [false, false]);
+  });
+
+  /** The cycle counts what went wrong as this instance's failure, names the space and says whose database it was. */
+  function assertOwnFailure({ out, history, historyErrors }) {
+    assert.deepEqual([door.memberOf(out)?.outcome, history], ['local-fault', 'failed'], `the cycle does not count this instance's failure: ${JSON.stringify(historyErrors)}`);
+    assert.ok(historyErrors.some(e => e.includes(S) && /this instance's database/.test(e)), `the result does not say it: ${JSON.stringify(historyErrors)}`);
+  }
+
+  it('the page of our own deletions cannot be read here: no file goes in that cycle, the failure is this instance\'s, and the next one brings both', async () => {
+    const { rereadPositionClocks } = await import('../../server/dist/util/position-clock.js');
+    await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
+    rereadPositionClocks(S);
+    const restore = failTheSeedRead(door.mongo, S, { field: 'positionAt', error: new MongoNetworkError('scripted: connection reset') });
+    let first;
+    try { first = await door.cycle(); } finally { restore(); }
+    assert.deepEqual([await placeAt(S, GONE), door.state.fileTombstonePosts.length], [undefined, 0], 'control: the page was read');
+    assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [false, []], 'a file travelled past a deletion that was not sent');
+    assertOwnFailure(first);
+
+    await door.cycle();
+    assert.deepEqual([door.state.fileTombstonesReceived.map(t => t._id), door.localFileExists(S, NEW_THERE), sentPaths()], [[`ft-${GONE}`], true, [NEW_HERE]]);
   });
 
   it('a deletion that fails here is no answer of the member\'s that was missed: the other files go, and the result does not say that files were left out', async () => {
@@ -256,6 +313,7 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
       } finally { faults.restore(); }
       assert.deepEqual([door.state.manifestRequests.length, sentPaths()], [0, []], 'the files were exchanged although the deletions were not applied');
       assert.ok(!first.historyErrors.some(e => /files left out/i.test(e)), `the member is named for it: ${JSON.stringify(first.historyErrors)}`);
+      assertOwnFailure(first);
 
       await door.cycle();
       assert.deepEqual([door.localFileExists(S, GONE), door.localFileExists(S, NEW_THERE), sentPaths()], [false, true, [NEW_HERE]]);

@@ -94,17 +94,18 @@ export function transferRefusal(resp: Pick<Response, 'status' | 'clone'>): Promi
  * at 4096 characters into something that is not, or names none. The ONE reader of a refusal's body: it reads a CLONE (the caller still holds the response
  * to cancel or read), and it never throws. {@link transferRefusal} maps its code to a verdict, and a door that reads a refusal's code for its own
  * answers (the schema snapshot fetch) asks it too, so no second reader decides what a body that cannot be read means. A decline's `reason` is one of
- * ours or `unknown`, never the peer's own word ({@link declineReasonOf}).
+ * ours or `unknown`, never the peer's own word ({@link declineReasonOf}). `retryable` is there when the body says whether another try can help.
  */
-export async function refusalOf(resp: Pick<Response, 'clone'>): Promise<{ code?: string; error?: string; reason?: DeclineReason }> {
+export async function refusalOf(resp: Pick<Response, 'clone'>): Promise<{ code?: string; error?: string; reason?: DeclineReason; retryable?: boolean }> {
   try {
     const text = await resp.clone().text();
-    const body = JSON.parse(text.slice(0, 4096)) as { code?: unknown; error?: unknown; reason?: unknown };
+    const body = JSON.parse(text.slice(0, 4096)) as { code?: unknown; error?: unknown; reason?: unknown; retryable?: unknown };
     const reason = body?.code === SPACE_DECLINED_ANSWER.code ? declineReasonOf(body.reason) : undefined;
     return {
       ...(typeof body?.code === 'string' ? { code: body.code } : {}),
       ...(typeof body?.error === 'string' ? { error: body.error } : {}),
       ...(reason ? { reason } : {}),
+      ...(typeof body?.retryable === 'boolean' ? { retryable: body.retryable } : {}),
     };
   } catch {
     return {};

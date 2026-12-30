@@ -365,9 +365,15 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const load = backupLoader();
   // The schema conversion run and its items describe the records as they were, toward a fingerprint and at versions the restored records do not
   // have: dropped above with the rest and never loaded, so a restored database never resumes a run toward the restored bits (Q-746, design S10).
-  for (const c of fromBackup.filter(c => !NEVER_RESTORED.has(parseSpaceCollection(c.name)?.suffix ?? ''))) {
-    try { await load(db, dir, c); }
-    catch (err) { throw inputFailure(err, c.name) ?? err; }
+  try {
+    for (const c of fromBackup.filter(c => !NEVER_RESTORED.has(parseSpaceCollection(c.name)?.suffix ?? ''))) {
+      try { await load(db, dir, c); }
+      catch (err) { throw inputFailure(err, c.name) ?? err; }
+    }
+  } finally {
+    // A restored position can lie above this process's clocks: they are read again before anything of the space is placed. Also after a load that failed,
+    // whose rows stay when the restore is abandoned.
+    rereadPositionClocks(spaceId);
   }
 
   // The counter: at least the floor, the backup's own counter and every version now stored (never above the cap: `raiseVersionTo`, which also
@@ -375,8 +381,6 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   const counters = manifest.collections.find(c => c.name === COUNTERS);
   const target = Math.max(floor, await backupCounterOf(dir, counters, spaceId), await highestVersionBelowCap(spaceId));
   await raiseVersionTo(spaceId, target);
-  // A restored position can lie above this process's clocks: they are read again before anything of the space is placed.
-  rereadPositionClocks(spaceId);
 
   // What the space owes since its rows went (above), inline, before the hold lifts. A 6.0 backup keeps its own positions (the carry fills only rows that have
   // none). No mark moves: a restore forgets receive marks and keeps the rest (`KEPT_ON_RESTORE`), and the carry's marks are the first boot's. A failure leaves

@@ -368,6 +368,7 @@ async function exchangeSpaceWithMember(
       out.pulled.files += fc.pulledFiles; out.pushed.files += fc.pushedFiles;
       const stops = { stoppedEarly: fc.stoppedEarly, capped: [], held: [], local: [], closing: [] };
       legOutcome(out, spaceId, 'files', stops, '');
+      if (fc.storeFailure !== undefined) throw fc.storeFailure;   // after its counts, and to the one place that says whose failure a throw is
     }
     // Merkle integrity check (opt-in: network.merkle === true); its verdict arms or clears the file-row re-read.
     if (net.merkle && turn.mayContinue() && !isShuttingDown()) {
