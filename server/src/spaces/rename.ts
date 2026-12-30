@@ -17,6 +17,7 @@ import path from 'path';
 import { getDb } from '../db/mongo.js';
 import { getConfig, saveConfig, getDataRoot, mutateConfig, reloadConfig } from '../config/loader.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
+import { rereadPositionClocks } from '../util/position-clock.js';
 import type { Config, SpaceConfig } from '../config/types.js';
 import { moveEveryMark } from '../sync/receive-marks.js';
 import { retargetSpaceAliases, spaceNameInUseRefusal, SpaceNameInUseError } from '../sync/space-map.js';
@@ -458,6 +459,8 @@ export function applySpaceRenameToConfig(cfg: Config, space: SpaceConfig, oldId:
      */
     moveEveryMark(net, oldId, newId);
   }
+  // The marks and the stored positions stand under the new id from here on.
+  rereadPositionClocks(newId, oldId);
 
   // The acts standing for the space follow it (X3): an entry, and a round's recorded `actLocalId`, name the NEW id from this commit on,
   // so a wipe waiting for the rename's slot reads its space from its entry and wipes what the rename moved.

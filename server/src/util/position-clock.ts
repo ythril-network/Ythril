@@ -30,6 +30,8 @@
  *    the wall clock after a restore, and a stamp below a position already handed out is the one thing the clock promises never to do. So
  *    an act with a step that cannot be undone asks for the clock before it ({@link readPositionClock}).
  *  - **A seed that fails is not remembered**: the next caller reads it again.
+ *  - **A clock is read again when the store or the members' records under it were replaced** ({@link rereadPositionClocks}): a rename, a restore, a
+ *    config.json that another hand wrote. It rises to what stands then, and never goes back.
  *  - **A concurrent allocation never moves the bound back**: `last` only grows.
  *  - **Every reader is capped by {@link settledPositionCap}**, which is computed and never stored (a read must not move the clock).
  *  - **A transaction holds a floor, not a stamp** ({@link withPositionFloorHeld}): a write inside a session has not committed when
@@ -111,6 +113,8 @@ export class PositionStream<P extends number | string = number | string> {
   readonly holds: HorizonHolds<P>;
   /** @internal One clock per space, seeded once from the store. */
   readonly clocks = new Map<string, Promise<Clock>>();
+  /** @internal What a space counted with until its clock was to be read again: the next read goes on above all of them ({@link rereadPositionClocks}). */
+  readonly before = new Map<string, readonly Promise<Clock>[]>();
   /** @internal The wall clock (epoch ms), replaceable for a test. */
   now: () => number;
   /** @internal What runs after a held write settles: set once, by {@link onSettled}. */
@@ -151,6 +155,9 @@ function defaultWording(name: string): HoldWording {
   return { noun: name, floorKey: 'pos', floorName: 'position', readers: `every reader of ${name}s` };
 }
 
+/** Every stream of the process: a store or a config that was replaced concerns the clocks of all of them. */
+const streams = new Set<PositionStream>();
+
 /** Build a stream. See {@link PositionStreamConfig}. */
 export function createPositionStream(cfg: PositionStreamConfig<'microseconds'>): PositionStream<number>;
 export function createPositionStream(cfg: PositionStreamConfig<'milliseconds'>): PositionStream<string>;
@@ -158,7 +165,28 @@ export function createPositionStream(cfg: PositionStreamConfig<PositionUnit>): P
   // The one construction of a hold registry in the server: every instance of the hold is built here
   // (`a-horizon-hold-has-one-primitive-and-every-instance-calls-it`).
   const holds: HorizonHolds<number | string> = new HorizonHolds<number | string>(cfg.wording ?? defaultWording(cfg.name));
-  return new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds, cfg.late ?? new LateClocks());
+  const stream = new PositionStream(cfg.name, cfg.unit, cfg.seed, cfg.now ?? Date.now, holds, cfg.late ?? new LateClocks());
+  streams.add(stream);
+  return stream;
+}
+
+/**
+ * Have the clocks of a space read again, in every stream, before their next stamp: other stored positions or other records of members stand under its id
+ * now. `carriedFrom` is the id they stood under before a rename, whose clock counts too.
+ *
+ * The clock only rises. What it handed out may have been read by a member that pulls, and nothing here records how far: a clock that started lower
+ * would place a write below that, and the member would never see it. A write that holds the clock already goes on in the same one.
+ *
+ * What it prevents: a position below one that was restored, or below what a member has confirmed, while the wall clock lies behind both. The member is
+ * never sent such a record, and a prune takes such a deletion for a confirmed one.
+ */
+export function rereadPositionClocks(spaceId: string, carriedFrom: string = spaceId): void {
+  for (const stream of streams) {
+    const held = [spaceId, carriedFrom].flatMap(id => [...(stream.before.get(id) ?? []), ...[stream.clocks.get(id)].filter(c => c !== undefined)]);
+    if (held.length === 0) continue; // never read in this process: its first read sees what stands now
+    stream.before.set(spaceId, [...new Set(held)]);
+    stream.clocks.delete(spaceId);
+  }
 }
 
 /**
@@ -237,8 +265,10 @@ async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> 
   const late = stream.late.of(spaceId, stream.name);
   let clock = stream.clocks.get(spaceId);
   if (!clock) {
+    // Taken before the read: one more request to read again, made while this read is out, has this very read among its own.
+    const before = stream.before.get(spaceId) ?? [];
     clock = outsideWriteBound(() => withinHousekeepingBound(() => stream.seed(spaceId))).then(
-      (top) => { stream.late.remove(spaceId, stream.name); return { last: Math.max(0, top) }; },
+      (top) => { stream.late.remove(spaceId, stream.name); return raisedTo(stream, spaceId, before, top); },
       (err: unknown) => {
         if (!isWriteTimeout(err)) throw err;
         const limit = housekeepingLimit();
@@ -261,6 +291,19 @@ async function clockOf(stream: PositionStream, spaceId: string): Promise<Clock> 
   const limit = { ms: Math.round(performance.now() - began) };
   if (walking) stream.late.add(spaceId, stream.name, limit);
   throw new PositionClockTimeout(stream.name, spaceId, limit);
+}
+
+/**
+ * The clock at or above `top` and above everything the clocks in `before` handed out. One of them where there is one, so a write that holds it already
+ * counts on in the same clock and no position is handed out twice.
+ */
+async function raisedTo(stream: PositionStream, spaceId: string, before: readonly Promise<Clock>[], top: number): Promise<Clock> {
+  const read = await Promise.all(before.map(c => c.catch(() => undefined)));
+  if (stream.before.get(spaceId) === before) stream.before.delete(spaceId);
+  const held = read.filter((c): c is Clock => c !== undefined);
+  const clock = held[0] ?? { last: 0 };
+  clock.last = Math.max(0, top, ...held.map(c => c.last));
+  return clock;
 }
 
 /** Whether the read of a clock has an answer by now: the clock, or a failure that is not one more timeout. Waits for nothing. */

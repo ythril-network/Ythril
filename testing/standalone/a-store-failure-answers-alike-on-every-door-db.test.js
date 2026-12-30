@@ -211,7 +211,7 @@ function argsFor(schema) {
   return out;
 }
 
-let door, base, adminKey, callTool, ADMIN, server, TOOLS, schemaOf, log, getConfig, mutateConfig, getSecrets, saveSecrets;
+let door, base, adminKey, callTool, ADMIN, server, TOOLS, schemaOf, log, getConfig, mutateConfig, getSecrets, saveSecrets, readFileDeletionClock;
 
 /**
  * Undo what a door left that would close the doors after it, so each is asked about the store and not about its neighbour:
@@ -352,9 +352,7 @@ describe('a store failure answers alike on every door', { skip }, () => {
     const { toolSchemasFor, materialisedSchema } = await import('../../server/dist/mcp/tool-schema.js');
     const schemas = toolSchemasFor([S]);
     schemaOf = name => materialisedSchema(tools.TOOLS_BY_NAME.get(name), schemas, [S, 'other']);
-    // A process asks for the clock of a space's file deletions once, before its first deletion. Unread, that READ is what a file delete would meet
-    // here, and no door would reach the bulk write of its tombstone (`BULK_REACHED_FLOOR`).
-    await (await import('../../server/dist/files/tombstones.js')).readFileDeletionClock(S);
+    ({ readFileDeletionClock } = await import('../../server/dist/files/tombstones.js'));
     server = await listenApp();
     base = server.url;
 
@@ -435,11 +433,16 @@ describe('a store failure answers alike on every door', { skip }, () => {
    * door left (Q-978). The rename door moved the space's collections and files directory to another name before it was made to move
    * them back, and every file door after it then met a space with no file: the run's doors differed by how far a refused rename got.
    * Asked of the store with the fault lifted (this is the setup, not a door), and only when something is missing.
+   *
+   * The clock of the space's file deletions is asked for as well: a process reads it before its first deletion, and again after a reload of
+   * `config.json`, which is one of the doors. Unread, that READ is what a file delete would meet, and none would reach the bulk write of its
+   * tombstone (`BULK_REACHED_FLOOR`).
    */
   async function restoreProbe() {
     const was = failing;
     failing = false;
     try {
+      await readFileDeletionClock(S);
       const present = fs.existsSync(path.join(process.env['DATA_ROOT'], 'files', S, BODY.path))
         && await door.mongo.col(`${S}_files`).findOne({ _id: BODY.path });
       if (!present) await plantProbe();

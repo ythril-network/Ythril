@@ -19,6 +19,7 @@
  * @pure-rules  Its import closure reaches no code that does I/O: a decision over rows already read.
  */
 import { moveKey } from './moved-paths.js';
+import { isComparableIso } from '../util/comparable-iso.js';
 
 /**
  * THE position of a tombstone: its own `positionAt`, or — for one stored before positions existed — its `deletedAt`, which
@@ -28,6 +29,20 @@ import { moveKey } from './moved-paths.js';
  */
 export const fileTombstonePosition = (t: { positionAt?: unknown; deletedAt?: unknown }): string | undefined =>
   typeof t.positionAt === 'string' ? t.positionAt : typeof t.deletedAt === 'string' ? t.deletedAt : undefined;
+
+/** The first instant of the last year that a position can be spelled in: from there on, the clock runs out of places above a position. */
+const LAST_YEAR_OF_POSITIONS = '9999-01-01T00:00:00.000Z';
+
+/**
+ * What a member's record says it has acknowledged, or undefined when the record can stand for no position: it names no comparable instant, or one in the
+ * last year that can be spelled.
+ *
+ * THE one reading of the record, for the clock that starts above it, the prune that removes below it, and the next acknowledgement that raises it. Read in
+ * two ways, the clock would pass a record over that the prune goes by, and every new deletion would be removed before a member was sent it.
+ */
+export function acknowledgedPosition(mark: unknown): string | undefined {
+  return isComparableIso(mark) && mark < LAST_YEAR_OF_POSITIONS ? mark : undefined;
+}
 
 /** The part of a move's marker a publish reads: where it goes from and to, which is what two rows of one move share. */
 export interface MoveOf { readonly from: string; readonly to: string }

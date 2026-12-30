@@ -65,7 +65,7 @@ All four are stored per member in the config file. After a successful sync they 
 Each member carries six marks per space: the four watermarks and the two re-read states. A rename of the space carries all six,
 a counter wipe forgets the three that say what this instance **received**, and so does a [restore](integration-guide/12a-data-management-api.md#post-apiadmindatarestore); both keep the three that say what it **sent** or what the peer acknowledged. The space is
 back at an older snapshot (or its database was wiped), so what arrived after it is gone here; forgetting the receive marks makes each peer send it again,
-while the sending side is unchanged and its marks stay true: positions come from a clock that is seeded from the store, so a write after a restore lands above them. A [migrate](integration-guide/12a-data-management-api.md#post-apiadmindatamigrate) forgets none: the data is the same.
+while the sending side is unchanged and its marks stay true: the clock that hands out positions is read again after a restore and never goes back, so a write after it lands above the marks and above every restored position. A [migrate](integration-guide/12a-data-management-api.md#post-apiadmindatamigrate) forgets none: the data is the same.
 
 | Mark | Says | On a restore or a counter wipe |
 |---|---|---|
@@ -286,8 +286,8 @@ File tombstones carry no `seq` and their pull is unfiltered, so there is no serv
 - **A prune pass has a budget and resumes** (Q-412): it removes at most 20 pages of acknowledged file tombstones and remembers, per space, the last row it examined; the next pass resumes after it and starts over once it reaches the end, so a long backlog is taken over several passes and never holds a space's housekeeping for as long as the backlog is long.
 - **The position comes from the pages that were sent and acknowledged**, never from a fresh query — a file deleted between building the body and reading the reply was not in the payload. The push goes out in pages and the position moves per acknowledged page, so a set too large for one request is delivered over several instead of never succeeding.
 - **No page goes past a position that is not yet written.** A position is stamped from a per-space clock that only moves
-  forward (its first stamp after a start goes above the newest position stored and the newest one that a member has
-  acknowledged) and is held open until its write has committed; every served
+  forward (its first stamp after a start, a restore, a rename of the space or a reload of `config.json` goes above the newest
+  position stored and the newest one that a member has acknowledged) and is held open until its write has committed; every served
   page, every push page and the prune stop below the oldest open one. So an acknowledgement can never cover a tombstone
   whose write landed late, and the prune cannot take it before it is sent. The hold is in-process, like the record-position horizon,
   and bounded by `YTHRIL_HOLD_DEADLINE_MS`; a write the bound ended that still lands is the same stated residual as for

@@ -20,6 +20,7 @@ import { spaceSchemaConvertRouter } from './api/spaces-schema-convert.js';
 import { spaceUnconvertedRouter } from './api/spaces-unconverted.js';
 import { announceSpaceMetaStored } from './spaces/meta-stored-listeners.js';
 import { announceSpaceMetaChanged } from './spaces/meta-change-listeners.js';
+import { rereadPositionClocks } from './util/position-clock.js';
 import { isDeepStrictEqual } from 'node:util';
 import { spaceSchemaRdfRouter, SCHEMA_RDF_PATH } from './api/spaces-schema-rdf.js';
 import { linkedDataRouter } from './api/linked-data.js';
@@ -453,6 +454,8 @@ export function createApp() {
     const beforeViews = snapshotViews();
     const reservedBefore = [...(getConfig().retiredSpaceIds ?? [])];
     reloadConfig();
+    // The file can hold other records of the members than the ones this process read its clocks with.
+    for (const s of getConfig().spaces) rereadPositionClocks(s.id);
     // The shared writer, so the entry has its measured duration like every other (the hand-written closure said `durationMs: 0`): from the start of the
     // reload to the moment the row is written, with the address and label of whoever asked and the status the act really had.
     const startedAt = Date.now();
