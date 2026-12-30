@@ -145,7 +145,7 @@ describe('storage quota env pins', () => {
   describe('the pins actually bind', () => {
     // A resolver nothing calls is decoration. Each of these read `cfg.storage` directly before.
     const CONSUMERS = [
-      ['server/src/quota/quota.ts', /const storage = getStorageConfig\(\)/],
+      ['server/src/quota/space-room.ts', /const storage = getStorageConfig\(\)/],
       ['server/src/metrics/registry.ts', /const storage = getStorageConfig\(\)/],
       ['server/src/api/spaces.ts', /const resolvedStorage = getStorageConfig\(\)/],
     ];
