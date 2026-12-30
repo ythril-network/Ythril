@@ -42,7 +42,8 @@ import { enqueueWriteEmbedJobs, retireEmbedJobs, EMBED_PRIORITY } from './embed-
 import { removeWithTombstones } from './tombstones.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { CHOSEN_VERSION_ROWS } from './chosen-versions.js';
-import { remintForks, type ForkRepoint } from './forks.js';
+import { remintForks } from './forks.js';
+import type { EdgeIdentityPatch } from './fork-keep.js';
 import { settleRemintedForks, forkIdsOf, NO_FORK_IDS, type ForkIds } from './reminted-forks.js';
 import { rekeyedRow, UNSET_GUARD } from '../sync/local-only-fields.js';
 import { UNSTAMP, labelReadingsOfSpace } from '../spaces/schema-stamp.js';
@@ -306,8 +307,7 @@ export async function relinkEdgesOfRecord(
     toRelink.forEach((r, i) => becameOf.set(r.edge._id, moved[i]?.edge._id ?? r.edge._id));
     for (const { edge, holder } of duplicates) becameOf.set(edge._id, becameOf.get(holder.id) ?? holder.id);
     const holderOf = new Map(duplicates.map(({ edge, holder }) => [edge._id, holder]));
-    const patch: ForkRepoint['patch'] = (version) => {
-      const fork = version as unknown as EdgeDoc;
+    const patch = (fork: Readonly<EdgeDoc>): EdgeIdentityPatch => {
       const endsHere = endsOfRecord(fork, absorbedId, kind);
       const ends = { ...(endsHere.from ? { from: survivorId } : {}), ...(endsHere.to ? { to: survivorId } : {}) };
       const holder = holderOf.get(String(fork.forkOf));
