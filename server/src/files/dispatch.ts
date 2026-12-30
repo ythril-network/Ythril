@@ -88,8 +88,9 @@ async function declineReplacement(spaceId: string, id: string, row: FileProcessi
     await reportDoorFailure(spaceId, id, 'removing the job and the rows of the replaced bytes', err);
     return false;
   }
-  // Through the one writer of a file's processing state (`files/derived-fields.ts`): it stamps no `updatedAt` and no `seq`.
-  await setFileProcessingState(spaceId, id, row);
+  // Through the one writer of a file's processing state (`files/derived-fields.ts`): it stamps no `updatedAt` and no `seq`. What a run said about
+  // the replaced bytes goes too.
+  await setFileProcessingState(spaceId, id, { mediaJobError: undefined, ...row });
   return true;
 }
 

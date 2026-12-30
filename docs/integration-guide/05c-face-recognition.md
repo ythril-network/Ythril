@@ -69,12 +69,13 @@ The bundled recogniser gets a picture with at most **3840 pixels on its longer s
 - A picture whose pixels could take more than **800 MB** to read is not searched, and no picture over 268 megapixels is. The job goes on without faces and ends `"complete"` after one run; the file's `mediaJobError` reads `Not searched for faces: …` with the size and the limit, and one `Face recogniser: … is not searched for faces` line in the log names the file. Uploading the same bytes again does not run it again. After a change that lets the picture through, such as a provider of your own, use `POST /api/files/:spaceId/retry_embedding`.
 - What reading can take is width × height × channels × bytes per channel, counted as often as the format is held while it is read:
 
-  | Format | Counted | With 3 channels of 8 bits, the largest picture searched |
+  | Format | Counted | With 3 channels of 8 bits (AVIF also: 10 or 12), the largest picture searched |
   |---|---|---|
   | JPEG, with or without a gain map (Ultra HDR, which many phones write); PNG | once | 266 megapixels |
   | Progressive JPEG, interlaced PNG, WebP, TIFF | twice | 133 megapixels |
   | GIF | four times | 66 megapixels |
-  | AVIF and every other format | seven times | 38 megapixels |
+  | AVIF with 10 or 12 bits, held as 16 | five times | 26 megapixels |
+  | AVIF with 8 bits, and every other format | seven times | 38 megapixels |
 
 - An external provider gets the file as it is. None of these limits applies to it, and only the picture's header is read here. A file whose header cannot be read, such as a BMP, is sent to no provider.
 

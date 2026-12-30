@@ -16,6 +16,7 @@
  *     (and the row reads `skipped`).
  *  2. The job of the old bytes is revoked: nothing is left claimable at the path, so a run of the old bytes cannot write a row after
  *     the delete.
+ *  3. What the run of the old bytes said in `mediaJobError` goes too: it is about a picture that is gone.
  *
  * ## Seen red
  *
@@ -54,8 +55,9 @@ describe('a replacement that is not analysed removes the old caption and face ro
   afterEach(() => { cause?.undo(); cause = undefined; });
 
   /** The old bytes analysed (a caption row and a face row stored, the job at rest), then replaced by bytes that are skipped. */
-  async function replaceBy(name) {
+  async function replaceBy(name, mediaJobError) {
     await d.put(FILE, OLD);
+    if (mediaJobError) await d.files().updateOne({ _id: FILE }, { $set: { embeddingStatus: 'complete', mediaJobError } });
     // Claimable now, as it would be once its settle delay is over: only a revocation by the replacement can keep it from a worker.
     await d.jobs().updateOne({ _id: FILE }, { $set: { claimableAfter: null } });
     const ids = await d.seedDerived(FILE);
@@ -71,6 +73,12 @@ describe('a replacement that is not analysed removes the old caption and face ro
       assert.equal((await d.files().findOne({ _id: FILE })).embeddingStatus, 'skipped', 'fixture check: the replacement was skipped');
       assert.deepEqual(await d.derivedIds(FILE), [],
         'the rows made from the bytes that are gone are still stored under the replaced path: recall and the face gallery keep answering from them');
+    });
+
+    it(`${name}: what the run of the old bytes said is gone from the record`, async () => {
+      await replaceBy(name, 'Not searched for faces: the picture before this one');
+      const { embeddingStatus, mediaJobError } = await d.files().findOne({ _id: FILE });
+      assert.deepEqual([embeddingStatus, mediaJobError], ['skipped', undefined], 'the record says of the new file what was said of the old one');
     });
 
     it(`${name}: the job of the old bytes is revoked, nothing is left claimable at the path`, async () => {

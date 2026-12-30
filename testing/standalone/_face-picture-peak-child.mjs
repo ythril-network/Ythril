@@ -18,6 +18,8 @@ const [act, where, what] = process.argv.slice(2);
 const LARGE = {
   jpeg: [8000, 8000, (picture) => picture.jpeg()],
   avif: [4000, 2500, (picture) => picture.avif({ effort: 0 })],
+  'avif-10-bit': [4000, 2500, (picture) => picture.avif({ effort: 0, bitdepth: 10 })],
+  'avif-12-bit': [4000, 2500, (picture) => picture.avif({ effort: 0, bitdepth: 12 })],
 };
 const file = (size) => path.join(where, `peak-${what}-${size}`);
 const facePicture = () => import('../../server/dist/files/media/face-picture.js');

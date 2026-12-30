@@ -1734,7 +1734,7 @@ export interface FileMetaDoc {
   chunkDurationMs?: number;
   /**
    * What the last run of the media job did not do, in words: why it failed when embeddingStatus="failed", and with "complete" what was left out and
-   * would be left out again (a picture too large to be searched for faces). Cleared when the file is queued again.
+   * would be left out again (a picture too large to be searched for faces). Cleared by the start of the next run at the latest, and with the bytes it is about.
    */
   mediaJobError?: string;
   // ── Face recognition fields ───────────────────────────────────────────────

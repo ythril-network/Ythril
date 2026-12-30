@@ -55,6 +55,7 @@ const TIMES_HELD: Readonly<Record<string, number>> = {
   TIFF: 2,              // 0
   GIF: 4,               // 3.4: with four values for each pixel also where the header says three, and in some files with the frame before it
   HEIF: 7,              // 5.7: an AVIF goes through several forms on its way out of its decoder
+  HEIF_USHORT: 5,       // 4.5: with 10 or 12 bits a value it takes 1.4 times an AVIF of 8 bits, while each value counts double
 };
 /** A format that was not measured counts as the one that is held most often. */
 const MOST_TIMES_HELD = Math.max(...Object.values(TIMES_HELD));
@@ -62,7 +63,8 @@ const MOST_TIMES_HELD = Math.max(...Object.values(TIMES_HELD));
 /** The most that reading the whole picture holds. */
 export function wholeBytes(header: Pick<Metadata, 'format' | 'width' | 'height' | 'channels' | 'depth' | 'isProgressive'>): number {
   const format = header.format.toUpperCase();
-  const timesHeld = (header.isProgressive ? TIMES_HELD[`${format}_PROGRESSIVE`] : undefined) ?? TIMES_HELD[format] ?? MOST_TIMES_HELD;
+  const timesHeld = (header.isProgressive ? TIMES_HELD[`${format}_PROGRESSIVE`] : undefined)
+    ?? TIMES_HELD[`${format}_${header.depth.toUpperCase()}`] ?? TIMES_HELD[format] ?? MOST_TIMES_HELD;
   return header.width * header.height * header.channels * (VALUE_BYTES[header.depth] ?? WIDEST_VALUE_BYTES) * timesHeld;
 }
 

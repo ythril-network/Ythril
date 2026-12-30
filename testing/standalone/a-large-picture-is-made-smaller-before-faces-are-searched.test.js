@@ -142,12 +142,15 @@ describe('a picture is read for the bundled recogniser', () => {
     assert.ok(grewMb > 20 && grewMb < 150, `reading a picture of 64 megapixels took ${grewMb} MB more than reading a small one`);
   });
 
-  it('an AVIF takes no more than is counted for it, beside the picture that comes out', () => {
-    const { grewMb, countedMb } = JSON.parse(child(['peak', scratch, 'avif']));
-    const comesOut = Math.ceil(3840 * 2400 * 3 / 1024 / 1024);
-    assert.ok(grewMb > comesOut, `reading 10 megapixels took ${grewMb} MB more than a small picture, so the case shows nothing`);
-    assert.ok(grewMb <= countedMb + comesOut, `reading 10 megapixels took ${grewMb} MB, counted are ${countedMb}`);
-  });
+  for (const [bits, kind, perPixel] of [[8, 'avif', 21], [10, 'avif-10-bit', 30], [12, 'avif-12-bit', 30]]) {
+    it(`an AVIF with ${bits} bits a value takes no more than is counted for it, beside the picture that comes out`, () => {
+      const { grewMb, countedMb } = JSON.parse(child(['peak', scratch, kind]));
+      assert.equal(countedMb, Math.round(4000 * 2500 * perPixel / 1024 / 1024), `the picture is not counted as one of ${bits} bits`);
+      const comesOut = Math.ceil(3840 * 2400 * 3 / 1024 / 1024);
+      assert.ok(grewMb > comesOut, `reading 10 megapixels took ${grewMb} MB more than a small picture, so the case shows nothing`);
+      assert.ok(grewMb <= countedMb + comesOut, `reading 10 megapixels took ${grewMb} MB, counted are ${countedMb}`);
+    });
+  }
 
   it('a photo with a brightness map is read without a file in the temporary folder, however large it is', async () => {
     const [plain, mapped] = ['plain', 'mapped'].map((name) => path.join(scratch, `no-folder-${name}`));
@@ -179,6 +182,8 @@ describe('what reading the whole picture can take is known from its header', () 
       ['a GIF', { format: 'gif' }, 12],
       ['an interlaced GIF', { format: 'gif', isProgressive: true }, 12],
       ['an AVIF', { format: 'heif' }, 21],
+      ['an AVIF with 10 bits a value', { format: 'heif', depth: 'ushort' }, 30],
+      ['a transparent AVIF with 10 bits a value', { format: 'heif', depth: 'ushort', channels: 4 }, 40],
       ['a format that is new to us', { format: 'something' }, 21],
       ['a TIFF of floating-point numbers', { format: 'tiff', depth: 'float' }, 24],
       ['a kind of value that is new to us', { format: 'tiff', depth: 'something' }, 96],
@@ -192,6 +197,7 @@ describe('what reading the whole picture can take is known from its header', () 
       ['a camera, 151 megapixels', { width: 14204, height: 10652 }],
       ['a screenshot', { format: 'png', channels: 4, width: 7680, height: 4320 }],
       ['an AVIF, 38 megapixels', { format: 'heif', width: 7600, height: 5000 }],
+      ['an AVIF with 10 bits a value, 24 megapixels', { format: 'heif', depth: 'ushort', width: 6000, height: 4000 }],
     ]) assert.equal(tooLargeForFaces(sized(over)), null, what);
     const said = tooLargeForFaces(sized({ format: 'png', channels: 4, depth: 'ushort', width: 12000, height: 10000 }));
     assert.match(said, /12000 x 10000/);
