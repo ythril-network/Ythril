@@ -33,7 +33,7 @@ import { peerSafeFetch, transferInit } from './peer-fetch.js';
 import { PEER_TRANSFER_TIMEOUT_MS } from './peer-timeouts.js';
 import { ackedPositionFrom, confirmedPosition, recordFileTombstoneAck } from './file-tombstone-ack.js';
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
-import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, syncBasePath } from './file-agreement.js';
+import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, syncBasePath, type HeldCopy } from './file-agreement.js';
 import { noteSent } from './sent-unconfirmed.js';
 import { peerFileSpaceId } from './space-map.js';
 import { deliveryOfMember } from './deletion-authority.js';
@@ -355,6 +355,7 @@ export async function syncFiles(
     }
     filesWaitSaid.forget(waiting);
     const manifestInit = opts();
+    const listAskedAt = new Date().toISOString();
     const resp = await peerSafeFetch(`${member.url}/api/sync/manifest?spaceId=${encodeURIComponent(remoteSpaceId)}&networkId=${encodeURIComponent(networkId)}`,
       { ...manifestInit, signal: turnSignal(manifestInit.signal, turn) });
     if (!resp.ok) {
@@ -406,11 +407,14 @@ export async function syncFiles(
     // disk (`fileKeyOf`): every entry of every manifest is keyed every cycle, and the symlink check is made by the write below,
     // which is the only thing here that touches the filesystem, and only for an entry that is actually fetched.
     const arriving: { remote: (typeof manifest)[number]; key: string }[] = [];
+    const offered = new Map<string, { key: string; sha256: string }[]>();   // each key's versions: two where the peer keeps two spellings of one name
     let outside = 0;
     let firstOutside: unknown;
     if (doPull) for (const remote of manifest) {
       try {
-        arriving.push({ remote, key: fileKeyOf(spaceId, remote.path).key });
+        const { key } = fileKeyOf(spaceId, remote.path);
+        arriving.push({ remote, key });
+        offered.set(key, [...(offered.get(key) ?? []), { key, sha256: remote.sha256 }]);
       } catch (err) {
         // An entry that leaves the space (`../../other-space/x`) is skipped and touches nothing. Collected, and said ONCE for the peer's manifest with the
         // count (the shared reporter keeps one line per window): a manifest of such entries said every one of them on every cycle.
@@ -500,9 +504,12 @@ export async function syncFiles(
       if (notNow.has(key)) { leg.refused('not_now'); continue; }
 
       try {
+        // `size`: of the copy that lies here. The one in the list is the peer's word.
+        const showListed = (copy: HeldCopy, size: number): Promise<void> =>
+          showHeldCopy(spaceId, key, copy, { instanceId: member.instanceId, label: member.label }, { networkId, size, sha256: remote.sha256 }, listAskedAt);
         const keptHere = action === 'conflict-copy' ? kept(key, remote.sha256) : undefined;
         if (keptHere !== undefined) {
-          await showHeldCopy(spaceId, key, keptHere, { instanceId: member.instanceId, label: member.label }, { networkId, size: remote.size, sha256: remote.sha256 });
+          await showListed(keptHere, oursMap.get(toDocId(keptHere.path))?.size ?? remote.size);
           continue;
         }
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
@@ -623,11 +630,14 @@ export async function syncFiles(
             await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
             pulledPaths.push(key);
           } else {
-            // The member may have uploaded this version itself while it was being fetched: asked again for this one, by the bytes on the disk, right
-            // before a copy is stored. The record stays as that upload left it: a copy that stands before this one arrived after it.
-            const keptMeanwhile = await heldConflictCopies(spaceId, member.instanceId, [{ key, sha256: staged.sha256 }],
-              copy => storedHashOf(spaceId, copy, staged.size));
-            if (keptMeanwhile(key, staged.sha256) !== undefined) continue;
+            // The version can lie here all the same: the member uploaded it itself while it was being fetched, or what stands at the path is no file, so
+            // nothing said before the fetch that it conflicts. Asked again for this key, by the bytes on the disk, right before a copy is stored.
+            const keptNow = await heldConflictCopies(spaceId, member.instanceId, offered.get(key) ?? [], copy => storedHashOf(spaceId, copy, staged.size));
+            const keptMeanwhile = keptNow(key, staged.sha256);
+            if (keptMeanwhile !== undefined) {
+              await showListed(keptMeanwhile, staged.size);
+              continue;
+            }
             // File exists locally with a different hash (or came to exist while the body was being fetched) — keep local, save
             // incoming under a conflict-copy name so the user can decide which version to keep.
             // The peer's label reaches a filesystem path, so it is sanitised there — see
