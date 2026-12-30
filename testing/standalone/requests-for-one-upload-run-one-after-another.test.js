@@ -217,6 +217,18 @@ describe('the requests of one upload run one after another', { timeout: 60_000 }
     };
     const NOTHING = { files: 0 }, ALL = { files: TOTAL };
 
+    it('and at no range between the first and the last one', async () => {
+      const space = 'three-ranges', total = 3 * PART, timesAfterEach = [];
+      up.addSpace(space, GiB);
+      let times = 0, last;
+      for (const start of [0, PART, 2 * PART]) {
+        last = await up.chunks.storeChunk(space, NAME, FIRST, start, total, { growth: () => { times++; return { files: total }; } });
+        timesAfterEach.push(times);
+      }
+      assert.deepEqual(timesAfterEach, [1, 1, 2]);
+      last.room.cancel();
+    });
+
     it('it is refused when it brings more than at its first one and there is no room for that, and its ranges go', async () => {
       const { last, save, ranges } = await begun('more-now', TOTAL - 1, NOTHING);
       await logLinesDuring(async () => {

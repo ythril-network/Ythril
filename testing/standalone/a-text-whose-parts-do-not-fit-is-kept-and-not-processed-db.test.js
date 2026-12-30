@@ -33,6 +33,7 @@ import { elapse } from '../_shared/sleep.mjs';
 import { isLeaseLost, revoke, seedClaim } from './_media-claim.mjs';
 import { metricSeries } from './_metric-series.mjs';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { clearActEntries, seedActEntry } from './_space-act-harness.mjs';
 
 const PICTURE = Buffer.alloc(64 * 1024, 7);
 /** The service that reads a PDF: one line and `pictures` pictures, whatever it is sent. */
@@ -205,13 +206,14 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
     it('it takes the place of what it was, so a space that is full by now has room for it', async () => {
       const doc = { ...SECTIONS[1], rel: 'once-more.html' };
       const { made } = await processedThenFull(doc);
-      // An earlier passage that the model refused as too long: to process the file again is what its job tells to do.
-      const part = `${doc.rel}#chunk0`, embedJobs = d.door.coll(d.space, 'embed_jobs');
-      await embedJobs.insertOne({ _id: `file:${part}`, recordType: 'file', recordId: part, status: 'failed', attempts: 99, lastError: 'over the ceiling' });
+      // Earlier passages that the model refused as too long: to process the file again is what their jobs tell to do. An older version did not store the time.
+      const embedJobs = d.door.coll(d.space, 'embed_jobs'), parts = [`${doc.rel}#chunk0`, `${doc.rel}#chunk1`], queuedAt = '2026-09-01T00:00:00.000Z';
+      const failed = (part) => ({ _id: `file:${part}`, recordType: 'file', recordId: part, status: 'failed', attempts: 99, lastError: 'over the ceiling' });
+      await embedJobs.insertMany([failed(parts[0]), { ...failed(parts[1]), queuedAt }]);
       const job = await processAgain(doc.rel);
       assert.equal(job.status, 'complete', `the job: ${JSON.stringify(job)}`);
       assert.deepEqual(await madeOf(doc.rel), made);
-      assert.equal(await embedJobs.findOne({ _id: `file:${part}` }), null, 'the failure of the part it replaced is still listed');
+      assert.deepEqual(await embedJobs.find({ recordId: { $in: parts } }).toArray(), [], 'the failure of a part it replaced is still listed');
     });
 
     it('what was made of it stays when it becomes more than there is room for', async () => {
@@ -288,12 +290,12 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       });
     }
 
-    /** Run `work`; each time the embed jobs of the parts that went are to be removed, `first` runs before that. */
-    const whenJobsAreRetired = async (first, work) => {
+    /** Run `work`; each time jobs of `kind` are to be removed (`embed_jobs`: of the parts that went), `first` runs before that. */
+    const whenJobsAreRetired = async (first, work, kind = 'embed_jobs') => {
       const real = Collection.prototype.deleteMany;
       let times = 0;
       Collection.prototype.deleteMany = async function deleteMany(...args) {
-        if (this.collectionName === `${d.space}_embed_jobs`) { times++; await first(); }
+        if (this.collectionName === `${d.space}_${kind}`) { times++; await first(); }
         return real.apply(this, args);
       };
       try { return await work(); } finally {
@@ -319,6 +321,24 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       assert.match(job.lastError, /the store takes no deletion/);
       assert.deepEqual(await madeOf(doc.rel), made);
       assert.ok(await d.jobOf(`_extracted/${doc.rel}/${made.pictures[0]}`), 'nobody looks at its picture');
+    });
+
+    it('but not when somebody empties the space meanwhile: a job for a picture would be left in it', async () => {
+      const doc = { rel: 'emptied.pdf', mime: 'application/pdf', format: 'pdf', text: 'a PDF whose space is emptied' };
+      const picture = `_extracted/${doc.rel}/${(await processedThenFull(doc)).made.pictures[0]}`;
+      assert.ok(await d.jobOf(picture), 'fixture: the picture has no job');
+      const claim = await seedClaim(d.space, doc.rel, { mediaType: 'text' });
+      try {
+        // The wipe registers once the run has stored its parts, right before the old jobs go.
+        const ended = await whenJobsAreRetired(() => seedActEntry(d.loader, { localId: d.space }),
+          () => storeConversionResults(d.space, doc.rel, [{ chunkIndex: 0, headingText: null, content: 'the one line' }], '# the one line',
+            [{ index: 0, ext: 'png', base64: PICTURE.toString('base64'), caption: null }], { claim, replaces: true }).catch((err) => err), 'media_jobs');
+        assert.equal(ended?.name, 'SpaceNotWritableError', `it ended with ${ended}`);
+        assert.equal(await d.jobOf(picture), null);
+      } finally {
+        clearActEntries(d.loader);
+        await revoke(d.space, doc.rel);
+      }
     });
 
     describe('and its parts have vectors', () => {
