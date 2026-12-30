@@ -718,7 +718,7 @@ A round proposed by a peer running an older build carries neither field and is a
 as before — its proposer computed the snapshot as the complete intended result, so field-merging an
 unknown changed-set would apply nothing at all.
 
-> **MCP tool:** `update_space` — accepts `label` and `purpose`. Requires administration of the space (`rights.spaceAdmin`).
+> **MCP tool:** `update_space` — accepts `label` and `purpose`. Requires administration of the space (`rights.spaceAdmin`) or of the instance.
 
 ---
 

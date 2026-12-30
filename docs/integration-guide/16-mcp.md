@@ -569,8 +569,8 @@ cannot keep advertising a gap that has closed.
 <!-- markdownlint-disable-next-line MD028 -->
 
 > **`update_space` is a SPACE-admin tool**, which is a different requirement: either instance-admin rights,
-> **or** the `admin` rung on all four areas (`knowledge`, `files`, `schema`, `dataQuality`) of the space named
-> in `space`. Its REST counterpart `PATCH /api/spaces/:id` went further in 4.4 and governs each field by the
+> **or** the `spaceAdmin` grant on the space named in `space`. The `admin` rung on all four areas is not that grant
+> and is refused. Its REST counterpart `PATCH /api/spaces/:id` went further in 4.4 and governs each field by the
 > area that owns it, so **this door is the stricter of the two at the entry**. It is a narrowing, not a
 > different rule: both doors run the same per-field table, so no field means anything different here — see
 > [What each field of the space update body requires](07-tokens-api.md#what-each-field-of-the-space-update-body-requires).

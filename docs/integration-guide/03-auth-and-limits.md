@@ -20,7 +20,8 @@ Tokens are created during first-run setup or via `POST /api/tokens`. The plainte
 - **A token can never mint above itself** — `403`, naming every level that exceeded the minter. This is
   enforced on the endpoint, not only in the UI, so it holds for the API too.
 
-**The body is strict:** any key it does not declare, such as `spaceIds` or `scope`, is a `400` naming it.
+**The body is strict:** any key it does not declare, such as `spaceIds` or `scope`, is a `400` naming it. The keys only the server sets are
+ignored, so a token you read can be sent back: `id`, `hash`, `prefix`, `rateLimitEffective`, `lastUsed` and `lastUsedIp`.
 
 > **The token must travel in the header.** A `?token=…` query parameter is ignored on every route → `401`, with **no exception**. Query strings end up in access logs, reverse-proxy logs, browser history, and `Referer` headers, so a long-lived token must never ride in a URL. The last exception was `GET /mcp`, the MCP SSE transport, whose clients might not have been able to set a header — 4.0 removed that transport and the fallback with it. The **browser** SSE streams — `GET /api/brain/spaces/:id/events` and `GET /api/about/logs/stream` — use a **single-use ticket**: `POST` the paired `…/ticket` endpoint with the normal `Authorization` header to get a short-lived opaque ticket, then open the stream with `?ticket=<ticket>` (see the live-events section below).
 
@@ -46,7 +47,7 @@ by a read door and answered as a missing space by every write and configuration 
 | `requireAdmin` | Token with `rights.instanceAdmin` |
 | `requireAdminMfa` | Admin token + MFA verified (if MFA enabled); a token locked for wrong codes is a `429 MFA_LOCKED` — [the lockout](#wrong-second-factor-codes-lock-the-token) |
 | `requireSpaceAuth` | Token with access to the `:spaceId` in the URL |
-| `denyReadOnly` | Applied on mutating routes — blocks tokens whose rights hold no write rung anywhere |
+| `denyReadOnly` | Applied on mutating routes — blocks tokens whose rights hold no write rung anywhere and administer nothing |
 
 ---
 

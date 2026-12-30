@@ -563,7 +563,7 @@ A backup of an instance that held [facts in two collections](04g-links-api.md#fa
 instance served, and not the older collection.
 
 If a 5.x or 6.x instance made the backup, start that instance once and make a new one: a start clears what is left of the old form.
-If that instance is gone and it showed the connections of every space, restore the backup on the latest 6.5 release, start that server
+If that instance is gone and it showed the connections of every space, restore the backup on 6.5.14 (later releases refuse it), start that server
 once more, and make a new backup there. Do not do this with a backup whose connections could not be read: they would be lost.
 The refusal was tested with backups in today's form that were changed to the old one, not with one that a 4.x server wrote.
 

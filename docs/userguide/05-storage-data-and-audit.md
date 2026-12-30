@@ -751,8 +751,8 @@ Lines of other jobs follow the same shape; the ones whose wording is worth knowi
   while one of its spaces could not be read.
 - `Reindex resume`, `Reindex watcher` and `Reindex gauge` (`… — retried next tick`): the gauge `ythril_reindex_in_progress`
   keeps its last value while any space could not be read, rather than showing a count that is too low.
-- `Link conversion failed for space '<id>': … — retried next boot` and `Link array drop failed for space '<id>' (…): …
-  — retried next boot`.
+- `Link array drop failed for space '<id>' (…): … — retried next boot`, and in the output of `npm run links:convert`
+  `Link conversion failed for space '<id>': … — retried when the script runs again`.
 - `Space indexes failed for space '<id>' (index <name> on <collection>): … — retried next index pass`: an index of
   that space could not be built when it was set up, and the space works without it until the background index pass
   builds it. The same failure in the background pass is said as `query indexes failed for space '<id>' (index <name> on

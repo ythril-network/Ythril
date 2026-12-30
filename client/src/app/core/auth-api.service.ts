@@ -14,8 +14,8 @@ export class AuthApi {
   /**
    * Verify the supplied PAT is valid and return its metadata.
    *
-   * `rights` is declared because the route has always RETURNED it — `/api/tokens/me` responds with the whole
-   * record minus its hash. A type without it discards the matrix on arrival, and nothing can show a caller the
+   * `rights` is declared because the route has always RETURNED it — `/api/tokens/me` responds with the
+   * record without its hash and the three older scope fields. A type without it discards the matrix on arrival, and nothing can show a caller the
    * rights they hold.
    */
   verifyToken(): Observable<{ id: string; name: string; rights?: TokenRights }> {

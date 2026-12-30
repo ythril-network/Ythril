@@ -23,7 +23,7 @@
  *
  * One wait is at most `YTHRIL_HOUSEKEEPING_OP_TIMEOUT_MS` for each operation of the read. The first clock that is late ends the space, and K such spaces in a
  * row end the walk (`util/housekeeping-walk.ts`): K waits, not one for each clock of each space. A repeated walk pays them once until those clocks are read,
- * a walk at the start each time it runs. The boot's link conversion is such a walk, and the server does not listen before it has ended.
+ * a walk that nothing repeats each time it runs. The link conversion is such a walk: only `npm run links:convert` runs it.
  * With the default of 240 s and K = 3 that is about 24 minutes, since the clock of the records is two reads one after the other, and 12 when only one of
  * them hangs. Read from the code, not measured.
  *
