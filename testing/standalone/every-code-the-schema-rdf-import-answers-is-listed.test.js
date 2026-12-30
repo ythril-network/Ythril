@@ -32,7 +32,9 @@ const GUIDE_SECTION = '## RDF schema import';
 const actSrc = code(ACT);
 const act = `${actSrc}\n${code(DOCUMENT)}`;
 const consts = (src) => Object.fromEntries([...src.matchAll(/(?:export )?const ([A-Z][A-Z0-9_]*)\s*=\s*'([^']+)'/g)].map(m => [m[1], m[2]]));
-const all = { ...consts(act), ...consts(code('server/src/rdf/rdf-space-state.ts')), ...consts(code('server/src/spaces/rdf-settle.ts')) };
+const all = {
+  ...consts(act), ...consts(code('server/src/rdf/rdf-space-state.ts')), ...consts(code('server/src/spaces/rdf-settle.ts')), ...consts(code('server/src/quota/quota-answer.ts')),
+};
 
 /** What a `refusal(HTTP.X, <code>, ...)` call names in `src`. */
 function answeredBy(src) {
@@ -72,7 +74,7 @@ describe('every code the schema-from-RDF door answers is listed', () => {
   it('the act exists and answers its own codes (a source not read answers nothing)', () => {
     assert.ok(actSrc.length > 0, `${ACT} does not exist`);
     const own = answeredBy(actSrc);
-    for (const c of ['schema_rdf_bad_param', 'schema_rdf_rung', 'schema_rdf_networked', 'schema_rdf_not_empty', 'schema_rdf_busy', 'schema_rdf_changed', 'schema_rdf_refused']) {
+    for (const c of ['schema_rdf_bad_param', 'schema_rdf_rung', 'schema_rdf_networked', 'schema_rdf_not_empty', 'schema_rdf_busy', 'schema_rdf_changed', 'schema_rdf_refused', 'storage_exceeded']) {
       assert.ok(own.has(c), `${c} is answered by ${ACT}`);
     }
     assert.equal(holdCode(), 'space_being_rdf_imported', 'the hold\'s code is read from the act kinds\' table');
@@ -108,6 +110,8 @@ describe('every code the schema-from-RDF door answers is listed', () => {
     assert.ok(tool.size > 5 && used.size > 3, `both sets were read (${tool.size}, ${used.size})`);
     // 408 is an upload's pace (Q-953): the tool takes its document inline, as one chunk already in hand, so no pace refusal reaches it.
     assert.ok(used.has(408), 'the pace refusals are answered 408 (the owner\'s choice, RFC 9110 section 15.5.9)');
+    // Named here because the act takes it from the one answer of every storage limit (`quota/quota-answer.ts`), not from a `refusal(HTTP.X` call.
+    assert.ok(tool.has(507), 'a schema there is no room for loses its code and figures on MCP');
     assert.deepEqual([...used].filter(s => !tool.has(s) && s !== 408).sort(), [], 'a status the tool cannot carry');
   });
 });

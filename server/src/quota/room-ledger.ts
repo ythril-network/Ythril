@@ -39,6 +39,11 @@ export interface Growth extends Partial<Amount> { readonly replaced?: (() => Pro
 export interface RoomHold {
   /** This much of it is written now; the rest is still to come. */
   landed(part: Partial<Amount>): void;
+  /**
+   * This much of what was written is written once more, in the place of what goes: the parts of an upload that become its file. It is promised without a
+   * question, for the bytes are stored already; said just before the first of them go, so that a measurement in between does not miss them.
+   */
+  comesAgain(part: Partial<Amount>): void;
   /** The operation is over, and what was promised may be written. */
   end(): void;
   /** The operation is over and wrote nothing of what is still open. */
@@ -207,10 +212,16 @@ export class RoomLedger<F extends Amount = Amount> {
       this.open = minus(this.open, taken);
       return taken;
     };
+    let isOver = false;
     return {
       landed: (part) => { this.endedSince = plus(this.endedSince, take(whole(part))); },
-      end: () => { this.endedSince = plus(this.endedSince, take(mine)); },
-      cancel: () => { take(mine); },
+      comesAgain: (part) => {
+        if (isOver) return;
+        mine = plus(mine, whole(part));
+        this.open = plus(this.open, whole(part));
+      },
+      end: () => { isOver = true; this.endedSince = plus(this.endedSince, take(mine)); },
+      cancel: () => { isOver = true; take(mine); },
     };
   }
 

@@ -54,6 +54,7 @@ import { meetStored, normalizedStored } from '../rdf/schema-from-rdf-modes.js';
 import { Ledger, Store } from '../rdf/schema-from-rdf-store.js';
 import { Texts } from '../rdf/schema-from-rdf-texts.js';
 import { inferBoundText, INFER_BOUND_KNOB, type InferFirst, type InferredBlock, type InferResult } from '../rdf/schema-from-data.js';
+import { NO_ROOM_CODE } from '../quota/quota-answer.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
 import { inlineResolvableRefs } from './schema-validation.js';
 import { assertSchemaWritable } from './schema-write-gate.js';
@@ -93,18 +94,18 @@ const SCHEMA_RDF_NETWORKED = 'schema_rdf_networked';
 const SCHEMA_RDF_NOT_EMPTY = 'schema_rdf_not_empty';
 const SCHEMA_RDF_BUSY = 'schema_rdf_busy';
 const SCHEMA_RDF_CHANGED = 'schema_rdf_changed';
-/** The file's schema refused: a contradiction, a name collision, an invalid type, or the settings write's verdict (its room among them); every reason listed. */
+/** The file's schema refused: a contradiction, a name collision, an invalid type, or the settings write's verdict (its size among them); every reason listed. */
 const SCHEMA_RDF_REFUSED ='schema_rdf_refused';
 const SPACE_NOT_FOUND = 'space_not_found';
 /** What the schema import says it did not do because of a file it refuses; the data import, which shares the steps below, says its own (`NOTHING_IMPORTED`). */
 const NOTHING_BUILT = 'no schema was built';
 
-/** Every code either door answers: its own, the document reader's, the space state's, the existence rule's and the import hold's. */
+/** Every code either door answers: its own, the document reader's, the space state's, the existence rule's, the import hold's and the storage limits'. */
 export const SCHEMA_RDF_IMPORT_REFUSAL_CODES: readonly string[] = Object.freeze([
   SCHEMA_RDF_BAD_PARAM, SCHEMA_RDF_RUNG, SCHEMA_RDF_NETWORKED, SCHEMA_RDF_NOT_EMPTY, SCHEMA_RDF_BUSY, SCHEMA_RDF_CHANGED, SCHEMA_RDF_REFUSED,
   RDF_TERM_CLASH, RDF_UNSUPPORTED_FORMAT, RDF_UNSUPPORTED_ENCODING, RDF_UPLOAD_STALLED, RDF_UPLOAD_TOO_SLOW, RDF_UPLOAD_COOLDOWN, RDF_BOUND_EXCEEDED,
   'rdf_malformed', 'rdf_relative_iri', 'rdf_remote_context', 'rdf_jsonld_not_streamable', 'rdf_gzip_invalid', 'rdf_unsupported', 'rdf_source_failed',
-  'rdf_not_enabled', 'rdf_base_conflict', 'rdf_base_shared', 'rdf_base_nested', 'rdf_unwritable', SPACE_NOT_FOUND, 'space_being_rdf_imported',
+  'rdf_not_enabled', 'rdf_base_conflict', 'rdf_base_shared', 'rdf_base_nested', 'rdf_unwritable', SPACE_NOT_FOUND, 'space_being_rdf_imported', NO_ROOM_CODE,
 ]);
 
 // ── Parameters ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -413,6 +414,11 @@ function chainRefusal(status: number, body: { error: string; code?: string; [k: 
   }
   if (body.code === SPACE_META_WRITE_NETWORKED) return networkedRefusal(door.proposed());
   if (body.code === RDF_TERM_CLASH) return refusal(HTTP.UNPROCESSABLE, RDF_TERM_CLASH, `${shownText(body.error)}; ${door.nothing}`);
+  // Nothing is wrong with the file: it is answered as every write there is no room for, with the limit and what would be in use.
+  if (body.code === NO_ROOM_CODE) {
+    const { error, code: _code, ...figures } = body;
+    return refusal(status, NO_ROOM_CODE, error, figures);
+  }
   const closed = status === HTTP.CONFLICT && typeof body.code === 'string' ? body : null;
   if (closed) return refusal(status, closed.code!, closed.error);
   return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The schema the file builds is refused by the space's rules; ${door.nothing}`, {
@@ -478,8 +484,8 @@ export interface JudgedProposal {
 /**
  * Judge `proposal` as its write would, without writing: the field rungs first (a file whose shapes give a type rules needs `schema: admin`), asked
  * by the write act's one function, then the planner's verdict. The step the schema door and the data import's schema option (Q-955) share, so a
- * dry run of either is refused what its write is refused: the room check (the size bound and the storage quota, `schemaRoomRefusal`) is asked here
- * too, so a dry run does not answer 200 where the write answers 422 `schema_rdf_refused` with the reason `storage_exceeded` or `schema_too_large`.
+ * dry run of either is refused what its write is refused: the room check (the size bound and the storage limits, `schemaRoomRefusal`) is asked here
+ * too, so a dry run does not answer 200 where the write answers 507 `storage_exceeded`, or 422 `schema_rdf_refused` with the reason `schema_too_large`.
  */
 export async function judgeSchemaProposal(
   spaceId: string, proposal: SchemaProposal, caller: SchemaRdfImportInput['caller'], door: DoorSays,

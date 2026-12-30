@@ -136,6 +136,8 @@ The final chunk (where `end === total - 1`) returns **201** with the full file h
 
 Duplicate ranges are silently accepted (idempotent). The `maxUploadBodyBytes` config limit applies per-chunk; the declared `Content-Range` total is bounded by `maxChunkedUploadBytes` (default 10 GiB → **413** when exceeded). The first chunk is asked whether there is room for the whole declared file under the [storage limits](17-quotas-pagination-oidc.md#storage-quotas), and answers **507** with nothing staged when there is none. The room stays promised to the upload until it ends, so a later chunk is not refused for what others store meanwhile. Staged chunks count as used storage. When a write finds no room, uploads that nobody has continued for an hour are removed to make some.
 
+**Requests for one upload run one after another**, also those of two senders with the same path and length. A chunk that comes while the file is assembled waits for it, 60 seconds at the most, and at most eight wait for one upload. One that waited too long, or that comes when eight wait, is answered `409` with `code: "write_race_lost"`, and nothing of it is stored: send it again. A chunk that waited for the last chunk of the same file begins a new upload, and its answer has `received`.
+
 ### Check Upload Progress
 
 ```http

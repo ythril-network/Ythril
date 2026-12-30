@@ -214,10 +214,11 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Graph:** "View in graph" from a table opens that record picked at depth 2. Escape, the panel's close or Whole cloud clears a pick, as a click on empty space does; below 700 px the record is a bottom sheet and the controls fold behind View controls.
 - **Tokens:** in Settings → Tokens a click on a token's row, or Enter or Space on it, opens the token editor, where its label, rights, rate limit and second factor are edited; the row's rename and rights pencils are gone.
 - **Encryption at rest:** with `YTHRIL_MASTER_PASSPHRASE` set, saving the config and the other state files no longer stalls the server for a key derivation each time; the key is derived once per process, and files written this way open with every earlier release.
-- **Storage limits:** a save there is no room for is refused before anything of it is stored, on REST and MCP alike: `507` `storage_exceeded` with `limit` (`space`, `total`, `files` or `brain`), `usedGiB` and `limitGiB`. A delete, a merge and a save that makes a record smaller always pass.
+- **Storage limits:** a save there is no room for is refused before anything of it is stored, on REST and MCP alike: `507` `storage_exceeded` with `limit` (`space`, `total`, `files` or `brain`), `usedGiB` and `limitGiB`. A delete, and a save or merge that makes nothing bigger, always pass.
 - **Storage limits:** saves that run at the same moment no longer pass a hard limit together, and a save right after a delete is judged by what is stored then.
 - **Storage limits:** an upload in parts is refused at its first part when the whole file has no room. Parts of an upload that nobody went on with for an hour are removed when a save in the space needs their room.
 - **Storage limits:** an ingest that has no room for its text is refused before a model is called, and an RDF import before its first record is written.
+- **Storage limits:** a document whose passages, converted text and images have no room is kept as a file and not processed: its status is `failed`, and its job names the limit. Process it again once there is room.
 - **Storage limits:** what a network member sends is held to them too. What has no room waits and is offered again every cycle: nothing is lost, deletions still arrive and no member counts as failing. The space is listed as `held` with the side that is full.
 - **Storage limits:** a save that makes something bigger says when a limit is 90 % used or a soft one is passed: `storageWarning` and `storageWarningText`, on REST and MCP alike. Only new facts, chrono entries and files said it, and only for a soft limit.
 - **Storage limits:** the list of spaces shows all that a space holds, and how much of it is files, records, unfinished uploads and vectors still to be computed. The app shows the parts beneath the storage bar, and says when new data is refused.
@@ -247,6 +248,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Schema:** after the upgrade, what schema-version reads need is prepared in the background; until a space has it, such a read answers `503 schema_index_building`.
 - **Schema:** `schema_update` and `PATCH` say a named type is replaced whole: send the complete type as `space_meta` returned it. The MCP door has no `If-Match`; read `space_meta` after the write.
 - **Schema:** the bulk dismissal (`POST /api/spaces/:id/schema-convert/items/dismiss`, MCP `dismiss_unconverted_shown`) answers `400 unconverted_bad_status` to a `status` other than `open`: it dismisses open items only.
+- **Schema:** `PUT /api/spaces/:id/schema` with the schema the space has already no longer writes a backup file of it.
 - **Records:** a `schemaFingerprint` sent in a write body is ignored (not named as an unknown field, never stored); `deleteFields` refuses it by name.
 - **Sync:** the space hash (Merkle root) leaves out `schemaFingerprint`; copies that differ only in it count as equal (ADR 22); `GET /api/sync/meta` asks `schema: read` on the space.
 - **Import/export:** an admin space import names the array keys of its body it does not read (`unknownKeys`, the first 10, `unknownKeysTotal`, one warn line), not skipping them unnamed.
@@ -370,6 +372,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** the RDF import lands typed entities and chrono entries without `rdfs:label`, named by their address's local name; a refused record names its cause (`missing-required-field`, `end-refused`, `stored-link-dangling`, `address-gives-no-name`).
 - **RDF:** a peer can no longer push a space's base epoch to the maximum: an epoch above half of it is refused as an offer, as a shared space's first enable (no base adopted) and as a `space_rebase` round's epoch.
 - **RDF:** an RDF import no longer logs a query index rebuild each minute; the index rebuilds once it ends.
+- **RDF:** a schema built from an RDF file that has no room answers `507` `storage_exceeded` with the figures, on REST and MCP; it was a reason of `422` `schema_rdf_refused`.
 - **RDF:** when the database stops answering, a save, merge or file move waits only a limited time (`YTHRIL_HOLD_DEADLINE_MS`) for the space's index, and a wipe or deletion of the space goes on; queries read the records until the index has caught up. A space of very large records gets its index too.
 - **Schema library:** a group named like a built-in object member (for example `constructor` or `__proto__`) behaves as any other, and a group's namespace goes with its last entry, not staying hidden and holding its prefix.
 - **Schema library:** the list of a foreign catalog whose address was entered with `/public/` at its end loads; it was asked for at a wrong address.
@@ -435,6 +438,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** an upload over 10 MB in the web client shows as done only when the server has stored the file. Where it could not, the file is sent once more, and then the row says that it was not stored and offers Retry.
 - **Files:** deleting a file `a` no longer removes the links of passages of a file named `a#b.txt`.
 - **Files:** when the database stores a file's generated description or excerpt but its answer is lost, search finds the file by that text all the same; a file record moved off an old spelling of its path keeps its links then.
+- **Files:** two uploads in parts of one path and length no longer mix. A part waits up to 60 seconds for its turn, eight at the most; a later one is answered `409` `write_race_lost` and is to be sent again.
 - **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.

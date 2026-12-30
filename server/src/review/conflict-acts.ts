@@ -91,8 +91,8 @@ async function placeIncomingCopy(
     await assertNothingStandsAt(dstSpaceId, dstPath, { placing: srcAbs });
     // `begun`: the conflict record being open IS the evidence that a hard link of the copy at the destination is this placing's own.
     const place = (): Promise<void> => placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
-    // Within its space the copy is moved; to another space it brings its bytes.
-    await (dstSpaceId === spaceId ? place() : withRoom(dstSpaceId, { files: copy.size }, place));
+    // Within its space the copy is moved; to another space it brings its bytes, which the instance held before.
+    await (dstSpaceId === spaceId ? place() : withRoom(dstSpaceId, { files: copy.size }, place, { fromAnotherSpace: true }));
     return 'resolved' as const;
   });
 }

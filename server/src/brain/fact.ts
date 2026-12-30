@@ -232,7 +232,8 @@ export async function updateFact(
   // enforces it, because `seq` goes in this filter — see `write-precondition.ts` for why the check has to
   // live here rather than in a comparison made before the embed call above.
   // ONE admitted and counted unit, from its own check (`admitSpaceWrite`), once the space has room for what the patch adds.
-  const before = await withRoom(spaceId, () => updateGrowth(spaceId, 'fact', existing, $set, $unset, updates.linkEntities?.length), () => admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (at) => {
+  const growth = () => updateGrowth(spaceId, 'fact', memoryId, existing, $set, $unset, { entity: updates.linkEntities });
+  const before = await withRoom(spaceId, growth, () => admitSpaceWrite(spaceId, 'facts', () => writeAtReadVersion<FactDoc>(spaceId, 'facts', memoryId, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);

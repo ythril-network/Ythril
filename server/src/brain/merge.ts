@@ -35,9 +35,7 @@ import { spellingsOf, declaredRow } from './write-plan/edge-declared-form.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { settleReferencesToRemovedEntity } from './gone-entity-references.js';
 import { embeddingSuppressedFor } from './suppress-embeddings.js';
-import { validateEdge } from '../spaces/schema-validation.js';
-import type { ResolvedEdgeEnds } from '../spaces/schema-validation.js';
-import { validateEntity, getSpaceMeta, applyValidation, type SchemaViolation } from '../spaces/schema-validation.js';
+import { validateEdge, validateEntity, getSpaceMeta, applyValidation, type ResolvedEdgeEnds, type SchemaViolation } from '../spaces/schema-validation.js';
 import { readMetaForWrite, stampOpIfUnmoved, foldStampOp, carryStamp, type MetaForWrite, type SchemaCheckOutcome } from '../spaces/schema-stamp.js';
 import { convertedOpOfUpdate, foldConvertedOp, ERA_OF_PAIR } from './converted-values.js';
 import { owedUnitSet, meantRecord } from './unit-stamp-on-touch.js';
@@ -58,6 +56,8 @@ import { labelReadingsOfEdgeTypes } from '../spaces/schema-closure-memo.js';
 import { atReadSeq } from '../db/at-read-seq.js';
 import { isObjectInternalKey } from '../util/object-internal-keys.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
+import { mergeGrowth } from '../quota/record-growth.js';
+import { withRoom } from '../quota/space-room.js';
 import { refuseForkEdit, assertForksFitTogether, remintForks } from './forks.js';
 import { settleRemintedForks, forkIdsOf, allForkIds, type ForkIds } from './reminted-forks.js';
 
@@ -953,10 +953,11 @@ export async function executeMerge(
   // The survivor's update; `relinkAndAbsorb` folds the schema stamp into it, so the answer below carries what was stored.
   const set: Record<string, unknown> = { properties: mergedProperties, tags: mergedTags, updatedAt: now, ...embeddingFields, ...(sources.length > 0 ? { sourceAddresses: sources } : {}) };
   const unset: Record<string, ''> = { ...derived.unset };
-  const written = await inHeldTransaction(spaceId, 'entity.merge',
+  // Two records become one, so it nearly always makes room; a value given for a property may be larger than both that it replaces.
+  const written = await withRoom(spaceId, () => mergeGrowth(spaceId, 'entity', survivor, absorbed, set, unset), () => inHeldTransaction(spaceId, 'entity.merge',
     (session) => admitSpaceWrite(spaceId, undefined, () => relinkAndAbsorb(spaceId, survivor, absorbed, { now, session, set, unset, write, check })),
     // A commit whose answer was lost may have landed: the survivor at the seq this transaction gave it IS the commit.
-    { landed: async (w) => (await entityColl.countDocuments(asFilter<EntityDoc>(atReadSeq(survivor._id, w.seq)), { limit: 1 })) === 1 });
+    { landed: async (w) => (await entityColl.countDocuments(asFilter<EntityDoc>(atReadSeq(survivor._id, w.seq)), { limit: 1 })) === 1 }));
 
   Object.assign(survivor, { properties: mergedProperties, tags: mergedTags, updatedAt: now, seq: written.seq, ...embeddingFields, ...(sources.length > 0 ? { sourceAddresses: sources } : {}) });
   // What the write removed is gone from the answer and the webhook too, so neither names a vector the record no longer holds.

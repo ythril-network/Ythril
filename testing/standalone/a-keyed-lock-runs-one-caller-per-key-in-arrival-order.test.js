@@ -10,7 +10,7 @@
  * module they are sent to. What the module puts inside, so no caller can drop it, is the release in a `finally` and the tidy-up;
  * those are the two a rewrite would lose without any caller's test noticing, until a failed writer failed every writer behind it.
  *
- * This is a characterization test: it holds what the module already does, and is green on it.
+ * This is a characterization test: it holds what the module already does, and is green on it. (`take` and `isHeld` came with Q-982, their case with them.)
  *
  * ## How the tidy-up is seen
  *
@@ -159,5 +159,28 @@ describe('keyedLock', () => {
     assert.equal(await two.run('k', async () => 'ran'), 'ran', 'the same key on another lock is a different key');
     g.open();
     await held;
+  });
+
+  it('a taken key is held until its holder gives it back, once, and whoever asked meanwhile comes in order', async () => {
+    const lock = keyedLock();
+    const log = [];
+    const first = await lock.take('k');
+    assert.equal(lock.isHeld('k'), true);
+    assert.equal(lock.isHeld('other'), false);
+    const run = lock.run('k', async () => { log.push('run'); });
+    const taken = lock.take('k').then((release) => { log.push('taken'); return release; });
+    await settle();
+    assert.deepEqual(log, [], 'the key was given to another while its holder had it');
+    first();
+    await run;
+    const second = await taken;
+    assert.deepEqual(log, ['run', 'taken']);
+    first();
+    const third = lock.run('k', async () => { log.push('third'); });
+    await settle();
+    assert.deepEqual(log, ['run', 'taken'], 'the first holder gave back a key that is somebody else\'s by now');
+    second();
+    await third;
+    assert.equal(lock.isHeld('k'), false, 'nobody holds it, and it is still in the map');
   });
 });

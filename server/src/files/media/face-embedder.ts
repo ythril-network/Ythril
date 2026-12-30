@@ -50,7 +50,8 @@ import { detectFacesExternal, externalFaceReady, inProcessFallbackAllowed } from
 import { spaceCollection } from '../../db/space-collection.js';
 import { upsertDerivedFileRow } from '../derived-fields.js';
 import { NOT_A_FLAGGED_ROW } from '../live-file-row.js';
-import { assertHoldsClaim, isAbandonment, stopIfLeaseLost } from './lease.js';
+import { withoutAskingForRoom } from '../../quota/space-room.js';
+import { assertHoldsClaim, isAbandonment, stopIfLeaseLost, type JobClaim } from './lease.js';
 import { IMAGE_STEPS, type MediaRunOpts } from './progress.js';
 import { predicateRecall, type PredicateIdMemo } from '../../brain/predicate-recall.js';
 import { isMaxTimeExpired } from '../../db/max-time.js';
@@ -632,41 +633,43 @@ export async function embedFaces(
   }
 
   // ── 5. Auto-label parent file ───────────────────────────────────────────
-  //
-  // NOT under the claim, and said so: linking an entity to the file is an authored, seq-carrying write (`updateFileMeta`) that cannot
-  // join the claim's transaction. It is guarded by a read of the claim just before it and by rethrowing abandonment, which narrows
-  // the window in which a path reused in that instant could take the label and does not close it (see `parentIsLive`, which says the same).
-  if (autoLabelEntityId) {
-    try {
-      await assertHoldsClaim(spaceId, opts.claim);
-      const parent = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).findOne(
-        // The parent read decides the auto-label, so it asks whether the parent is still here: labelling links an
-        // entity to a file, and a deleted file takes no label.
-        asFilter<FileMetaDoc>({ _id: fileId, ...NOT_A_FLAGGED_ROW }),
-        { projection: { _id: 1 } },
-      ) as FileMetaDoc | null;
+  if (autoLabelEntityId) await linkMatchedFace(spaceId, fileId, autoLabelEntityId, opts.claim);
+}
 
-      /*
-       * READ THE LINK ROWS, because the file's `entityIds` array went in 5.0 and `linkEntities` REPLACES
-       * the class wholesale. Appending to what a projection returned would have quietly become "this file
-       * links to exactly the one face I just recognised", deleting every other entity link on it.
-       */
-      const linked = parent
-        ? (await linksStartingFrom(spaceId, [fileId])).filter(r => r.toKind === 'entity').map(r => r.to)
-        : [];
-      if (parent && !linked.includes(autoLabelEntityId)) {
-        await updateFileMeta(spaceId, fileId, {
-          linkEntities: [...linked, autoLabelEntityId],
-        });
-        log.info(`Face recogniser: auto-labeled ${spaceId}/${fileId} → entity ${autoLabelEntityId}`);
-      }
-    } catch (err) {
-      if (isAbandonment(err)) throw err;
-      log.warn(
-        `Face recogniser: auto-label failed for ${spaceId}/${fileId}: ` +
-        `${err instanceof Error ? err.message : String(err)}`,
-      );
+/**
+ * Link the entity a face was matched with to the file the face is on.
+ *
+ * NOT under the claim, and said so: linking an entity to the file is an authored, seq-carrying write (`updateFileMeta`) that cannot
+ * join the claim's transaction. It is guarded by a read of the claim just before it and by rethrowing abandonment, which narrows
+ * the window in which a path reused in that instant could take the label and does not close it (see `parentIsLive`, which says the same).
+ *
+ * It asks for no room: nobody waits for this link, so its refusal at a storage limit would be seen in the log alone.
+ */
+async function linkMatchedFace(spaceId: string, fileId: string, entityId: string, claim: JobClaim): Promise<void> {
+  try {
+    await assertHoldsClaim(spaceId, claim);
+    const parent = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).findOne(
+      // The parent read decides the auto-label, so it asks whether the parent is still here: labelling links an
+      // entity to a file, and a deleted file takes no label.
+      asFilter<FileMetaDoc>({ _id: fileId, ...NOT_A_FLAGGED_ROW }),
+      { projection: { _id: 1 } },
+    ) as FileMetaDoc | null;
+
+    /*
+     * READ THE LINK ROWS, because the file's `entityIds` array went in 5.0 and `linkEntities` REPLACES
+     * the class wholesale. Appending to what a projection returned would have quietly become "this file
+     * links to exactly the one face I just recognised", deleting every other entity link on it.
+     */
+    const linked = parent
+      ? (await linksStartingFrom(spaceId, [fileId])).filter(r => r.toKind === 'entity').map(r => r.to)
+      : [];
+    if (parent && !linked.includes(entityId)) {
+      await withoutAskingForRoom(spaceId, () => updateFileMeta(spaceId, fileId, { linkEntities: [...linked, entityId] }));
+      log.info(`Face recogniser: auto-labeled ${peerText(spaceId)}/${peerText(fileId)} → entity ${peerText(entityId)}`);
     }
+  } catch (err) {
+    if (isAbandonment(err)) throw err;
+    log.warn(`Face recogniser: auto-label failed for ${peerText(spaceId)}/${peerText(fileId)}: ${peerText(err)}`);
   }
 }
 

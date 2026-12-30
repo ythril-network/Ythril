@@ -196,7 +196,7 @@ Both doors need `knowledge: write`, for a dry run and the status too: they answe
 | 409 | `schema_rdf_networked` | With `schema`: the space is in a network (the proposed types as `proposed`) |
 | 409 | `schema_rdf_not_empty` | With `schema=generate`: the space has types |
 | 412 | `schema_rdf_changed` | With `schema`: the space's schema changed before the act wrote it, or the schema stored after the write is not the one the data was judged by |
-| 422 | `schema_rdf_refused` | With `schema`: the file's schema contradicts itself, two names collide, a type is invalid, or the planner or the space's checks refuse it (a reason `storage_exceeded` or `schema_too_large`: the schema's storage, as in the row below); every reason in `reasons` |
+| 422 | `schema_rdf_refused` | With `schema`: the file's schema contradicts itself, two names collide, a type is invalid, or the planner or the space's checks refuse it (a reason `schema_too_large`: larger than a schema may be); every reason in `reasons` |
 | 400 | `rdf_malformed` (and the reader's other codes) | The file is not well-formed: the answer names the line and column (`place`) |
 | 400 | `rdf_jsonld_not_streamable` | A JSON-LD document longer than the reader holds unparsed whose top level is not an `@context`, an `@id` and a `@graph` array in that order, or one whose `@context`, `@id` or `@type` comes after the data it governs |
 | 408 | `rdf_import_upload_stalled` | The upload sent nothing for a minute (REST only); nothing was imported, the connection is closed, and the next import is taken |
@@ -215,7 +215,7 @@ Both doors need `knowledge: write`, for a dry run and the status too: they answe
 | 410 | `rdf_import_files_lost` | The act's files are gone (an act answered after its files were removed) |
 | 422 | `rdf_import_state_unreadable` | The act's state can no longer be read |
 | 503 | `shutting_down` | The instance is shutting down; the import resumes after the next start |
-| 507 | `storage_exceeded` | A storage limit, the space's own or the instance's, has no room for all the import brings; nothing was imported |
+| 507 | `storage_exceeded` | A storage limit, the space's own or the instance's, has no room for all the import brings, its schema included; nothing was imported |
 | 413 | `rdf_bound_exceeded` | Over a bound, named in `bound`: the statements, the memory the records need (`RDF_IMPORT_MAX_MEMORY`, with `limit` and `need` in bytes), the statements or characters of one subject, a literal or token, the inflated size, the body, and with `schema` set the bounds of a schema file (`schemaRdfMaxQuads`, `schemaRdfMaxReads`) |
 | 415 | `rdf_unsupported_format`, `rdf_unsupported_encoding` | A media type or `Content-Encoding` the import does not read |
 
@@ -280,7 +280,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/turtle" --
 | 412 | `schema_rdf_changed` | The space's schema changed while the file was read (MCP: an error result naming the code) |
 | 413 | `rdf_bound_exceeded` | Over a bound, named in `bound` (`schemaRdfBodyMaxBytes`, `schemaRdfMaxQuads`, `schemaRdfMaxReads`, a reader bound) |
 | 415 | `rdf_unsupported_format`, `rdf_unsupported_encoding` | A format or encoding the reader does not take |
-| 422 | `schema_rdf_refused` | The file contradicts itself, two names collide, a type is invalid, or the space's checks refuse it (a reason `storage_exceeded` or `schema_too_large`: the schema's storage, as on `PUT .../schema`); every reason in `reasons` |
+| 422 | `schema_rdf_refused` | The file contradicts itself, two names collide, a type is invalid, or the space's checks refuse it (a reason `schema_too_large`: larger than a schema may be, as on `PUT .../schema`); every reason in `reasons` |
+| 507 | `storage_exceeded` | A storage limit, the space's own or the instance's, has no room for the schema; nothing was built (a dry run is answered the same) |
 | 422 | `rdf_term_clash` | Two terms of the space would have one RDF address; `error` names the first ten clashes and says how many more there are |
 
 ## RDF names: `meta.rdf` and `iri`

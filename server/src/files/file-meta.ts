@@ -18,7 +18,7 @@ import { authorRef } from '../config/author.js';
 import { col, asFilter, asDoc, asUpdate } from '../db/mongo.js';
 import { readRowsById, readStoredById, READ_CHUNK } from '../db/read-by-id.js';
 import { eachIdPage } from '../db/id-keyset-page.js';
-import { reconcileLinks, assertDesiredLinks } from '../brain/links.js';
+import { reconcileLinks, assertDesiredLinks, type DesiredLinks } from '../brain/links.js';
 import { versionsFor, type VersionAllocation } from '../util/version-stamp.js';
 import { withLandingStamp, localRow, arrivalRow, type LocalLanding } from '../sync/record-position-stream.js';
 import { writeInOneCommands } from '../db/one-command.js';
@@ -411,11 +411,12 @@ export async function updateFileMeta(
    * another file whatever the space says.
    */
   // The one assertion every writer makes before it writes — class and existence, from `links.ts`.
-  await assertDesiredLinks(spaceId, 'file', {
+  const links: DesiredLinks = {
     ...(opts.linkEntities !== undefined ? { entity: opts.linkEntities } : {}),
     ...(opts.linkFacts !== undefined ? { fact: opts.linkFacts } : {}),
     ...(opts.linkChronos !== undefined ? { chrono: opts.linkChronos } : {}),
-  });
+  };
+  await assertDesiredLinks(spaceId, 'file', links);
 
   const normalised = await fileRowIdFor(spaceId, filePath);
   // The flag is read HERE, where the edit is decided, so every write below it is governed by one read: a flagged row
@@ -506,13 +507,12 @@ export async function updateFileMeta(
   // a peer. A write touching only local fields (`isLocalFileField`: what the hash does not see, such as the media
   // worker's excerpt) is not authored and stamps nothing: on a receiver, a stamp made its copy outrank the publisher's
   // next edit (`Q-143`).
-  const linksGiven = opts.linkEntities !== undefined || opts.linkFacts !== undefined || opts.linkChronos !== undefined;
+  const linksGiven = Object.keys(links).length > 0;
   const authored = linksGiven
     || [...Object.keys($set), ...Object.keys($unset)].some(k => k !== 'updatedAt' && !isLocalFileField(k));
   if (!authored) delete $set['updatedAt'];
   // Room for what the patch and its links add, held until both are written: a link that found the space full would leave the patch without it.
-  const links = (opts.linkEntities?.length ?? 0) + (opts.linkFacts?.length ?? 0) + (opts.linkChronos?.length ?? 0);
-  await withRoom(spaceId, () => updateGrowth(spaceId, 'file', existing, $set, $unset, links), async () => {
+  await withRoom(spaceId, () => updateGrowth(spaceId, 'file', normalised, existing, $set, $unset, links), async () => {
     /** The one update, `landing` the stamp of an authored write (and its read version, which the filter names) or absent for a local-fields write. */
     const write = async (landing?: { patch: LocalLanding; readSeq: number | null }) => {
       const set = landing === undefined ? $set : { ...$set, ...landing.patch };
@@ -544,11 +544,7 @@ export async function updateFileMeta(
      * labeller, which appends through here rather than writing the array itself.
      */
     if (!linksGiven) return;
-    const { takenBack } = await reconcileLinks(spaceId, normalised, 'file', {
-      ...(opts.linkEntities !== undefined ? { entity: opts.linkEntities } : {}),
-      ...(opts.linkFacts !== undefined ? { fact: opts.linkFacts } : {}),
-      ...(opts.linkChronos !== undefined ? { chrono: opts.linkChronos } : {}),
-    }, existing.author ?? authorRef());
+    const { takenBack } = await reconcileLinks(spaceId, normalised, 'file', links, existing.author ?? authorRef());
     if (takenBack.length > 0) onLinksTakenBack?.(takenBack);
   });
 

@@ -201,8 +201,8 @@ export async function updateChrono(
   // previously succeeded is now rejected.
   // The store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`): an act registered while this update was being
   // prepared refuses it, and one registered after waits for it. It begins once the space has room for what the patch and its links add.
-  const links = (updates.linkEntities?.length ?? 0) + (updates.linkFacts?.length ?? 0);
-  const beforeWrite = await withRoom(spaceId, () => updateGrowth(spaceId, 'chrono', existing, $set, $unset, links), () => admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (at) => {
+  const growth = () => updateGrowth(spaceId, 'chrono', id, existing, $set, $unset, { entity: updates.linkEntities, fact: updates.linkFacts });
+  const beforeWrite = await withRoom(spaceId, growth, () => admitSpaceWrite(spaceId, 'chrono', () => writeAtReadVersion<ChronoEntry>(spaceId, 'chrono', id, ifMatchSeq, async (at) => {
     $set['seq'] = at.version;
     // The schema stamp rides `$set`/`$unset`, so the answer below carries it; only when the row it lands on is the one validated (DI-4).
     const stamp = stampOpIfUnmoved(at, existing.seq ?? null, write, check);

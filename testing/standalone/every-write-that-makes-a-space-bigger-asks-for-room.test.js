@@ -36,9 +36,9 @@ import { unplacedRoutes, WRITES } from './_storage-limit-writes.mjs';
 import { SPACE_COLLECTIONS } from '../../server/dist/db/space-collection.js';
 
 /** The call that asks: around an operation, for one that is not one call, or around its last step, which hands in the room that was held for it. */
-const ASKS = /\b(?:withRoom|holdRoom|withHeldRoom|saveWithConnections)\s*(?:<[^>(]*>)?\s*\(/;
-/** The one of them that is not the question itself: it asks for a record together with what its request connects it with. */
-const ASKS_FOR_CONNECTIONS = 'brain/write-connections.ts:saveWithConnections';
+const ASKS = /\b(?:withRoom|holdRoom|withHeldRoom|saveWithConnections|schemaRoomRefusal)\s*(?:<[^>(]*>)?\s*\(/;
+/** Those of them that are not the question itself: one asks for a record with what its request connects it with, one for a schema with its backup. */
+const ASK_FOR_OTHERS = ['brain/write-connections.ts:saveWithConnections', 'spaces/schema-room.ts:schemaRoomRefusal'];
 /** The methods that store nothing: they remove, or change a mode or a time. A directory holds no bytes. */
 const STORES_NOTHING = /^(?:delete|findOneAndDelete|drop|rm|unlink|chmod|utimes|truncate|mkdir|mkdtemp|harden)/;
 
@@ -66,18 +66,17 @@ const PASSES = new Map(Object.entries({
     'files/move-links.ts:removeConvergedLinks', 'spaces/lay-working-lists.ts:layWorkingList',
   ],
   'two stored records or versions become one: the space holds less after it': [
-    'brain/merge.ts:relinkAndAbsorb', 'brain/fork-keep.ts:writeKeptBody', 'brain/forks.ts:resolveOrphan',
+    'brain/fork-keep.ts:writeKeptBody', 'brain/forks.ts:resolveOrphan',
   ],
   'a deletion is how somebody makes room': ['brain/links.ts:removeLink', 'brain/links.ts:removeLinksFromMany', 'files/file-meta.ts:retireLivePage'],
   'derived from a record or a file that was let in, and counted for it': [
     'files/derived-fields.ts:replaceDerivedFileRows', 'files/derived-fields.ts:setDerivedDescriptionIfUnset', 'files/derived-fields.ts:setFileProcessingState',
     'files/derived-fields.ts:stripFlaggedRowsOnce', 'files/derived-fields.ts:updateDerivedFileRow', 'files/derived-fields.ts:upsertDerivedFileRow',
-    'files/derived-fields.ts:writeDerivedFields', 'files/media/face-embedder.ts:propagateFaceLabel', 'files/converters/pipeline.ts:storeConversionResults',
+    'files/derived-fields.ts:writeDerivedFields', 'files/media/face-embedder.ts:propagateFaceLabel',
   ],
   'stands beside a stored file only while that is read, or written in its other form': [
     'files/plaintext-file.ts:openPlaintextFile', 'files/at-rest-migration.ts:runAtRestMigration',
   ],
-  'keeps a copy of the schema it replaces: a full space can still be given a smaller one, and never without the copy': ['api/spaces.ts:PUT /api/spaces/:id/schema'],
   'only tests call it': [ONLY_TESTS_CALL],
   'gives a stored row a small field of this instance, or takes one away': [
     'brain/chrono-redaction.ts:backfillTypedExpiry', 'brain/chrono-redaction.ts:redactLapsedChronoContent', 'brain/converted-sweep.ts:restampReadRows',
@@ -98,6 +97,7 @@ const PASSES = new Map(Object.entries({
 /** The operations that run what asks and are let through all the same (`withoutAskingForRoom`), each with why a refusal would do harm. */
 const LET_THROUGH = {
   'brain/schema-convert-record.ts:rewrite': 'a conversion that stops half way leaves the space with records in two forms',
+  'files/media/face-embedder.ts:linkMatchedFace': 'nobody waits for the link a recognised face gets by itself, so its refusal would be seen in the log alone; it is a few bytes',
   'spaces/rdf-import-act.ts:planAndCommit': 'an import that goes on after a restart asked before its first record: stopped now it would stay half and hold the space',
 };
 
@@ -186,8 +186,10 @@ describe('every write that makes a space bigger asks for room', () => {
     assert.deepEqual([...(callers.get(`server/src/${ONLY_TESTS_CALL}`) ?? [])], [], `the server calls ${ONLY_TESTS_CALL} now: its caller has to ask`);
   });
 
-  it('a door that saves a record with its connections asks through a function that asks', () => {
-    assert.match(index.bodies.get(`server/src/${ASKS_FOR_CONNECTIONS}`)?.body ?? '', /\bwithRoom\s*\(/, `${ASKS_FOR_CONNECTIONS} asks for nothing any more, and every door that uses it counts as asked`);
+  it('a door that asks through another function asks through one that asks', () => {
+    for (const name of ASK_FOR_OTHERS) {
+      assert.match(index.bodies.get(`server/src/${name}`)?.body ?? '', /\b(?:withRoom|holdRoom)\s*\(/, `${name} asks for nothing any more, and every door that uses it counts as asked`);
+    }
   });
 
   it('nobody is let through without asking but those named here', () => {
