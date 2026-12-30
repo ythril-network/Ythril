@@ -59,8 +59,9 @@ const ONLY_TESTS_CALL = 'files/stored-bytes.ts:pipeToStored';
 const PASSES = new Map(Object.entries({
   'moves what is stored already: the space holds as much after it as before': [
     'brain/edge-rekey.ts:rekeyEdges', 'brain/forks.ts:remintForks', 'brain/relink-references.ts:relinkEdgesOfRecord',
-    'brain/relink-references.ts:relinkLinksOfRecord', 'files/rekey-rows.ts:rekeyRows', 'files/files.ts:moveFile', 'files/remove-tree.ts:moveTree',
-    'files/move-links.ts:carryLinksToKey', 'files/move-links.ts:convergeLinks', 'files/move-links.ts:removeConvergedLinks',
+    'brain/relink-references.ts:relinkLinksOfRecord', 'files/stored-bytes.ts:moveStored', 'files/stored-bytes.ts:REAL_MOVE_STEPS.link',
+    'files/stored-bytes.ts:REAL_MOVE_STEPS.rename', 'files/remove-tree.ts:moveTree', 'files/move-links.ts:carryLinksToKey', 'files/move-links.ts:convergeLinks',
+    'files/move-links.ts:removeConvergedLinks', 'spaces/lay-working-lists.ts:layWorkingList',
   ],
   'two stored records or versions become one: the space holds less after it': [
     'brain/merge.ts:relinkAndAbsorb', 'brain/fork-keep.ts:writeKeptBody', 'brain/forks.ts:resolveOrphan',
@@ -82,14 +83,14 @@ const PASSES = new Map(Object.entries({
     'brain/suppression-sweep.ts:dropFileVectors', 'brain/suppression-sweep.ts:sweepFiles', 'brain/suppression-sweep.ts:sweepSuppressedVectors',
     'brain/write-plan/commit.ts:clearStaleWriteGuard', 'files/absent-bytes-sweep.ts:removeDue', 'files/absent-bytes-sweep.ts:restartAbsentBytesSweeps',
     'files/absent-bytes-sweep.ts:sweepAbsentBytes', 'files/unpositioned-file-rows.ts:positionUnpositionedFileRows',
-    'spaces/_shared.ts:repairStaleSpaceIdsReporting', 'sync/arrivals.ts:convergeFileStamps', 'sync/delivered-by-backfill.ts:stampCollection',
+    'sync/file-agreement.ts:recordSyncBase', 'sync/arrivals.ts:convergeFileStamps', 'sync/delivered-by-backfill.ts:stampCollection',
     'sync/fill-file-meta.ts:fillFileMetaFromStray', 'sync/fill-file-meta.ts:fillReceiverMadeRow', 'sync/positions-owed.ts:carryRows',
     'sync/positions-owed.ts:repairRows', 'sync/positions-rollback.ts:rollBackForks', 'sync/positions-rollback.ts:rollBackPositions',
     'sync/resolved-elsewhere.ts:writeResolvedElsewhere',
   ],
   'gives stored records another form: refused half way, the space would hold two': ['brain/links-conversion.ts:convertDocument', 'db/drop-link-arrays.ts:dropLinkArrays'],
   'a restore or an import by the administrator, who also sets the limit, and what members send': [
-    'db/restore.ts:backupLoader', 'sync/arrivals.ts:writeArrivals', 'files/bytes-arrived.ts:recordArrivedBytes', 'sync/file-sync.ts:syncFiles',
+    'sync/arrivals.ts:writeArrivals', 'files/bytes-arrived.ts:recordArrivedBytes', 'sync/file-sync.ts:syncFiles',
   ],
 }).flatMap(([why, names]) => names.map(name => [`server/src/${name}`, why])));
 
@@ -203,11 +204,18 @@ describe('every write that makes a space bigger asks for room', () => {
 
 describe('the rule names a writer that does not ask', () => {
   const file = 'server/src/spaces/planted.ts';
-  const planted = (body) => judge(indexSources(new Map([[file, `
-    import { col } from '../db/mongo.js';
-    import { spaceCollection } from '../db/space-collection.js';
-    import { withRoom } from '../quota/space-room.js';
-    ${body}`]]), { functionFloor: 1 }), new Map([['server/src/spaces/planted.ts:sweep', 'a reason']]), {}).unasked;
+  // Each statement stands at the start of its line, as the index expects of a module: an indented one is no function to it.
+  const imports = [
+    "import { col } from '../db/mongo.js';",
+    "import { spaceCollection } from '../db/space-collection.js';",
+    "import { withRoom } from '../quota/space-room.js';",
+  ].join('\n');
+  const planted = (body) => {
+    const { writers, unasked } = judge(indexSources(new Map([[file, `${imports}\n${body}\n`]]), { functionFloor: 1 }),
+      new Map([['server/src/spaces/planted.ts:sweep', 'a reason']]), {});
+    assert.equal(writers.length, 1, 'the planted writer is not seen, so a case without a finding would say nothing');
+    return unasked;
+  };
   const writer = "async function store(spaceId, doc) { await col(spaceCollection(spaceId, 'facts')).insertOne(doc); }";
 
   it('one that nobody asks for, by its road', () => {
