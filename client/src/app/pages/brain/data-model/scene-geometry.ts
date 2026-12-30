@@ -829,8 +829,9 @@ export function drawScene(scene: SceneModel, home: ReadonlyMap<string, Vec3>, ca
     return { node, p, v, s, comp, face, sx: cx + v[X] * s * cam.zoom, sy: cy + v[Y] * s * cam.zoom, z: v[Z], w: BOX_W * comp * s * cam.zoom, h: node.height * comp * s * cam.zoom };
   });
   const typeDepths = placed.filter((b) => b.node.kind !== 'kind').map((b) => b.z);
-  const zmin = typeDepths.length ? Math.min(...typeDepths) : 0, span = Math.max((typeDepths.length ? Math.max(...typeDepths) : 1) - zmin, 1);
-  const depthShare = (z: number): number => clamp((z - zmin) / span, 0, 1);
+  const zmax = typeDepths.length ? Math.max(...typeDepths) : 1, span = Math.max(zmax - (typeDepths.length ? Math.min(...typeDepths) : 0), 1);
+  // counted from the nearest, so types that all stand at one depth, or the only one, count as near
+  const depthShare = (z: number): number => 1 - clamp((zmax - z) / span, 0, 1);
   const boxes: DrawnBox[] = placed.map((b) => {
     const fade = LOOK.farOpacity + (LOOK.nearOpacity - LOOK.farOpacity) * depthShare(b.z);
     return {
