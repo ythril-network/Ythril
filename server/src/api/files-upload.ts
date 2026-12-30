@@ -41,7 +41,7 @@ import { sendCaughtFailure } from './send-failure.js';
 import { RequestRefusal } from '../util/errors.js';
 import { refusePeerWrite, refusePeerFileDoor } from './sync/_shared.js';
 import { createHash } from 'node:crypto';
-import { decidePeerCopy, heldConflictCopies, recordFileConflict, recordSyncBase } from '../sync/file-agreement.js';
+import { decidePeerCopy, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, type HeldCopy } from '../sync/file-agreement.js';
 import { conflictCopyPath } from '../sync/file-conflict.js';
 import { writeStored } from '../files/stored-bytes.js';
 import { storedHashOf } from '../files/manifest.js';
@@ -108,8 +108,8 @@ const PARTS_DO_NOT_FIT_STATUS = 409;
 /** The longest an upload waits for the look at the copies kept already. It is short beside the ten minutes a sender waits for its whole answer. */
 const KEPT_COPY_LOOK_BOUND_MS = 30_000;
 
-/** Where the peer's version of the file at `key` lies here already as a copy in their open conflict; `undefined` when none does, or the look took too long. */
-async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: string, size: number): Promise<string | undefined> {
+/** The copy in their open conflict that holds the peer's version of the file at `key` already; `undefined` when none does, or the look took too long. */
+async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: string, size: number): Promise<HeldCopy | undefined> {
   try {
     const kept = await withinFsBound(
       () => heldConflictCopies(spaceId, peerId, [{ key, sha256 }], copy => storedHashOf(spaceId, copy, size)),
@@ -142,15 +142,18 @@ async function answeredPeerCopy(
     res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, skipped: 'older' });
     return true;
   }
+  const peer = { instanceId: from.instanceId, label: from.instanceLabel };
+  // The network is the sender's word: the writer records it only where this instance's config says it carries the space with the sender (Q-84).
+  const facts = { networkId: bytes.networkId, size: bytes.size, sha256 };
   const kept = await keptCopyOf(spaceId, key, sha256, from.instanceId, bytes.size);
   if (kept !== undefined) {
-    res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: kept } });
+    await showHeldCopy(spaceId, key, kept, peer, facts);
+    res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: kept.path } });
     return true;
   }
   const copy = conflictCopyPath(key, from.instanceLabel, new Date());
   await writeCopy(copy, await resolveSafePathChecked(spaceId, copy));
-  // The network is the sender's word: the writer records it only where this instance's config says it carries the space with the sender (Q-84).
-  await recordFileConflict(spaceId, key, copy, { instanceId: from.instanceId, label: from.instanceLabel }, { networkId: bytes.networkId, size: bytes.size, sha256 });
+  await recordFileConflict(spaceId, key, copy, peer, facts);
   res.status(PEER_COPY_DECIDED_STATUS).json({ path: filePath, sha256, conflict: { path: copy } });
   return true;
 }

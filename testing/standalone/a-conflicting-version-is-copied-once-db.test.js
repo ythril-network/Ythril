@@ -10,6 +10,8 @@
  *     conflict, the version is stored once more, so its only copy is never missing.
  *  4. A copy that was recorded for one version never counts for another, also when somebody put the other one into it by hand: the record and the page
  *     that shows it would name the wrong version.
+ *  5. The version the member holds NOW is the one the conflict shows as the incoming one (`showHeldCopy`), also when the member went back to one that
+ *     is kept here already: its copy takes the first place again. Two versions the member offers at once keep their places.
  *
  * Run: node --test testing/standalone/a-conflicting-version-is-copied-once-db.test.js   (requires a prior build of server/)
  */
@@ -110,6 +112,21 @@ describe('a conflicting version is stored beside the local file once', { skip },
       assert.deepEqual(texts(), [NEXT, THERE].sort(), 'the member went back to a version that is kept here, and it was stored again');
     });
 
+    it(`${by}: a version the member goes back to is the one the conflict shows, and the one it left stands behind it`, async () => {
+      const first = await firstConflict();
+      door.seedPeerFile(S, FILE, NEXT);
+      await deliver(1);
+      const second = (await named())[0];
+      assert.ok(second !== first && read(second) === NEXT, 'fixture: the next version is not the one the conflict shows');
+      door.seedPeerFile(S, FILE, THERE);
+      await deliver(1);
+      const shown = await record();
+      assert.deepEqual([shown.conflictPath, shown.sha256, shown.size], [first, door.sha256Of(THERE), THERE.length], 'the conflict shows a version the member no longer holds');
+      assert.deepEqual((shown.olderCopies ?? []).map(c => [c.path, c.sha256]), [[second, door.sha256Of(NEXT)]], 'the version it left is not kept behind it');
+      await deliver(2);
+      assert.deepEqual(await record(), shown, 'a version that is shown already was written to the record again');
+    });
+
     const byHand = {
       deleted: { act: (abs) => fs.rmSync(abs), left: [] },
       renamed: { act: (abs) => fs.renameSync(abs, path.join(path.dirname(abs), 'kept by hand.txt')), left: [THERE] },
@@ -200,6 +217,29 @@ describe('a conflicting version is stored beside the local file once', { skip },
     fs.rmSync(path.join(root(), copies().find(([, text]) => text === NEXT)[0]));
     for (let i = 0; i < 2; i++) await door.sync();
     assert.deepEqual(copies().map(([, text]) => text).sort(), [NEXT, THERE].sort(), 'the version whose copy is gone was not stored again');
+    const settled = await door.coll(S, 'conflicts').findOne({ _id: idOf(S, nfc, PEER) });
+    assert.equal(settled?.olderCopies?.length >= 1, true, 'control: the two versions are not in one record');
+    for (let i = 0; i < 2; i++) await door.sync();
+    assert.deepEqual(await door.coll(S, 'conflicts').findOne({ _id: idOf(S, nfc, PEER) }), settled, 'two versions offered at once change places on every sync');
+  });
+
+  it('a conflict that is resolved while the member\'s version is on its way back stays as the resolution left it', async () => {
+    const { showHeldCopy } = await import('../../server/dist/sync/file-agreement.js');
+    await differ();
+    await door.sync();
+    const [first] = await named();
+    const comesBack = () => showHeldCopy(S, FILE, { path: first, shown: false }, { instanceId: PEER, label: 'Peer' }, { size: THERE.length, sha256: door.sha256Of(THERE) });
+    const at = { _id: idOf(S, FILE, PEER) };
+    const behind = { conflictPath: 'plan_newer.txt', olderCopies: [{ path: first, detectedAt: CREATED }] };
+    await door.coll(S, 'conflicts').updateOne(at, { $set: { ...behind, deleteOnlyPaths: [first] } });
+    await comesBack();
+    assert.equal((await record()).conflictPath, 'plan_newer.txt', 'a copy that a resolution is to delete is shown again');
+    await door.coll(S, 'conflicts').deleteOne(at);
+    await comesBack();
+    assert.equal(await record(), null, 'a resolved conflict is open again');
+    await door.coll(S, 'conflicts').insertOne({ ...at, spaceId: S, originalPath: FILE, peerInstanceId: PEER, peerInstanceLabel: 'Peer', detectedAt: CREATED, ...behind });
+    await comesBack();
+    assert.equal((await record()).conflictPath, first, 'control: a copy that the open conflict still names is shown');
   });
 
   it('a sync fetches a version once while it is kept here', async () => {

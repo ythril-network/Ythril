@@ -33,7 +33,7 @@ import { peerSafeFetch, transferInit } from './peer-fetch.js';
 import { PEER_TRANSFER_TIMEOUT_MS } from './peer-timeouts.js';
 import { ackedPositionFrom, confirmedPosition, recordFileTombstoneAck } from './file-tombstone-ack.js';
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
-import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, syncBasePath } from './file-agreement.js';
+import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, syncBasePath } from './file-agreement.js';
 import { noteSent } from './sent-unconfirmed.js';
 import { peerFileSpaceId } from './space-map.js';
 import { deliveryOfMember } from './deletion-authority.js';
@@ -491,9 +491,13 @@ export async function syncFiles(
         continue;
       }
       if (notNow.has(key)) { leg.refused('not_now'); continue; }
-      if (action === 'conflict-copy' && kept(key, remote.sha256) !== undefined) continue;
 
       try {
+        const keptHere = action === 'conflict-copy' ? kept(key, remote.sha256) : undefined;
+        if (keptHere !== undefined) {
+          await showHeldCopy(spaceId, key, keptHere, { instanceId: member.instanceId, label: member.label }, { networkId, size: remote.size, sha256: remote.sha256 });
+          continue;
+        }
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
         // the write would refuse (the key above is lexical). A file this instance holds is written where its manifest found it
         // (`heldFileAt`: the on-disk spelling, which a decomposed name keeps): at the NFC key the disk check below would find nothing,
