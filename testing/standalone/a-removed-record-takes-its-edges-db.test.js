@@ -252,6 +252,26 @@ describe('a removed record takes the edges written here that name it (real Mongo
     await holds({ gone: [old], kept: [fresh] });
   });
 
+  for (const [what, name, target, remove] of [
+    ['a file', 'a.txt', 'a.txt', () => acts.del('REST', 'a.txt')],
+    ['a folder', 'gone-folder/a.txt', 'gone-folder', () => acts.rest('DELETE', { path: 'gone-folder' }, { confirm: true })],
+  ]) it(`${what} whose record went, and one late edge the store refuses to remove: the delete fails, the file is announced and the log says where an edge may be left`, async () => {
+    await acts.seed(name);
+    let left;
+    steps({ afterRow: async () => { left = await edges.put({ from: 'e1', to: name, toKind: 'file' }); } });
+    const hooks = await acts.webhooks();
+    const fault = failEdgeWrite(acts.door, S, 'deleteMany', 1, F.storeGone.single);
+    try {
+      const { lines, result } = await logLinesDuring(remove);
+      assert.equal(fault.fired(), 1, 'fixture: no edge was being removed');
+      assert.ok(acts.failed(result), 'a delete that left an edge behind was answered as done');
+      assert.equal(await acts.door.coll(S, 'files').findOne({ _id: name, feedMarker: { $ne: true } }), null, 'fixture: the record is still stored');
+      assert.deepEqual(await edges.stored([left._id]), [left._id], 'fixture: the edge went');
+      assert.deepEqual(hooks.bus().filter(e => e.event === 'file.deleted').map(e => e.entry?.path), [name], 'the file is gone and nobody is told');
+      assert.ok(lines.some(l => /may be left/.test(l) && l.includes(target) && l.includes(S)), `nothing says where an edge of the deleted file may be left: ${lines.join(' | ')}`);
+    } finally { fault.restore(); await hooks.close(); }
+  });
+
   it('a file uploaded into a folder while it is deleted inherits no edge of the file that was at its path, and keeps its own', async () => {
     await acts.seed('dir/a.txt');
     const old = await edges.put({ from: 'e1', to: 'dir/a.txt', toKind: 'file' });
