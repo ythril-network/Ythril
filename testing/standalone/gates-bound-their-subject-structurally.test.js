@@ -281,6 +281,9 @@ const NOT_A_WINDOW = new Map([
   // `updateSpace([^)]*{[\s\S]{0,120}?\bmeta\b` — `[^)]*` already bounds it to the call's own arguments.
   ['testing/standalone/meta-precondition.test.js', 1],
 
+  // `(ab){0,9}`, `{0,5}` and `{0,3}` are the counted patterns whose size this file asks for: its test data. No text is searched with them.
+  ['testing/standalone/a-pattern-is-counted-with-its-counts-written-out.test.js', 3],
+
   // One adjacency claim in prose, plus the comment that explains why it stays.
   ['testing/standalone/notice-coverage.test.js', 2],
 

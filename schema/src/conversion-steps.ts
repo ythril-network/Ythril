@@ -27,7 +27,7 @@
 import { z } from 'zod';
 import { KNOWLEDGE_TYPES, type KnowledgeType } from './vocabulary.js';
 import { VIEW_FIELDS } from './view-fields.js';
-import { MAX_RULES_PER_SPACE, MAX_RULE_LENGTH, conditionIssues } from './rules.js';
+import { MAX_RULES_PER_SPACE, MAX_RULE_LENGTH, conditionIssues, patternsLeft } from './rules.js';
 import { TYPE_NAME_MAX, TypeNameZ } from './space-meta.js';
 import { canonicalJson } from './canonical-json.js';
 import { isPlainObject, ownValue, setOwn } from './plain-object.js';
@@ -239,6 +239,7 @@ export function conversionStepIssues(
       declaredAfter(i, s.kind, s.to, 'the new type name');
     }
   });
+  const left = patternsLeft();
   each('splitType', (s, i) => {
     const source = typeOf(before, s.kind, s.from);
     if (!source) add(i, 'type_not_declared_before', `the ${s.kind} type '${q(s.from)}' is not declared by the schema before the change`);
@@ -246,7 +247,7 @@ export function conversionStepIssues(
       declaredAfter(i, s.kind, to, 'a type a record may be split into,');
     }
     if (source) {
-      for (const issue of conditionIssues(s.kind, source, s.cases.map(c => c.when))) {
+      for (const issue of conditionIssues(s.kind, source, s.cases.map(c => c.when), left)) {
         if (issue.path.length === 0) add(i, 'conditions_over_budget', issue.message);
         else add(i, 'condition_refused', issue.message);
       }

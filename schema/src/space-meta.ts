@@ -42,7 +42,7 @@ import { readUcum, UCUM_CODE_MAX } from './ucum.js';
 import './ucum-default.js';
 import {
   TypeRuleZ, SpaceRuleZ, MAX_RULES_PER_TYPE, MAX_RULES_PER_SPACE, ruleMapIssues, typeRuleIssues, spaceRuleIssues, applicableRuleIssues,
-  readingStoredRules, type RuleIssue,
+  isOverAllTypes, patternsLeft, readingStoredRules, rulesNumberIssue, savedRuleIssues, type RuleIssue,
 } from './rules.js';
 
 // ── Zod schema for PropertySchema ──────────────────────────────────────────
@@ -486,6 +486,10 @@ export function collectionScopeIssues(collection: string, schema: unknown): { pa
 export const TypeSchemasZ = z.object(
   Object.fromEntries(KNOWLEDGE_TYPES.map(k => [k, perTypeMap()])) as Record<KnowledgeType, ReturnType<typeof perTypeMap>>,
 ).strict().superRefine((maps, ctx) => {
+  // The number of rules is asked before the first is judged, and what their patterns come to is summed over all types.
+  const tooMany = rulesNumberIssue(maps);
+  if (tooMany) ctx.addIssue({ code: 'custom', path: [], message: tooMany });
+  const left = patternsLeft();
   for (const [collection, types] of Object.entries(maps)) {
     if (!types) continue;
     for (const [typeName, schema] of Object.entries(types as Record<string, unknown>)) {
@@ -494,7 +498,7 @@ export const TypeSchemasZ = z.object(
       }
       // F-46: each of the type's rules is one this instance can apply to a record of THIS collection, reading only what the type
       // declares, and the set is within the cost budget. Here and not in the type body, because only here is the collection known.
-      for (const issue of typeRuleIssues(collection, schema)) {
+      for (const issue of tooMany ? [] : typeRuleIssues(collection, schema, undefined, left)) {
         ctx.addIssue({ code: 'custom', path: [collection, typeName, ...issue.path], message: issue.message });
       }
       // The label declarations a type contradicts (alone or across labels) are NOT judged here: zod issues carry no code a client words them by, and a
@@ -640,7 +644,8 @@ export const SpaceMetaBody = z.object({
 }).strict().superRefine((meta, ctx) => {
   // F-46: each space rule is one this instance can apply to every kind it names, and what APPLIES to one record (a type's own rules
   // and the space's for its kind) is at most MAX_APPLICABLE_RULES and within the cost budget — refused here, never truncated at write.
-  for (const issue of [...spaceRuleIssues(meta.rules), ...applicableRuleIssues(meta)]) {
+  // A limit over all types together has been said by the types' own body above.
+  for (const issue of [...spaceRuleIssues(meta.rules), ...applicableRuleIssues(meta).filter(i => !isOverAllTypes(i))]) {
     ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
   }
 });
@@ -926,7 +931,7 @@ export function parseSpaceMeta(input: unknown, options: MetaParseOptions = {}): 
   for (const [kind, defs] of Object.entries(isPlainObject(toParse[PER_TYPE_META_FIELD]) ? toParse[PER_TYPE_META_FIELD] as Obj : {})) {
     for (const name of Object.keys(isPlainObject(defs) ? defs : {})) changedTypes.add(`${kind}:${name}`);
   }
-  const applicable = applicableRuleIssues(candidate, { spaceRules: Object.hasOwn(toParse, 'rules'), types: changedTypes });
+  const applicable = savedRuleIssues(candidate, stored, { spaceRules: Object.hasOwn(toParse, 'rules'), types: changedTypes });
   if (applicable.length > 0) {
     const refusal = refusalOfParse(ruleIssuesError(applicable), { maxIssues: FAILED_PARTS_MAX });
     return { ok: false, message: refusal.error, failed: failedParts(refusal) };
