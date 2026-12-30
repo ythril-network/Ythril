@@ -26,7 +26,7 @@
  *  - `links` — the link rows of files: seeded with the author the case needs (this instance, another instance, none: a link
  *    the file delete removes is the one this instance wrote), read by source, and the link tombstones a removal writes.
  *  - `conflicts` — a sync conflict record and its two resolution doors (`POST /api/conflicts/:id/resolve` and
- *    `POST /api/conflicts/bulk-resolve`) through the router's own handlers, as a token with chosen rights.
+ *    `POST /api/conflicts/bulk-resolve`) through the router's own handlers, as a token with chosen rights; their two MCP tools beside them.
  *  - `otherSpaces` — further concrete spaces on the same door, with `seedIn` / `onDiskIn` / `rootOf` for the one a conflict is saved to.
  */
 import fs from 'node:fs';
@@ -66,6 +66,18 @@ export async function wireKeys() {
   }
   return keys;
 }
+const oneAnswer = (res) => ({ done: res.code === 200, status: res.code, res });
+const bulkAnswer = (res) => ({ done: res.code === 200 && res.body?.resolved === 1, status: res.body?.failed?.[0]?.status ?? res.code, res });
+/**
+ * The four doors that resolve a conflict: both routes and both MCP tools. `resolve(acts, id, action, opts)` answers alike on each:
+ * `{ done, status, res }`, whether it was done, the status of what refused it, and the answer itself. A table, so that a case names its door.
+ */
+export const RESOLUTION_DOORS = Object.freeze([
+  { door: 'single', resolve: async ({ conflicts }, id, action, opts) => oneAnswer(await conflicts.resolve(id, action, opts)) },
+  { door: 'bulk', resolve: async ({ conflicts }, id, action, opts) => bulkAnswer(await conflicts.bulk([id], action, opts)) },
+  { door: 'the tool', resolve: async ({ conflicts }, id, action, opts) => oneAnswer(await conflicts.resolveTool(id, action, opts)) },
+  { door: 'the bulk tool', resolve: async ({ conflicts }, id, action, opts) => bulkAnswer(await conflicts.bulkTool([id], action, opts)) },
+]);
 /** What "nothing was published" reads as from {@link FileActDoors.published}. */
 export const NOTHING = Object.freeze({ served: [], pushed: [] });
 
@@ -189,12 +201,15 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
     await postHandlers[which](req, res);
     return res;
   }
-  async function mcp(tool, args) {
-    const out = await callTool({ name: tool, args: { space: S, ...args },
+  /** One MCP tool call as an administrator, with the arguments as given: for a tool that takes no `space`. */
+  async function mcpAs(tool, args) {
+    const out = await callTool({ name: tool, args,
       caller: { rights: ADMIN, ip: '127.0.0.1', authMethod: 'pat', oidcSubject: null, transport: 'mcp', tokenId: 't', tokenLabel: 't' } });
     const text = (out.result.content ?? []).map(c => c.text ?? '').join('\n');
     return { status: out.status, isError: !!out.result.isError, text, sc: out.result.structuredContent ?? {} };
   }
+  /** The same on the door's own space. */
+  const mcp = (tool, args) => mcpAs(tool, { space: S, ...args });
 
   // ── What a file act announces (Q-469) ────────────────────────────────────────────────────────────────────────
 
@@ -335,6 +350,11 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
       authToken: { id: 't', name: 'test', rights: rights ?? ADMIN }, ...req }, res);
     return res;
   };
+  /** A conflict tool's answer in the shape a route has: `code` and `body` (`text` when the tool sent no structured one). */
+  const conflictTool = async (tool, args) => {
+    const a = await mcpAs(tool, args);
+    return { code: a.isError ? a.status : 200, body: Object.keys(a.sc).length > 0 ? a.sc : { text: a.text }, headers: {} };
+  };
   const resolveBody = (action, { rename, targetSpaceId }) => ({ action, ...(rename !== undefined ? { rename } : {}), ...(targetSpaceId !== undefined ? { targetSpaceId } : {}) });
   const conflicts = {
     rightsFor,
@@ -353,6 +373,9 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
     resolve: (id, action, o = {}) => conflictCall('resolve', { params: { id }, body: resolveBody(action, o) }, o.rights),
     /** `POST /api/conflicts/bulk-resolve`. */
     bulk: (ids, action, o = {}) => conflictCall('bulk', { params: {}, body: { ids, ...resolveBody(action, o) } }, o.rights),
+    /** The MCP tools of the two doors above, `resolve_conflict` and `bulk_resolve_conflicts`, answering in the same shape. */
+    resolveTool: (id, action, o = {}) => conflictTool('resolve_conflict', { id, ...resolveBody(action, o) }),
+    bulkTool: (ids, action, o = {}) => conflictTool('bulk_resolve_conflicts', { ids, ...resolveBody(action, o) }),
     /** The record with this id in `space`, or null: a resolution that completed is the one thing that removes it. */
     record: (id, space = S) => door.coll(space, 'conflicts').findOne({ _id: id }),
     /** Remove every conflict record of `spaces` (default the door's own). */
@@ -376,7 +399,7 @@ export async function openFileActDoors({ suite, space: S, monitorCommands = fals
       fs.rmSync(root(), { recursive: true, force: true });
       fs.mkdirSync(root(), { recursive: true });
     },
-    rest, post, mcp, tool, answerOf, served, pushed,
+    rest, post, mcp, mcpAs, tool, answerOf, served, pushed,
     webhooks, links, conflicts, rootOf, seedIn,
     /** Whether `p` is on disk in `space`. */
     onDiskIn: (space, p) => fs.existsSync(path.join(rootOf(space), p)),
