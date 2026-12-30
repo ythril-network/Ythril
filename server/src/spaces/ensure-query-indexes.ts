@@ -30,7 +30,7 @@ import { log, peerText } from '../util/log.js';
 import { warnOnce } from '../util/warn-once.js';
 import { type KeysetBuild } from './keyset-indexes.js';
 import { SPACE_INDEXES, buildSpaceIndexUnits } from './space-indexes.js';
-import { lowerDatesAheadOfTheClock, positionLegacyFileTombstones } from '../files/tombstones.js';
+import { positionLegacyFileTombstones } from '../files/tombstones.js';
 import { positionUnpositionedFileRows } from '../files/unpositioned-file-rows.js';
 import { configuredSpaces } from './space-lookup.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
@@ -66,8 +66,6 @@ export async function ensureQueryIndexes(): Promise<number> {
       { name: 'file row positions', run: () => positionUnpositionedFileRows(space.id) },
       // The local position a tombstone stored before positions existed lacks (bundle-51): the paged read and the push read it.
       { name: 'file tombstone positions', run: () => positionLegacyFileTombstones(space.id) },
-      // A deletion of this instance's own that an earlier release dated by its place, where that lies ahead of the clock.
-      { name: 'file tombstone dates', run: () => lowerDatesAheadOfTheClock(space.id) },
     ];
     await eachUnit(others, async (unit) => {
       await unit.run();
