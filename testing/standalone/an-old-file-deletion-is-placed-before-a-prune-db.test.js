@@ -4,7 +4,7 @@
  * ## The defect
  *
  * What a member is sent, and what it acknowledges, are places in the order of this instance's deletions. A deletion from before positions existed has
- * none until the start of the server gives it one, and the start passes a space over when the clock of its deletions is not read in time. The prune then
+ * none until the start of the server or an exchange gives it one, and a restore brings such rows back between two exchanges. The prune then
  * judged such a deletion by the date it was made. A newer deletion that the member acknowledged was enough to remove it, although it had been sent to
  * nobody: the member kept the file for good, and the next exchange of files brought it back.
  *
@@ -78,21 +78,16 @@ describe('an old file deletion is placed before a prune', { skip }, () => {
   });
   after(async () => { await door?.close(); });
 
-  it('the clock is not read at the start and a newer deletion is acknowledged: the prune keeps the old one, and the member still gets it', async () => {
+  it('a restore brings an old deletion back and a newer one is acknowledged: the prune keeps the old one, and the member still gets it', async () => {
     const S = 'sender';
     await seedFile('member', 'old.txt', PEER_AUTHOR);
-    await storeOld(S, 'old');
-    const { ensureQueryIndexes } = await import('../../server/dist/spaces/ensure-query-indexes.js');
-    const restore = failTheSeedRead(door.mongo, S, { ...FIELD, error: new StoreTimeout('the read') });
-    try { await door.logsDuring(() => ensureQueryIndexes()); } finally { restore(); }
-    assert.equal(await placeOf(S, 'old'), undefined, 'fixture: the start gave the old deletion a place');
-
     await seedFile(S, 'new.txt');
     const { tool } = await toolDoor(S);
     assert.equal((await tool('delete_file', { path: 'new.txt' })).code, 200);
     const first = await sentThenAcknowledged(S);
-    assert.deepEqual(first.sent, ['new.txt'], 'fixture: the old deletion was sent already');
+    assert.deepEqual(first.sent, ['new.txt'], 'fixture: something else was sent');
     await sendTo('member', S);
+    await storeOld(S, 'old');
 
     const removed = await pruneAt(S, first.upTo);
     await sendTo('member', S);
@@ -123,7 +118,7 @@ describe('an old file deletion is placed before a prune', { skip }, () => {
       assert.equal(await placeOf(space, 'old'), undefined);
 
       // A pass does not wait again for a clock that was late; a member's request reads it.
-      if (seed) await tombs.publishedFileTombstones(space);
+      if (seed) await tombs.readFileDeletionClock(space);
       await withNobodyToSendTo(walk);
       assert.deepEqual(await idsIn(space), ['old'], 'the pass that could place it did not go on');
       assert.equal(typeof await placeOf(space, 'old'), 'string');
@@ -134,6 +129,7 @@ describe('an old file deletion is placed before a prune', { skip }, () => {
     await storeOld('blocked', 'old');
     const { result } = await walk();
     assert.ok(Object.values(result.blocked).some(n => n > 0), `fixture: nothing held the prune back: ${JSON.stringify(result.blocked)}`);
+    assert.equal(typeof await placeOf('blocked', 'old'), 'string', 'the prune gave it no place');
     assert.deepEqual((await sentThenAcknowledged('blocked')).sent, ['old.txt']);
   });
 

@@ -14,6 +14,8 @@
  *  2. The member refuses the request itself (400, 403, 404): that does not pass by waiting, and the files go.
  *  3. One deletion that cannot be applied HERE holds up no other: the rest of its page and the pages behind it are applied, its path stays out in both
  *     directions, and every other file goes. A failure of this instance's database is not one deletion's: no file goes in that cycle.
+ *  4. A deletion from before positions existed gets its place when a transfer of deletions begins, so the first page names it, to a member that asks
+ *     with a cursor, to one that asks without, and in what this instance sends itself. A clock that is not read fails the page, and rule 1 holds.
  *
  * Run: a Mongo the harness accepts, then node --test testing/standalone/no-file-travels-past-a-deletion-that-was-not-taken-db.test.js
  */
@@ -27,6 +29,7 @@ import { build } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 import { eacces } from './_unreadable-paths.mjs';
 import { failWrites, STORE_WRITE_METHODS } from './_write-faults.mjs';
+import { failTheSeedRead } from './_b81c-seed-fault.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
@@ -38,6 +41,9 @@ let door;
 const at = (n) => new Date(Date.parse('2026-09-01T00:00:00.000Z') + n * 1000).toISOString();
 const tomb = (path, n) => ({ _id: `ft-${path}`, spaceId: door.peerSide(S), path, deletedAt: at(n), positionAt: at(n), issuer: PEER, rowSeq: 3 });
 const sentPaths = () => door.state.fileUploads.map(u => u.path);
+/** The same deletion as an instance stored it before positions existed: it has none. */
+const unplaced = (path, n) => { const { positionAt: _none, ...t } = tomb(path, n); return t; };
+const placeAt = async (space, path) => (await door.coll(space, 'file_tombstones').findOne({ _id: `ft-${path}` }))?.positionAt;
 /** A file of the member's, held here with its row, as an earlier exchange left it. */
 async function heldFromMember(path) {
   door.writeLocalFile(S, path, `bytes of ${path}`);
@@ -66,6 +72,21 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
     await door.reset();
     door.seedPeerFile(S, NEW_THERE, 'made there');
     door.writeLocalFile(S, NEW_HERE, 'made here');
+  });
+
+  // The first case of the file on purpose: the clock of a space is read once per process, and every later case has the member read it.
+  it('the member cannot read the clock of its deletions: its page is an error, no file goes in that cycle, and the next one brings both', async () => {
+    await door.coll(door.peerSide(S), 'file_tombstones').insertOne(unplaced(GONE, 1));
+    await heldFromMember(GONE);
+    const restore = failTheSeedRead(door.mongo, door.peerSide(S), { field: 'positionAt' });
+    let first;
+    try { first = await door.logsDuring(() => door.cycle()); } finally { restore(); }
+    assert.ok(first.lines.some(l => /file tombstones from/i.test(l) && l.includes('503')), `control: the member answered its page: ${first.lines.join(' | ')}`);
+    assert.equal(await placeAt(door.peerSide(S), GONE), undefined, 'a deletion got a place from a clock that was not read');
+    assert.deepEqual([door.localFileExists(S, NEW_THERE), sentPaths()], [false, []], 'a file travelled past a deletion that was not taken');
+
+    await door.cycle();
+    assert.deepEqual([door.localFileExists(S, GONE), door.localFileExists(S, NEW_THERE), sentPaths()], [false, true, [NEW_HERE]]);
   });
 
   /** What passes by itself, on each of the two requests about deletions. */
@@ -238,6 +259,42 @@ describe('no file travels past a deletion that was not taken', { skip }, () => {
 
       await door.cycle();
       assert.deepEqual([door.localFileExists(S, GONE), door.localFileExists(S, NEW_THERE), sentPaths()], [false, true, [NEW_HERE]]);
+    });
+  });
+
+  describe('a deletion stored before deletions had a place', () => {
+    const PLACED = 'deleted-with-a-place.txt';
+
+    it('the member\'s first page names it beside one that was placed long ago, and both copies here go', async () => {
+      await door.coll(door.peerSide(S), 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
+      for (const p of [GONE, PLACED]) await heldFromMember(p);
+      await door.cycle();
+      assert.equal(door.localFileExists(S, PLACED), false, 'control: the page was not applied');
+      assert.equal(door.localFileExists(S, GONE), false, 'the page left the old deletion out, and the copy stays');
+      assert.deepEqual(sentPaths(), [NEW_HERE], 'a deleted file was offered to the member that deleted it');
+    });
+
+    it('it is placed once: the next transfer leaves its place as it is, and that of the other one', async () => {
+      const there = door.peerSide(S);
+      await door.coll(there, 'file_tombstones').insertMany([unplaced(GONE, 1), tomb(PLACED, 2)]);
+      await door.cycle();
+      const placed = await placeAt(there, GONE);
+      assert.ok(placed > at(2), `it was not placed behind the ones that have a place: ${placed}`);
+      await door.cycle();
+      assert.deepEqual([await placeAt(there, GONE), await placeAt(there, PLACED)], [placed, at(2)]);
+    });
+
+    it('one of our own goes out with the first exchange, and the member\'s answer counts for it', async () => {
+      await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
+      await door.cycle();
+      assert.deepEqual(door.state.fileTombstonesReceived.map(t => t._id), [`ft-${GONE}`], 'our own old deletion was not sent');
+      assert.equal(door.member().lastFileTombstoneAckedAt?.[S], await placeAt(S, GONE));
+    });
+
+    it('a member of an older release, which asks without a cursor, is given it too', async () => {
+      const { publishedFileTombstones } = await import('../../server/dist/files/tombstones.js');
+      await door.coll(S, 'file_tombstones').insertOne({ ...unplaced(GONE, 1), spaceId: S, issuer: door.instanceId });
+      assert.deepEqual((await publishedFileTombstones(S, { limit: 5000 })).map(t => t._id), [`ft-${GONE}`]);
     });
   });
 });

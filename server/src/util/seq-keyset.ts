@@ -46,8 +46,14 @@ export interface IsoPosition {
   id?: string | undefined;
 }
 
+/** The instant a first page's cursor names: no record was published or received before it. */
+const START_OF_TIME = '1970-01-01T00:00:00.000Z';
+
 /** The start of a read with no cursor: before every instant. */
 export const ISO_READ_START: IsoPosition = Object.freeze({ at: '' });
+
+/** Whether a read begins at the start: with no cursor, or with the one that a client sends for its first page ({@link ISO_START_CURSOR}). */
+export const beginsAtTheStart = ({ at, id }: IsoPosition): boolean => id === undefined && at <= START_OF_TIME;
 
 /**
  * The one refusal text for an instant cursor that cannot be read. Fixed, so it never repeats what the caller sent — the
@@ -95,7 +101,7 @@ export function isoReadStart(cursor: unknown): IsoPosition | undefined {
  * empty cursor reads as "no cursor" (the legacy answer), so a client that wants the paged mode from the first request sends
  * this one; it sorts before every instant a position can name.
  */
-export const ISO_START_CURSOR: string = encodeIsoCursor({ at: '1970-01-01T00:00:00.000Z' });
+export const ISO_START_CURSOR: string = encodeIsoCursor({ at: START_OF_TIME });
 
 /**
  * The two finds that read everything strictly after `after` in an instant-keyed collection, in `(field, _id)` order: `tie`
