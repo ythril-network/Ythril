@@ -29,6 +29,10 @@ const FORMS: [what: string, date: string][] = [
 ];
 const LATER = '2027-01-31T10:00';
 
+/** What the server has once it took these fields of the form: a time as its moment, everything else as it is. */
+const storedAs = (typed: Partial<Dates & { title: string }>): Partial<Dates & { title: string }> =>
+  Object.fromEntries(Object.entries(typed).map(([field, value]) => [field, field !== 'title' && value?.includes('T') ? new Date(value).toISOString() : value]));
+
 /** The drawer open on an entry with these dates; `api.updateChrono` stores what it is sent. */
 async function openOn(dates: Dates) {
   const drawer = mountDrawer(CHRONO);
@@ -45,9 +49,11 @@ async function openOn(dates: Dates) {
   return {
     sent,
     form: drawer.state.drawerEditChrono,
-    save: async (typed: Partial<Dates & { title: string }>) => {
-      const { title, ...changed } = typed;
-      row = { ...row, ...(title === undefined ? {} : { title }), ...changed };
+    /** The form as it is now: an answer puts a new object in its place. */
+    shown: () => drawer.state.drawerEditChrono,
+    /** `meanwhile` is what somebody else stored before this save arrived. */
+    save: async (typed: Partial<Dates & { title: string }>, meanwhile: Partial<Dates> = {}) => {
+      row = { ...row, ...meanwhile, ...storedAs(typed) };
       drawer.answerUpdate(row, {});
       await press(typed);
     },
@@ -93,12 +99,25 @@ it('a date that was changed and set back is not sent', async () => {
   expect(drawer.sent().map(datesIn)).toEqual([{ named: [], removed: [] }]);
 });
 
-it.each(['startsAt', 'endsAt'] as const)('a %s set back after a save without an answer is sent as it was stored, to the millisecond', async (field) => {
+it.each([
+  ['a changed start', 'startsAt', LATER],
+  ['a changed end', 'endsAt', LATER],
+  ['an emptied end', 'endsAt', ''],
+] as const)('%s, set back after a save without an answer, is sent as it was stored, to the millisecond', async (_what, field, typed) => {
   const stored = { startsAt: '2026-12-24T09:00:30.500Z', endsAt: '2026-12-31T09:00:30.500Z' };
   const drawer = await openOn(stored);
   const shown = drawer.form[field];
-  await drawer.saveWithoutAnswer({ [field]: LATER });
+  await drawer.saveWithoutAnswer({ [field]: typed });
   await drawer.save({ [field]: shown });
-  expect(drawer.sent().map(b => datesIn(b).named)).toEqual([[field], [field]]);
+  expect(datesIn(drawer.sent()[0])).toEqual(typed ? { named: [field], removed: [] } : { named: [], removed: [field] });
+  expect(datesIn(drawer.sent()[1])).toEqual({ named: [field], removed: [] });
   expect(drawer.sent()[1]![field]).toBe(stored[field]);
+});
+
+it('a date somebody else changed comes into the form with the answer to a save, and is not sent back', async () => {
+  const drawer = await openOn({ startsAt: '2026-12-24', endsAt: '2026-12-31' });
+  await drawer.save({ title: 'Renamed' }, { endsAt: '2027-01-02' });
+  expect([drawer.shown().startsAt, drawer.shown().endsAt]).toEqual(['2026-12-24', '2027-01-02']);
+  await drawer.save({ title: 'Renamed again' });
+  expect(drawer.sent().map(b => datesIn(b).named)).toEqual([[], []]);
 });

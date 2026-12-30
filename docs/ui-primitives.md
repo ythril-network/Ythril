@@ -99,6 +99,21 @@ deterministically rather than mocking the clock.
 
 ---
 
+## `<app-chrono-date>`: a date somebody wrote
+
+A chrono entry's `startsAt`, `endsAt` and `recurrence.until` can be a whole day, a moment, or a text with no clear meaning. A whole day is shown
+as that day in every time zone, a moment as every other timestamp, and any other text as it was written, with a note.
+
+```html
+<app-chrono-date [value]="entry.startsAt" />
+<app-chrono-date inline [value]="entry.startsAt" />
+```
+
+Without `inline` it has the two lines of a table cell. Never give such a date to `<app-relative-time>`, `<app-timestamp>` or `<app-instant>`:
+they read a whole day as midnight UTC, and a text with two readings as one of them.
+
+---
+
 ## `<app-usage-bar>` — "X of Y used"
 
 One bar with health thresholds; colour tracks the fill (`ok` → `warn` at `warnAtPercent` → `danger` at

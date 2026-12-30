@@ -307,17 +307,17 @@ convert, and the connections it shows are those of the spaces it reads.
 
 Chrono stores time-anchored entries: events, deadlines, plans, predictions, and milestones.
 
-**Creating an entry:** Click **+ Add entry**. Required fields are **title**, **type**, and **starts at** (date and time). You can also add a description, tags, status, linked **entities**, linked **facts**, and **properties** — the fact field is a searchable picker (type to find a fact by its fact and click to link it; linked facts show as chips), and the properties editor lets you fill in any fields the chrono type's schema defines (switching the type reseeds its property fields). The same pickers and properties editor are available when editing an entry in its detail drawer.
+**Creating an entry:** Click **+ Add entry**. Required fields are **title**, **type**, and **starts**. **Starts** and **ends** each have a **Whole day** box: tick it for a day without a clock time, which is the same day for every reader, wherever they are. You can also add a description, tags, status, linked **entities**, linked **facts**, and **properties** — the fact field is a searchable picker (type to find a fact by its fact and click to link it; linked facts show as chips), and the properties editor lets you fill in any fields the chrono type's schema defines (switching the type reseeds its property fields). The same pickers and properties editor are available when editing an entry in its detail drawer.
 
 The create dialog has no **confidence** field: the number from 0 to 1 that says how sure you are of an entry is entered in the entry's detail drawer (**⊙ view-details**) and saved with it as `confidence`. A write through the API that carries the `id` of an entry that already exists updates that entry instead of adding a second one, merging the properties you send into the stored ones, so a repeated call is safe; the app never sends an `id`, it creates a new entry or saves an edit to the one you opened. Four more options of the write have no field in the dialog and only the API takes them: `edges` draws labelled connections from the new entry to records that already exist in the same call, `ttlDays` sets the entry's own expiry in days (`0` means never expire, and it wins over the type's and the space's retention windows for the entry itself, but not for its detail: a content window set for the type still drops the entry's detail when it runs out), `suppressEmbeddings` keeps the entry out of meaning-based search, and `superseded` marks it as no longer true and leaves it in search but labelled (the last two are described under **Query** below).
 
 > **Clearing a property on a chrono entry removes it.** Properties are *merged* when you save — the ones
 > you do not touch are kept — and removing a property in the editor removes it from the entry. The entry's **title**, **type** and
-> **starts at** cannot be cleared, because an entry without them could not be shown; change them instead, or
+> **starts** cannot be cleared, because an entry without them could not be shown; change them instead, or
 > delete the entry.
 >
 > **Emptying a field in the detail drawer removes its value**, on every kind of record: a relation's **type** and **weight**, for example, or
-> an entry's **ends at** and **confidence**. A number or date that is only half typed holds the save back, and so does an empty **starts at**:
+> an entry's **ends** and **confidence**. A number or date that is only half typed holds the save back, and so does a **starts** that you empty:
 > the drawer names the field and goes to it. A property that something else added while you had the record open stays, unless the drawer
 > shows a field for it (your save then stores what that field holds), or you change the record's type and agree to remove what the new type does
 > not declare. From an entity or a relation you can take all tags off, but not a
@@ -326,6 +326,11 @@ The create dialog has no **confidence** field: the number from 0 to 1 that says 
 **Searching:** The top search bar is **Semantic** (ranks entries by meaning). Plain-text matching (title / description) is the **freetext box under the Title column**.
 
 **Filtering:** The filter bar above the table lets you narrow by tag text and status. Filters apply immediately.
+
+**Unclear dates:** an entry from an older version, an import or a connected brain can hold a date with no clear meaning: `03/04/2026` is two
+days, and `2026-12-24T10:00` is another moment in each country. Such a text is shown as it was written, with a note, and never counts as overdue.
+Choose **Unclear date** under the **Starts** column to list these entries, whichever of their dates it is. To repair one, open its detail drawer,
+where the text stands beside the empty field, and choose a date. Every other field can be saved without that.
 
 > **"Overdue" is worked out from the clock, and you can decide what a past date means.** By default an entry
 > you left as *upcoming* whose date has passed shows as **overdue** on its own — nobody has to mark it. That

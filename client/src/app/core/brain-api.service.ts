@@ -604,7 +604,7 @@ export class BrainApi {
 
   // ── Brain — chrono ──────────────────────────────────────────────────────
 
-  listChrono(spaceId: string, limit = 50, skip = 0, filters?: { tags?: string; tagsAny?: string; tag?: string; type?: string; status?: string; after?: string; before?: string; search?: string; description?: string; entityName?: string } & VersionArgs, sort?: ListSort): Observable<{ chrono: ChronoEntry[] }> {
+  listChrono(spaceId: string, limit = 50, skip = 0, filters?: { tags?: string; tagsAny?: string; tag?: string; type?: string; status?: string; after?: string; before?: string; search?: string; description?: string; entityName?: string; unclearDates?: boolean } & VersionArgs, sort?: ListSort): Observable<{ chrono: ChronoEntry[] }> {
     /*
      * `deriveStatus: true` IS THE WHOLE REASON THIS TAB COULD NOT MOVE UNTIL NOW.
      *
@@ -633,6 +633,7 @@ export class BrainApi {
     };
     return this.filterPage<ChronoEntry>(spaceId, 'chrono', 'chrono', {
       limit, skip, ...this.sortBody(sort), deriveStatus: true,
+      ...(filters?.unclearDates ? { unclearDates: true } : {}),
       ...(Object.keys(predicate).length ? { filter: predicate } : {}),
       ...(filters?.tag ? { tag: filters.tag } : {}),
       ...(filters?.type ? { type: filters.type } : {}),
