@@ -31,17 +31,28 @@ export const q = (name: string): string => JSON.stringify(name);
 const HIGH_SURROGATE = 0xD800;
 const LOW_SURROGATE = 0xDC00;
 
-/** Order two texts by their code points (never UTF-16 units, where an astral character sorts before U+FF5E). */
+/** Up to how many units are compared one by one: two shorter pieces cost more to cut out than to go through. */
+const COMPARED_UNIT_BY_UNIT = 32;
+
+/**
+ * Order two texts by their code points (never UTF-16 units, where an astral character sorts before U+FF5E). Names and addresses are sorted by it, and an
+ * address may be long: where the two differ is found by comparing halves whole, not unit by unit.
+ */
 export function byCodePoint(a: string, b: string): number {
   const shared = Math.min(a.length, b.length);
-  for (let i = 0; i < shared; i++) {
-    if (a.charCodeAt(i) === b.charCodeAt(i)) continue;
-    // Two characters beyond U+FFFF can share their first unit: the code points then differ where that unit stands.
-    const before = i > 0 ? a.charCodeAt(i - 1) : 0;
-    const from = before >= HIGH_SURROGATE && before < LOW_SURROGATE ? i - 1 : i;
-    return a.codePointAt(from)! - b.codePointAt(from)! || a.codePointAt(i)! - b.codePointAt(i)!;
+  // Before `at` the two are the same, and unless they are the same up to `shared`, the first unit they differ in is before `until`.
+  let [at, until] = [0, shared];
+  while (until - at > COMPARED_UNIT_BY_UNIT) {
+    const middle = at + Math.floor((until - at) / 2);
+    if (a.slice(at, middle) === b.slice(at, middle)) at = middle;
+    else until = middle;
   }
-  return a.length - b.length;
+  while (at < until && a.charCodeAt(at) === b.charCodeAt(at)) at += 1;
+  if (at === shared) return a.length - b.length;
+  // Two characters beyond U+FFFF can share their first unit: the code points then differ where that unit stands.
+  const before = at > 0 ? a.charCodeAt(at - 1) : 0;
+  const from = before >= HIGH_SURROGATE && before < LOW_SURROGATE ? at - 1 : at;
+  return a.codePointAt(from)! - b.codePointAt(from)! || a.codePointAt(at)! - b.codePointAt(at)!;
 }
 
 /** The first `most` of `names` in code-point order, and how many names there are. Only what is shown is brought into order: a list can be as long as the schema. */
