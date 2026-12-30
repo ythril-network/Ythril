@@ -152,6 +152,7 @@ describe('an upload that a door drops', () => {
     const said = lines.filter((l) => l.includes(STEP) && l.includes(space));
     assert.equal(said.length, 1, `reported once: ${JSON.stringify(lines)}`);
     assert.match(said[0], /EACCES/, 'the line carries the reason');
+    assert.match(said[0], /retried once it is a day old/, 'the cleanup leaves a younger one alone, so the next cycle is not when it is tried');
     assert.equal(fs.existsSync(dir), true);
     await chunks.discardStagedChunks(space, 'plan.bin', 8);
     assert.equal(fs.existsSync(dir), false, 'control: a directory that can be removed goes');
