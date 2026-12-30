@@ -23,6 +23,9 @@
  *
  * No tombstone: nothing goes that is not still said here, and each member does it for itself. A redacted version is left alone, because a member
  * that still holds its full text would bring it back.
+ *
+ * For the time of one page both copies stand, so an entry that has as many open versions as it may have takes a copy that says what one of them says
+ * ({@link idsInStandardForm}, asked by the plan): refused, it would be reported as dropped although it is held.
  */
 import { col, asFilter } from '../db/mongo.js';
 import { spaceCollection } from '../db/space-collection.js';
@@ -32,18 +35,31 @@ import { forkIdFor, MAX_FORKS_PER_RECORD } from './upsert-plan.js';
 
 type Row = Record<string, unknown> & { _id: string; seq?: number; forkOf?: string; forkAt?: number };
 const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
+/** The most open versions an entry has for the time of one page: each it may have, and beside it the second copy of what it says. */
+const MOST_VERSIONS = MAX_FORKS_PER_RECORD + MAX_FORKS_PER_RECORD;
 
 /** What `row` says of the entry `parent` at version `at`: the id an open version has that says it with its dates in the standard form. */
 const saidOf = (parent: string, at: number, row: Row): string => forkIdFor(parent, at, authoredContentHash('chrono', turnDates(row).entry).text);
 
+/** The open versions of the entries `parents`, by id, each with the id it would have with its dates in the standard form. */
+async function openVersionsOf(spaceId: string, parents: readonly string[]): Promise<Array<{ id: string; says: string }>> {
+  if (parents.length === 0) return [];
+  const rows = await col<Row>(spaceCollection(spaceId, 'chrono'))
+    .find(asFilter<Row>({ forkOf: { $in: parents }, forkAt: { $type: 'number' }, contentRedacted: { $ne: true } }), { projection: READ })
+    .limit(parents.length * MOST_VERSIONS).toArray();
+  return rows.map(v => ({ id: v._id, says: saidOf(v.forkOf!, v.forkAt!, v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** The ids that the open versions of `parents` in a text from before 7.0 would have in the standard form. */
+export async function idsInStandardForm(spaceId: string, parents: readonly string[]): Promise<Set<string>> {
+  return new Set((await openVersionsOf(spaceId, parents)).filter(v => v.says !== v.id).map(v => v.says));
+}
+
 /** Remove what is said twice under the entries `parents`, by the rule above. */
 export async function dropRepeatedVersions(spaceId: string, parents: readonly string[]): Promise<void> {
-  if (parents.length === 0) return;
-  const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
-  const rows = await chrono.find(asFilter<Row>({ forkOf: { $in: parents }, forkAt: { $type: 'number' }, contentRedacted: { $ne: true } }), { projection: READ })
-    .limit(parents.length * MAX_FORKS_PER_RECORD).toArray();
-  const versions = rows.map(v => ({ id: v._id, says: saidOf(v.forkOf!, v.forkAt!, v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
+  const versions = await openVersionsOf(spaceId, parents);
   if (versions.every(v => v.says === v.id)) return;
+  const chrono = col<Row>(spaceCollection(spaceId, 'chrono'));
   const entries = await chrono.find(asFilter<Row>({ _id: { $in: parents } }), { projection: READ }).limit(parents.length).toArray();
   const byEntry = new Set(entries.flatMap(e => (e.seq === undefined ? [] : [saidOf(e._id, e.seq, e)])));
   const kept = new Set<string>();

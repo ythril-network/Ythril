@@ -18,6 +18,7 @@ import { convertedOp, foldConvertedOp, ERA_OF_PAIR } from '../converted-values.j
 import { owedUnitsOfConverge, namedByPatch } from '../unit-stamp-on-touch.js';
 import { classifyChronoUpsertAgainst, recordAfterPatch, SchemaViolationError, type UpdateValidation } from '../write-validation.js';
 import { mergeTags, mergeProperties } from '../merge-fields.js';
+import { turnWrittenDates } from '../stated-dates.js';
 import { type SimilarMatch } from '../recall.js';
 import type { DupeCheckOpts } from '../write-options.js';
 import type { ChronoEntry, ChronoType, ChronoStatus } from '../../config/types.js';
@@ -154,6 +155,7 @@ export async function planChrono(spaceId: string, input: ChronoInput, view: Read
       title: fields.title, type: fields.type, startsAt: fields.startsAt, status,
       ...folded.data, updatedAt: now, ...derived.set, ...stampSetOf(stamp), ...sourceAddressesOnConverge(trusted),
     };
+    turnWrittenDates($set);
     const $unset: Record<string, unknown> = { ...folded.unset, ...derived.unset, ...stampUnsetOf(stamp) };
     applyExpiryToUpdate(spaceId, ttlDays, existing._expireAt != null, $set, $unset,
       { collection: 'chrono', existing: existing as unknown as Record<string, unknown> });

@@ -125,7 +125,7 @@ const EXEMPT = {
   'server/src/sync/positions-owed.ts:carryRows': 'the first carry into position space (bundle-81): local-only position fields on rows already held, once per space; never a create or a converge',
   'server/src/sync/positions-owed.ts:repairRows': 'the repair after a 5.6 build (bundle-81): a fresh position and `writtenHere` on rows already held, under the landing hold; never a create or a converge',
   'server/src/sync/stored-dates.ts:turnRows': 'the pass over the stored dates (Q-631): the dates of entries already held in the standard form, each where it still reads as it was read; never a create or a converge',
-  'server/src/sync/stored-dates.ts:offerAgain': 'the same pass: a new position for an entry already held that has open versions; never a create or a converge',
+  'server/src/sync/offered-again.ts:offerAgain': 'a new position for a chrono entry already held that stays the entry when another copy is set aside (Q-631); never a create or a converge',
   'server/src/sync/repeated-versions.ts:dropRepeatedVersions': 'an open version of a chrono entry that says what stands beside it is removed (Q-631); a delete',
   'server/src/sync/positions-rollback.ts:rollBackPositions': 'the rollback tool (bundle-81): removes the 6.0 local fields from rows already held and raises the counter; runs with no instance up',
   // Q-624 slice I3: the fork module's writers, the decline mark and the rollback's fork steps. None creates or converges a record a caller wrote.

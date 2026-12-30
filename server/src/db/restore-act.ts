@@ -67,7 +67,7 @@ import type { SpaceActEntry, SpaceActKind, SpaceActSet } from '../config/types.j
 import { currentSeq } from '../util/seq.js';
 import { highestVersionBelowCap, raiseVersionTo } from '../util/version-stamp.js';
 import { owePositions, finishPositionsOf } from '../sync/positions-owed.js';
-import { readStoredDatesAnew } from '../sync/stored-dates.js';
+import { finishStoredDatesOf, forgetStoredDatesRead } from '../sync/stored-dates.js';
 import { logInternalAudit } from '../audit/audit.js';
 import { RESTORE_ABANDONED_OPERATION, RESTORE_COMPLETED_OPERATION } from '../audit/act-set-operations.js';
 import { log, peerText } from '../util/log.js';
@@ -351,6 +351,8 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   assertSpaceKeptItsId(ctx.entry);
   // The file deletions on record go with the rest, as in a wipe: a deletion judged before this and stored after it would stand beside a restored file.
   markFileTombstonesDropped(spaceId);
+  // The stored dates are read again from the first entry, whatever becomes of this restore (Q-631).
+  await forgetStoredDatesRead(spaceId);
   for (const name of new Set([...present, ...fromBackup.map(c => c.name)])) await db.collection(name).drop();
 
   // Every collection of the space again, empty, with every index - the unique ones included, so the load below meets them.
@@ -376,7 +378,7 @@ async function restoreSpace(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutco
   // to every sync door meanwhile.
   await owePositions(spaceId, 'carry');
   await finishPositionsOf(spaceId);
-  await readStoredDatesAnew(spaceId);
+  await finishStoredDatesOf(spaceId);
   // The files are now the backup's: files written since are gone unreported and files deleted since are back below a client's cursor. The change feed's
   // floor (outside every restored collection, so a purge's floor is kept) goes to the head: every cursor from before the restore re-lists.
   await raiseFileFeedFloorToHead(spaceId);

@@ -149,7 +149,7 @@ const KEEP = {
   ]),
   ...keep('writes landing positions, a decline mark or who delivered a row: local stamps, never body', [
     'sync/delivered-by-backfill.ts:stampCollection', 'sync/positions-owed.ts:carryRows', 'sync/positions-owed.ts:repairRows',
-    'sync/positions-rollback.ts:rollBackPositions', 'sync/resolved-elsewhere.ts:writeResolvedElsewhere', 'sync/stored-dates.ts:offerAgain',
+    'sync/positions-rollback.ts:rollBackPositions', 'sync/resolved-elsewhere.ts:writeResolvedElsewhere', 'sync/offered-again.ts:offerAgain',
   ]),
   ...keep('writes the triple index\'s own collections (statements and terms derived from records), passed in by the caller; it never writes a record row', [
     'rdf/triple-index/store.ts:applyRecordChanges', 'rdf/triple-index/terms.ts:termIds',

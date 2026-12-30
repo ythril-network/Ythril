@@ -77,7 +77,7 @@ const EXEMPT = {
   'server/src/sync/delivered-by-backfill.ts:stampCollection': 'the delivery stamp (local-only)',
   'server/src/sync/positions-owed.ts:carryRows': 'positions (local-only)',
   'server/src/sync/positions-owed.ts:repairRows': 'positions and the written-here bit (local-only)',
-  'server/src/sync/stored-dates.ts:offerAgain': 'positions (local-only)',
+  'server/src/sync/offered-again.ts:offerAgain': 'positions (local-only)',
   'server/src/sync/positions-rollback.ts:rollBackPositions': 'the rollback tool removes local fields; no instance is up',
   'server/src/sync/positions-rollback.ts:rollBackForks': 'the rollback tool discards forks 5.6 cannot read; no instance is up',
   'server/src/sync/resolved-elsewhere.ts:writeResolvedElsewhere': 'the decision mark on a fork row (local-only)',
