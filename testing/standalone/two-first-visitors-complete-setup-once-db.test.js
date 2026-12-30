@@ -11,10 +11,10 @@
  *
  * ## What the single-flight is for, and what this file can and cannot show
  *
- * The status check and the config write are one synchronous step today (`saveConfig` writes before it returns), so on the tree that has no
- * single-flight this file PASSES too: the file the first request wrote is what the second request's check finds. This is a pin, not a
- * red-then-green test, and it says so: the claim in `setup/routes.ts` guards the day a step that awaits is put between the check and the write
- * (the check now reads the boot's answer, `isFirstRun`, which flips only when setup says so), and this file is what notices.
+ * Between the status check and the config write stands a step that awaits: the question whether this database already holds an older first space.
+ * The check reads the boot's answer (`isFirstRun`), which flips only when the config is written. So two requests can both pass the check, and the
+ * claim in `setup/routes.ts` (`setupRunning`) is what lets one of them go on: with the claim taken out, both are answered `201`, each with an
+ * admin token, and this file is red.
  *
  * ## How it runs
  *
