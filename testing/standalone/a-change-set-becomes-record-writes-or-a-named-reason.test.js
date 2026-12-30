@@ -146,6 +146,14 @@ describe('a change set becomes record writes or a named reason', () => {
     assert.deepEqual(codes(out), ['field-not-removable']);
   });
 
+  it('a type that is removed and stated again stays, so its record is not deleted', () => {
+    const types = formOf('e2').filter(x => x.subject.value === at('entity', 'e2') && x.predicate.value === TYPE);
+    assert.equal(types.length, 2, 'the fixture states a class and the marker of its kind');
+    const out = ask(types, [stored('e2', TYPE, `${V}entity/person`)]);
+    assert.deepEqual(writes(out).filter(w => w.startsWith('delete')), []);
+    assert.deepEqual(codes(out), ['field-not-removable'], 'the marker alone is removed, which a record does not allow');
+  });
+
   it('removing a link statement takes that link out of the fact\'s set and keeps the others; a stated link is added', () => {
     const links = { f1: { entity: ['e1', 'e2'] } };
     const toE2 = { subject: iri(at('fact', 'f1')), predicate: iri(`${DCT}references`), object: iri(at('entity', 'e2')) };

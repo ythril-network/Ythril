@@ -157,12 +157,14 @@ describe('a record no door would create is refused by the dry plan', () => {
   it('every recurrence block the door\'s parser refuses is refused with its words, and every one it takes is taken', async () => {
     const candidates = [
       {}, { interval: 0 }, { freq: 'hourly' }, { freq: 'daily', interval: 0 }, { freq: 'daily', interval: 1.5 }, { freq: 'weekly', interval: '2' },
-      { freq: 'daily', until: 'not a date' }, { freq: 'daily', until: 5 }, 'weekly', ['daily'], { freq: ['daily'] },
+      { freq: 'daily', until: 'not a date' }, { freq: 'daily', until: '' }, { freq: 'daily', until: 5 }, 'weekly', ['daily'], { freq: ['daily'] },
       { freq: 'daily' }, { freq: 'weekly', interval: 2 }, { freq: 'monthly', interval: 3, until: '2027-01-01T00:00:00Z' }, { freq: 'yearly' },
     ];
     const refused = candidates.filter(c => !parseRecurrence(c).ok);
     const taken = candidates.filter(c => parseRecurrence(c).ok);
     assert.ok(refused.length >= 8 && taken.length >= 3, 'the door\'s parser must split the candidates, or the case checks nothing');
+    // Q-631: an import keeps an end that is not clear and names it; the doors refuse that text themselves. An empty text is an end for neither.
+    assert.deepEqual(refused.map(c => c.until).filter(until => typeof until === 'string'), [''], 'the ends as text that the parser refuses');
     for (const recurrence of refused) {
       const input = VALID.chrono();
       input.fields.recurrence = recurrence;

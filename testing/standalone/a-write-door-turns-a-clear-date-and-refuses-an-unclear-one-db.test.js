@@ -147,6 +147,14 @@ describe('every door that writes a chrono entry reads its dates alike', { skip }
       }
     });
 
+    it(`${at.name}: three dates turned in one write are all stored so, and the repeat keeps its other parts`, async () => {
+      const { refusal, row } = await send(at, { startsAt: '24.12.2026', endsAt: '25.12.2026', recurrence: { freq: 'monthly', interval: 3, until: '31.12.2027' } });
+      assert.equal(refusal, null);
+      const { startsAt, endsAt, recurrence } = row;
+      assert.deepEqual({ startsAt, endsAt, recurrence },
+        { startsAt: '2026-12-24', endsAt: '2026-12-25', recurrence: { freq: 'monthly', interval: 3, until: '2027-12-31' } });
+    });
+
     it(`${at.name}: an unclear date is refused with its field and what to send, and nothing is stored`, async () => {
       for (const [field, { state }] of Object.entries(DATES)) {
         for (const [sent, tells] of UNCLEAR) {

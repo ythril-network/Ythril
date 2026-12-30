@@ -38,6 +38,12 @@ describe('a reason that refuses an import is named before a recorded one', () =>
     assert.equal(builder.refused, true);
   });
 
+  it('a refusal past the bound takes the place of a recorded reason, never of a refusal, wherever that stands', () => {
+    const [first, second] = refusing(2);
+    tell([first, ...recorded(MAX), second]);
+    assert.deepEqual(named('refused'), ['refused 0', 'refused 1']);
+  });
+
   it('refusals past the bound displace no other refusal', () => {
     tell([...recorded(1), ...refusing(MAX + 5)]);
     assert.deepEqual(named('refused'), refusing(MAX).map(r => r.message));
