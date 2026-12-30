@@ -30,6 +30,7 @@ import { layWorkingList } from './lay-working-lists.js';
 import { isTripleIndexCollection } from '../rdf/triple-index/store.js';
 import { markTripleIndexStale } from '../rdf/triple-index/stale-mark.js';
 import { forgetHeld, readMetaForWrite } from './schema-stamp.js';
+import { forgetSentOf } from '../sync/sent-unconfirmed.js';
 import {
   runSpaceAct, registerSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActStands, SpaceActsClosedError,
   type SpaceActBodyContext, type SpaceActBodyOutcome,
@@ -62,6 +63,14 @@ function stepFailed(what: string, err: unknown, errors: string[]): void {
   const msg = `${what}: ${refusalText(err)}`;
   log.warn(peerText(msg));
   errors.push(msg);
+}
+
+/**
+ * Forget what this process knows of the records under either id, once they moved: which schema snapshots are held (asked of the store again) and which
+ * files were sent without an answer (a space that is made under an id later holds other files).
+ */
+function forgetWhatIsKnownOf(oldId: string, newId: string): void {
+  for (const id of [oldId, newId]) { forgetHeld(id); forgetSentOf(id); }
 }
 
 /**
@@ -257,9 +266,7 @@ export async function moveSpaceData(
   if (rewrite && rewrite.repaired > 0) log.debug(`Rewrote spaceId on ${rewrite.repaired} document(s) for renamed space ${peerText(newId)}`);
   for (const f of rewrite?.failures ?? []) stepFailed(`Could not rewrite spaceId field for renamed space ${newId} (${f.what})`, f.err, errors);
 
-  // The schema snapshots moved with the collections: what is known held under either id is asked of the store again.
-  forgetHeld(oldId);
-  forgetHeld(newId);
+  forgetWhatIsKnownOf(oldId, newId);
 
   // 1b''. A reindex run names its space in `members`, which a resumed run walks: left at the old id it would walk
   // a space that no longer exists and never end. The collection moved with the rest; this is its contents.
@@ -762,9 +769,7 @@ async function refusedRenameEnd(
     try { reloadConfig(); } catch (err) { log.warn(`Could not read config.json again after the commit of the rename of '${peerText(oldId)}' to '${peerText(newId)}' was refused: ${peerText(err)}`); }
   }
   const left = await ledger.moveBack();
-  // The schema snapshots moved with the collections: what is known held under either id is asked of the store again.
-  forgetHeld(oldId);
-  forgetHeld(newId);
+  forgetWhatIsKnownOf(oldId, newId);
   // The act ends only when the data is whole AND the marker is gone: a marker that stands closes the space to writes and is rolled forward by the
   // next space operation, so an act that ended over it would leave the space closed with nothing owed, and the answer would say "not renamed".
   const markerCleared = left.length === 0 && (clearRenameMarker(oldId, newId) || await endedAsGivenAway(oldId, newId, false));

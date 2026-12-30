@@ -25,7 +25,7 @@ import { openPullDoor, PEER } from './_pull-door.mjs';
 
 const skip = (await mongoSkipReason()) || privateAddressSkipReason();
 
-const S = 'sentonce', GOES = 'goesaway';
+const S = 'sentonce', GOES = 'goesaway', FROM = 'renamedfrom', TO = 'renamedto';
 const AGREED = 'the version both hold';
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -70,7 +70,7 @@ describe('a version that was sent and not confirmed is known again', { skip }, (
   }
 
   before(async () => {
-    door = await openPullDoor({ suite: S, spaces: [S], extraSpaces: [GOES], files: true, direction: 'both', meta: { [S]: { suppressEmbeddings: true } } });
+    door = await openPullDoor({ suite: S, spaces: [S], extraSpaces: [GOES, FROM], files: true, direction: 'both', meta: { [S]: { suppressEmbeddings: true } } });
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => { await door.reset({ direction: 'both' }); });
@@ -213,6 +213,14 @@ describe('a version that was sent and not confirmed is known again', { skip }, (
       assert.deepEqual([memory.sentTo(PEER, S, 'a.txt'), memory.sentAnythingTo(PEER, S)], [[], false]);
       memory.noteSent(PEER, S, 'a.txt', 'a later one');
       assert.deepEqual(memory.sentTo(PEER, S, 'a.txt'), ['a later one'], 'what is sent after the wipe is not remembered');
+    });
+
+    it('nothing is left under either id of a space that was renamed: the next space with the old one holds other files', async () => {
+      remembers();
+      const { renameSpace } = await import('../../server/dist/spaces/rename.js');
+      for (const id of [FROM, TO]) memory.noteSent(PEER, id, 'a.txt', 'hash');
+      await renameSpace(FROM, TO);
+      assert.deepEqual([FROM, TO].map(id => memory.sentTo(PEER, id, 'a.txt')), [[], []]);
     });
 
     it('nothing of a deleted space is left for one that is made under its id later', async () => {
