@@ -11,9 +11,9 @@
  * - A pass that ended half-way, with the server, goes on behind the last entry it read. One that has ended reads nothing again at the next start.
  * - A change that lands between the pass's read of an entry and its write stays, whatever it changed, and the date it left alone is turned all the
  *   same.
- * - The mark of how far the pass came belongs to the space: it follows a rename, and a restore of an older backup starts the pass anew, also one that
- *   was abandoned half-way or was made while the server was back on 6.x. A space made while the server runs holds no older entry, so it waits for no
- *   pass.
+ * - The mark of how far the pass came belongs to the entries of the space: it follows a rename, and a restore of an older backup starts the pass
+ *   anew, also one that was abandoned half-way, that loaded entries without a position, or that was made while the server was back on 6.x. A space
+ *   made while the server runs holds no older entry, so it waits for no pass.
  * - The pass tells nobody: an entry keeps its version, its time of change and its position, and an open version keeps its text.
  *
  * ## Why a relay
@@ -34,7 +34,7 @@ import { mongoSkipReason, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harn
 import { build, openPushDoor } from './_push-door.mjs';
 import { startDelayedWriteRelay } from './_delayed-write-relay.mjs';
 import { settleWithin } from './_write-faults.mjs';
-import { assertRestoreCovers, callDataDoor, restoreAsActs, restoreModules, servingOnly, settleRestoreActs, takeBackup } from './_restore-act.mjs';
+import { assertRestoreCovers, callDataDoor, restoreAsActs, restoreModules, servingOnly, settleRestoreActs, startRestoreActs, takeBackup } from './_restore-act.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -89,18 +89,19 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     await positions.owePositions(space, 'carry');
     assert.equal((await positions.finishPositionsOf(space)).finished, true);
   }
-  /** A restore by a server of 6.x: the entries of its backup under the positions they had, the counter document as it was, the positions carried anew. */
-  async function restoredBy6(space) {
-    await door.coll(space, 'chrono').deleteMany({});
-    await storeAsOf6(space);
-    await carryPositions(space);
-  }
   /** Read `space` to its end, write entries in it and read those: its mark then stands above every position that an entry of 6.x had. */
   async function readAndWrittenSince(space) {
     start();
     assert.equal((await pass(space)).finished, true);
     for (const id of TURNED) await chrono.updateChrono(space, id, { title: 'written since' });
     assert.equal((await pass(space)).finished, true);
+  }
+  /** A pass over `LONG` that has read its entries and whose first write is held back: the hold, and the pass under way. */
+  async function passHeldAtItsWrite() {
+    const held = relay.hold(c => WRITES.has(Object.keys(c)[0]) && Object.values(c)[0] === `${LONG}_chrono`);
+    const running = pass(LONG);
+    await Promise.race([held.first, running.then(() => { throw new Error('the pass ended without a write to hold'); })]);
+    return { held, running };
   }
   /** What a member's page of one new entry is answered in `space`, and whether the entry is there afterwards. */
   async function pageTo(space, id) {
@@ -172,26 +173,30 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
       assert.deepEqual(await pass(LONG), { finished: true, changed: TURNED.length });
     });
 
-    it('releases no space whose entries were restored while it read them', async () => {
-      const held = relay.hold(c => WRITES.has(Object.keys(c)[0]) && Object.values(c)[0] === `${LONG}_chrono`);
-      const running = pass(LONG);
-      await Promise.race([held.first, running.then(() => { throw new Error('the pass ended without a write to hold'); })]);
-      await restoredBy6(LONG);
-      held.disarm();
-      held.releaseAll();
-      await running;
-      assert.deepEqual(await pageTo(LONG, 'page'), { code: 503, stored: false });
-      assert.equal((await pass(LONG)).finished, true);
+    it('is waited for by a restore that begins meanwhile, and what the restore loaded is read from its beginning', async () => {
+      const backup = await takeBackup(SUITE, 'q631-meanwhile-backup');
+      await door.coll(LONG, 'chrono').insertOne(build.chrono(LONG, 'since the backup', 20, { pos: 20, posAtSeq: 20 }));
+      const modules = await restoreModules();
+      await servingOnly(modules.loader, [LONG], async (leaveOut) => {
+        const { held, running } = await passHeldAtItsWrite();
+        await restoreAsActs(modules, { backupId: backup.id, leaveOut });
+        const restoring = settleRestoreActs(modules.runner, modules.loader);
+        await settleWithin(restoring, BESIDE_MS);
+        assert.ok((await rowsOf(LONG))['since the backup'], 'the restore took the entries away while they were being read');
+        held.disarm();
+        held.releaseAll();
+        await running;
+        for (const r of await restoring) assert.equal(r.ok, true, `a restore act did not complete: ${JSON.stringify(r)}`);
+      });
       assert.deepEqual(await datesOf(LONG), datesAs(KEPT));
+      assert.deepEqual(await pageTo(LONG, 'page'), { code: 200, stored: true });
     });
   });
 
   it('a change that lands between the read and the write of the pass stays, and the date it left alone is turned', async () => {
     await seed(LONG);
     start();
-    const held = relay.hold(c => WRITES.has(Object.keys(c)[0]) && Object.values(c)[0] === `${LONG}_chrono`);
-    const running = pass(LONG);
-    await Promise.race([held.first, running.then(() => { throw new Error('the pass ended without a write to hold'); })]);
+    const { held, running } = await passHeldAtItsWrite();
 
     const redated = TURNED.filter((_, i) => i % 2 === 0), renamed = TURNED.filter((_, i) => i % 2 === 1);
     assert.ok(redated.length > 0 && renamed.length > 0);
@@ -250,37 +255,59 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
   });
 
-  it('a restore that stops behind the entries it loaded holds the space, and once it is abandoned the job reads them', async () => {
-    await seed(SHORT);
-    // Two edges of one relation, which the index of a restored space refuses: the entries are loaded by then, because their collection comes first.
-    await door.coll(SHORT, 'edges').dropIndexes();
-    await door.coll(SHORT, 'edges').insertMany(['one', 'two'].map((id, i) => build.edge(SHORT, id, i + 1, { from: 'x', to: 'y' })));
-    const backup = await takeBackup(SUITE, 'q631-half-backup');
-    await readAndWrittenSince(SHORT);
-
-    const modules = await restoreModules();
-    await servingOnly(modules.loader, [SHORT], async (leaveOut) => {
-      await restoreAsActs(modules, { backupId: backup.id, leaveOut });
-      const results = await settleRestoreActs(modules.runner, modules.loader);
-      assert.deepEqual(results.map(r => r.ok), [false], `the restore was to stop at the edges: ${JSON.stringify(results)}`);
-      await dates.runStoredDatesTick();
-      assert.deepEqual(await datesOf(SHORT), datesAs(SENT), 'while the restore stands its entries are left as they are: it can load them again');
-      const abandoned = await callDataDoor(modules.dataRouter, 'post', '/restore/abandon');
-      assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
-    });
-    assert.deepEqual(await pageTo(SHORT, 'early'), { code: 503, stored: false }, 'no entry was read yet');
+  /** The jobs of a minute: the positions a space owes, and then the dates of the spaces that owe none. */
+  async function tick() {
+    await positions.runPositionsOwedTick();
     await dates.runStoredDatesTick();
-    assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
-    assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
-  });
+  }
 
-  it('a backup of 6.x restored while the server was back on 6.x is read, although the space was read to its end before', async () => {
-    await seed(SHORT);
-    await carryPositions(SHORT);
-    await readAndWrittenSince(SHORT);
-    await restoredBy6(SHORT);
-    start();
-    assert.equal((await pass(SHORT)).finished, true);
-    assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
-  });
+  // Nobody is sent an entry without a position, and the pass does not find one either.
+  const BACKUPS = { 'under their positions': false, 'without a position, as before 6.0': true };
+  for (const [what, unpositioned] of Object.entries(BACKUPS)) {
+    it(`a restore that stops behind the entries it loaded ${what} holds the space, and once it is abandoned the jobs read them`, async () => {
+      await seed(SHORT);
+      if (unpositioned) await door.coll(SHORT, 'chrono').updateMany({}, { $unset: { pos: '', posAtSeq: '' } });
+      // Two edges of one relation, which the index of a restored space refuses: the entries are loaded by then, because their collection comes first.
+      await door.coll(SHORT, 'edges').dropIndexes();
+      await door.coll(SHORT, 'edges').insertMany(['one', 'two'].map((id, i) => build.edge(SHORT, id, i + 1, { from: 'x', to: 'y' })));
+      const backup = await takeBackup(SUITE, `q631-half-backup-${unpositioned}`);
+      await carryPositions(SHORT);
+      await readAndWrittenSince(SHORT);
+
+      const modules = await restoreModules();
+      await servingOnly(modules.loader, [SHORT], async (leaveOut) => {
+        await restoreAsActs(modules, { backupId: backup.id, leaveOut });
+        // Not waited for until the runner is idle: a restore whose backup is refused stands until somebody abandons it.
+        const results = await Promise.all(startRestoreActs(modules.runner, modules.loader));
+        assert.deepEqual(results.map(r => r.ok), [false], `the restore was to stop at the edges: ${JSON.stringify(results)}`);
+        const loaded = await rowsOf(SHORT);
+        assert.deepEqual(await datesOf(SHORT), datesAs(SENT));
+        await tick();
+        assert.deepEqual(await rowsOf(SHORT), loaded, 'while the restore stands its entries are left as they are: it can load them again');
+        const abandoned = await callDataDoor(modules.dataRouter, 'post', '/restore/abandon');
+        assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
+      });
+      assert.deepEqual(await pageTo(SHORT, 'early'), { code: 503, stored: false }, 'no entry was read yet');
+      await tick();
+      const rows = await rowsOf(SHORT);
+      assert.deepEqual(NAMES.filter(id => typeof rows[id]?.pos !== 'number'), [], 'entries without a position');
+      assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
+      assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
+    });
+  }
+
+  for (const [what, ended] of Object.entries({ 'to its end': true, 'and abandoned half-way': false })) {
+    it(`a backup of 6.x restored ${what} while the server was back on 6.x is read, although the space was read to its end before`, async () => {
+      await seed(SHORT);
+      await carryPositions(SHORT);
+      await readAndWrittenSince(SHORT);
+      // What a release before 7.0 does to the space: its collection anew, the entries under the positions they had, and at the end the positions carried.
+      await door.coll(SHORT, 'chrono').drop();
+      await storeAsOf6(SHORT);
+      if (ended) await carryPositions(SHORT);
+      start();
+      assert.equal((await pass(SHORT)).finished, true);
+      assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
+    });
+  }
 });

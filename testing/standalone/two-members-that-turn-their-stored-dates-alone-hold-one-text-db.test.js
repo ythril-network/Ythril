@@ -47,6 +47,7 @@ const skip = await mongoSkipReason();
 // This process only derives ids of open versions, but the server's modules read CONFIG_PATH when they are imported.
 process.env.CONFIG_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'q631-dates-parent-')), 'config.json');
 const { FORK_KINDS, forkIdOfBody, initForkFixtures } = await import('./_fork-kinds.mjs');
+const { MAX_FORKS_PER_RECORD } = await import('../../server/dist/sync/upsert-plan.js');
 
 const SPACE = 'q631dates';
 const IDS = { a: memberIdOf('q631dates_a'), b: memberIdOf('q631dates_b') };
@@ -92,6 +93,8 @@ const FIRST = ENTRIES[0];
 const SECOND_CONTENT = { startsAt: '25 Dec 2026', author: { instanceId: IDS[other(FIRST.author)], instanceLabel: other(FIRST.author).toUpperCase() } };
 /** How both contents of the first entry read after the pass. */
 const FIRST_CONTENTS = ['2026-12-24', '2026-12-25'];
+/** The day of the open versions that only fill the places. */
+const ANOTHER_DAY = '2026-12-31';
 
 /** The state of the network on the day of the upgrade: what each member stores, and how many contents its first entry has. */
 const STARTS = {
@@ -119,6 +122,14 @@ const STARTS = {
     return { a: [mine, versionOf(mine, theirs), ...rest], b: [theirs, ...rest], contents: FIRST_CONTENTS };
   },
 };
+// The same two where the entry has as many open versions as it may have, so that a second text of one content finds no place of its own.
+for (const start of ['one member holds both versions, the other has its own alone', 'one member holds both versions of the contents exchanged, the other has its own alone']) {
+  STARTS[`${start}, beside the most open versions`] = () => {
+    const { a, b, contents } = STARTS[start]();
+    const beside = Array.from({ length: MAX_FORKS_PER_RECORD - 1 }, (_, i) => versionOf(rowOf(FIRST), rowOf(FIRST, { startsAt: ANOTHER_DAY, title: `title of ${i}` })));
+    return { a: [...a, ...beside], b: [...b, ...beside], contents: [...contents, ...beside.map(() => ANOTHER_DAY)] };
+  };
+}
 
 /** How often each kind of step is drawn. */
 const MIXES = {
@@ -181,6 +192,8 @@ async function play(start, steps, count) {
   for (const name of NAMES) await store(name, at[name]);
 
   const goOn = async (name, rows) => {
+    // As the server does: a space whose pass has ended is not held any more, and nothing reads it again.
+    if (read[name]) return;
     const { finished } = await inst[name].call('readDates', { rows });
     if (!finished) count('passesCut');
     read[name] = finished;
@@ -310,7 +323,7 @@ describe('two members that turn their stored dates by themselves hold one text',
 
   it('the schedules held pages back, let pages through, cut passes short, and edited, restored and moved back', () => {
     const schedules = Object.keys(STARTS).length * Object.keys(MIXES).length * SEEDS;
-    // Three exchanges both ways end every schedule, so pages taken are counted beyond those six. Three of the five starts have an entry on its way.
+    // Three exchanges both ways end every schedule, so pages taken are counted beyond those six. Five of the seven starts have an entry on its way.
     const floors = { carried: schedules * 7, brought: schedules * 3 / 5, held: schedules / 4, passesCut: schedules, edited: schedules / 2, restored: schedules / 6, back: schedules / 6 };
     for (const [what, floor] of Object.entries(floors)) assert.ok(seen[what] >= floor, `${what}: ${seen[what]} in ${schedules} schedules, expected at least ${floor}`);
   });
