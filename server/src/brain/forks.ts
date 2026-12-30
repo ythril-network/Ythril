@@ -61,6 +61,7 @@ import { instanceLabelOf } from '../sync/instance-label.js';
 import { withEndpointNames } from './edge-endpoint-names.js';
 import { getConfig } from '../config/loader.js';
 import { TOMBSTONE_TYPE_OF, type TombstoneType } from '../config/types-knowledge.js';
+import type { EdgeDoc } from '../config/types.js';
 import { MAX_SYNC_SEQ } from '../util/seq-ceiling.js';
 import { edgeIdentityAdmitsForks } from '../spaces/edge-identity-index.js';
 import { ForkRowReadOnly, ForkCapRefusal, EdgeIdentityBuilding } from '../util/errors.js';
@@ -230,7 +231,7 @@ export async function settleRemovedForks(spaceId: string, kind: ForkKind, ids: r
 export interface ForkRepoint {
   readonly oldSubject: string;
   readonly newSubject: string;
-  readonly patch?: (fork: Readonly<Record<string, unknown>>) => Readonly<Record<string, unknown>>;
+  readonly patch?: (fork: Readonly<EdgeDoc>) => import('./fork-keep.js').EdgeIdentityPatch;
 }
 
 /**
@@ -273,7 +274,7 @@ export async function remintForks(
   const coll = col<Record<string, unknown> & { _id: string }>(spaceCollection(spaceId, family));
   const byOld = new Map(moving.map(r => [r.oldSubject, r]));
   const forks = (await coll.find(asFilter<{ _id: string }>({ forkOf: { $in: [...byOld.keys()] } }), { session }).toArray() as Array<Record<string, unknown> & { _id: string; forkOf: string; seq?: number }>)
-    .map(row => { const rp = byOld.get(row.forkOf)!; return { row, newSubject: rp.newSubject, patch: rp.patch?.(row) ?? {} }; })
+    .map(row => { const rp = byOld.get(row.forkOf)!; return { row, newSubject: rp.newSubject, patch: rp.patch?.(row as unknown as EdgeDoc) ?? {} }; })
     .filter(f => f.row.forkOf !== f.newSubject || Object.keys(f.patch).length > 0);
   if (forks.length === 0) return out;
   if (kind === 'edge' && !(await edgeIdentityAdmitsForks(spaceId))) throw new EdgeIdentityBuilding(spaceId);

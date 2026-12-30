@@ -145,6 +145,9 @@ export const PROPERTYLESS_WRITES = {
   'server/src/brain/edge-rekey.ts:rekeyEdges':
     'moves a stored edge to the id its endpoints derive: the document is carried across, so no caller-chosen property is written; the doors that '
     + 'change an edge\'s label or endpoints validate it themselves before they reach this',
+  'server/src/brain/forks.ts:remintForks':
+    'stores a fork again under the id its subject\'s new id derives: the stored row is carried across, and what a caller may change in it is typed '
+    + 'as an edge\'s identity fields (`EdgeIdentityPatch`, which refuses `properties`), so no caller-chosen property is written',
   'server/src/rdf/triple-index/store.ts:applyRecordChanges':
     'the triple index (Q-764) states records already stored as statements, counts and record rows, in the collections the caller names '
     + '(the live ones, or a rebuild\'s own before its swap): it derives an index, and stores no record and no property',

@@ -37,7 +37,7 @@ import { resolveEdgeEndsForWrite, guardsIn } from './write-plan/plan-edge.js';
 import { isOpenEnded, periodOf, type EdgePeriod } from './edge-validity.js';
 import { labelReadingsFor } from '../spaces/schema-closure-memo.js';
 import { WRITE_GUARD_FIELDS, UNSET_GUARD, type EdgeGuards } from '../sync/local-only-fields.js';
-import type { BrainCollection } from '../config/types.js';
+import type { BrainCollection, EdgeDoc } from '../config/types.js';
 
 /** A stored row of any forking family, as the keep reads and returns it. */
 type StoredRow = Record<string, unknown>;
@@ -48,6 +48,13 @@ type StoredRow = Record<string, unknown>;
  * (or collide with the edge already at the other start); a fork that differs there is refused (`delete it instead`) like one naming other ends.
  */
 export const EDGE_IDENTITY_FIELDS = Object.freeze(['from', 'to', 'fromKind', 'toKind', 'label', 'validFrom'] as const);
+
+/**
+ * What a re-mint may change in the body of an edge's fork: its identity, never a property (`properties` is refused by name). A function that answers
+ * one states this as its return type: left to be inferred, several answers are merged and the compiler no longer sees a property in one of them.
+ * The rule on properties writers (`PROPERTYLESS_WRITES`) rests on this type for `remintForks`.
+ */
+export type EdgeIdentityPatch = Readonly<Partial<Pick<EdgeDoc, (typeof EDGE_IDENTITY_FIELDS)[number]>>> & { readonly properties?: never };
 
 /**
  * What the keep's `$set`/`$unset` leave of `parent`, judged as the family's own update judges its patch, with the pair the keep-writer read
