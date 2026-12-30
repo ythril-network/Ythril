@@ -14,6 +14,9 @@
  * An unclear date is kept as it was sent and refuses nothing: the person who settles the version did not write that date, and the entry is marked
  * afterwards like any other with an unclear one.
  *
+ * What was settled is told by what a version says, too: an open version of the same content in another text goes with the one that is settled, and an
+ * entry that another member wrote when it kept a version is shown as that version, whose text the entry no longer has.
+ *
  * Both of Review's transports are asked, for each of the three dates of an entry.
  *
  * Run: a Mongo the harness accepts (see `_mongo-harness.mjs`), then
@@ -24,7 +27,7 @@ import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
-import { initForkFixtures, reviewDoors, seedFork } from './_fork-kinds.mjs';
+import { forkIdOfRow, initForkFixtures, reviewDoors, rowsOf, seedFork } from './_fork-kinds.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -38,6 +41,8 @@ const CASES = {
   endsAt: { record: [{ endsAt: '24.12.2026' }, { endsAt: '2026-12-24' }], version: [{ endsAt: '31 grudnia 2026' }, { endsAt: '2026-12-31' }] },
   until: { record: [repeatedUntil('24.12.2026'), repeatedUntil('2026-12-24')], version: [repeatedUntil('Dec 31, 2026'), repeatedUntil('2026-12-31')] },
   unclear: { record: [{ startsAt: '24.12.2026' }, { startsAt: '2026-12-24' }], version: [{ startsAt: '03/04/2026' }, { startsAt: '03/04/2026' }] },
+  both: { record: [{ startsAt: '24.12.2026' }, { startsAt: '2026-12-24' }],
+    version: [{ startsAt: '03/04/2026', endsAt: '31.12.2026' }, { startsAt: '03/04/2026', endsAt: '2026-12-31' }] },
 };
 const SENT = 0, KEPT = 1;
 const datesOf = ({ startsAt, endsAt, recurrence }) => ({ startsAt, endsAt, recurrence });
@@ -76,13 +81,21 @@ describe('an open version of a chrono entry and the standard form of its dates',
     }
   });
 
+  /** The record `id` on 24 December and an open version of it for each of `dates`; the versions. */
+  async function seeded(id, ...dates) {
+    await rows().insertOne(build.chrono(SPACE, id, SEQ, { startsAt: '2026-12-24', pos: SEQ, posAtSeq: SEQ }));
+    const open = [];
+    for (const text of dates) open.push(await seedFork(door, SPACE, 'chrono', id, SEQ, text));
+    return open;
+  }
+
   for (const transport of ['REST', 'MCP']) {
     it(`${transport}: a kept version gives its record the standard form, a kept record stays in it`, async () => {
       for (const [name, { record, version }] of Object.entries(CASES)) {
         // One of the two answers per entry: the unclear one is the case of a kept version as well.
         for (const [keep, says] of [['fork', version], ['parent', record]]) {
           const id = `${name}-${keep}`;
-          await rows().insertOne(build.chrono(SPACE, id, SEQ, { ...record[KEPT], pos: SEQ, posAtSeq: SEQ }));
+          await rows().insertOne(build.chrono(SPACE, id, SEQ, { ...record[SENT], pos: SEQ, posAtSeq: SEQ }));
           const open = await seedFork(door, SPACE, 'chrono', id, SEQ, version[SENT]);
           const settled = await review.resolve[transport]('chrono', open._id, keep);
           assert.equal(settled.ok, true, `${id}: ${settled.sentence}`);
@@ -92,10 +105,31 @@ describe('an open version of a chrono entry and the standard form of its dates',
       }
     });
 
+    for (const keep of ['fork', 'parent']) {
+      it(`${transport}: an open version of the same content in another text goes with the one that is settled (${keep})`, async () => {
+        const [settled, same, other] = await seeded('repeated', { startsAt: '31 Dec 2026' }, { startsAt: '31.12.2026' }, { startsAt: '30.12.2026' });
+        const { ok, sentence, body } = await review.resolve[transport]('chrono', settled._id, keep);
+        assert.equal(ok, true, sentence);
+        assert.deepEqual(body.siblingsRemoved, [same._id]);
+        assert.deepEqual((await rows().find({ forkOf: 'repeated' }).toArray()).map(r => r._id), [other._id]);
+      });
+    }
+
+    it(`${transport}: the list says which side another member kept, by what the versions say`, async () => {
+      const kept = { 'this version': '2026-12-31', original: '2026-12-24' };
+      for (const [side, startsAt] of Object.entries(kept)) {
+        const [open] = await seeded(side, { startsAt: '31 Dec 2026' });
+        await rows().updateOne({ _id: open._id }, { $set: { _resolvedElsewhere: [{ by: 'member-a', at: '2026-12-01T00:00:00.000Z', seq: SEQ + 1, proven: true }] } });
+        await rows().updateOne({ _id: side }, { $set: { startsAt, seq: SEQ + 1, author: { instanceId: 'member-a', instanceLabel: 'A' } } });
+        const listed = rowsOf((await review.list[transport]({ kind: 'chrono' })).body).find(row => forkIdOfRow(row) === open._id);
+        assert.deepEqual(listed?.resolvedElsewhere?.map(mark => mark.kept), [side]);
+      }
+    });
+
     it(`${transport}: a version whose record is gone becomes a record in the standard form`, async () => {
       for (const [name, { version }] of Object.entries(CASES)) {
         await rows().deleteOne({ _id: name });
-        const settled = await review.resolve[transport]('chrono', versions[name]._id, 'fork');
+        const settled = await review.resolve[transport]('chrono', versions[name]._id, 'fork', { ifMatchParentSeq: 0 });
         assert.equal(settled.ok, true, `${name}: ${settled.sentence}`);
         const kept = await rows().findOne({ _id: versions[name]._id });
         assert.equal(kept?.forkOf, undefined, `${name}: it is still an open version`);
