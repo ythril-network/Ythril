@@ -60,13 +60,16 @@ describe('the receiver separates a drop from an already-current skip', () => {
   it('counts them apart', () => {
     assert.match(receiver, /forkDepthRefused: count\('facts', 'forkRefused'\)/,
       'the lossy outcome needs its own counter, or it is invisible inside `skipped`');
-    // The sibling cap is `MAX_FORKS_PER_RECORD` since bundle-81 slice I4 (one constant Review's list reports); the depth cap keeps `MAX_FORK_DEPTH`.
-    assert.match(planner, /MAX_FORK_DEPTH \|\| siblingsOf\(doc\._id\) >= MAX_FORKS_PER_RECORD\) \{\s*plan\.verdicts\[i\] = 'forkRefused'/,
-      'and the fork-cap path must answer its own verdict');
+    // Both caps are asked in one place (`forkFits`: the depth, and the room beside the record), and a row that is a fork itself asks for the room alone.
+    assert.match(planner, /const hasRoom = [^;]*< MAX_FORKS_PER_RECORD/, 'the sibling cap is gone from `hasRoom` — re-point this gate');
+    assert.match(planner, /const forkFits = [^;]*< MAX_FORK_DEPTH && hasRoom\(/, 'the depth cap is gone from `forkFits` — re-point this gate');
+    for (const asked of ['forkFits', 'hasRoom']) {
+      assert.match(planner, new RegExp(`!${asked}\\([^{]*\\) \\{\\s*plan\\.verdicts\\[i\\] = 'forkRefused'`), `and the path of \`${asked}\` must answer its own verdict`);
+    }
   });
 
   it('no longer counts a dropped record as `skipped`', () => {
-    assert.doesNotMatch(planner, /MAX_FORK(?:S_PER_RECORD|_DEPTH)\) \{\s*plan\.verdicts\[i\] = 'skipped'/,
+    assert.doesNotMatch(planner, /!(?:forkFits|hasRoom)\([^{]*\) \{\s*plan\.verdicts\[i\] = 'skipped'/,
       'a fork-depth refusal must never be counted as an already-current skip');
   });
 

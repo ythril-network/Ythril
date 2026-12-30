@@ -12,8 +12,8 @@
  * - A change that lands between the pass's read of an entry and its write stays, whatever it changed, and the date it left alone is turned all the
  *   same.
  * - The mark of how far the pass came belongs to the entries of the space: it follows a rename, and a restore of an older backup starts the pass
- *   anew, also one that was abandoned half-way, that loaded entries without a position, or that was made while the server was back on 6.x. A space
- *   made while the server runs holds no older entry, so it waits for no pass.
+ *   anew, also one that was abandoned half-way, that loaded entries without a position, that overtook the pass over the positions, or that was made
+ *   while the server was back on 6.x. A space made while the server runs holds no older entry, so it waits for no pass.
  * - The pass tells nobody: an entry keeps its version, its time of change and its position, and an open version keeps its text.
  *
  * ## Why a relay
@@ -261,38 +261,75 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     await dates.runStoredDatesTick();
   }
 
+  const withoutPositions = (space, part) => door.coll(space, part).updateMany({}, { $unset: { pos: '', posAtSeq: '' } });
+  /** A backup of `SHORT` whose restore stops behind the entries: two edges of one relation, which the index of a restored space refuses, come after them. */
+  async function backupThatStops(id) {
+    await door.coll(SHORT, 'edges').dropIndexes();
+    await door.coll(SHORT, 'edges').insertMany(['one', 'two'].map((edge, i) => build.edge(SHORT, edge, i + 1, { from: 'x', to: 'y' })));
+    return takeBackup(SUITE, id);
+  }
+  /** Restore `backup` over `SHORT` until it stops, run `standing` while the act still stands, and abandon it. */
+  async function restoreStopsAndIsAbandoned(backup, standing) {
+    const modules = await restoreModules();
+    await servingOnly(modules.loader, [SHORT], async (leaveOut) => {
+      await restoreAsActs(modules, { backupId: backup.id, leaveOut });
+      // Not waited for until the runner is idle: a restore whose backup is refused stands until somebody abandons it.
+      const results = await Promise.all(startRestoreActs(modules.runner, modules.loader));
+      assert.deepEqual(results.map(r => r.ok), [false], `the restore was to stop at the edges: ${JSON.stringify(results)}`);
+      assert.deepEqual(await datesOf(SHORT), datesAs(SENT));
+      await standing();
+      const abandoned = await callDataDoor(modules.dataRouter, 'post', '/restore/abandon');
+      assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
+    });
+  }
+  /** The jobs read every entry of `SHORT`, which takes no page before. */
+  async function jobsReadThem() {
+    assert.deepEqual(await pageTo(SHORT, 'early'), { code: 503, stored: false }, 'no entry was read yet');
+    await tick();
+    const rows = await rowsOf(SHORT);
+    assert.deepEqual(NAMES.filter(id => typeof rows[id]?.pos !== 'number'), [], 'entries without a position');
+    assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
+    assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
+  }
+
   // Nobody is sent an entry without a position, and the pass does not find one either.
   const BACKUPS = { 'under their positions': false, 'without a position, as before 6.0': true };
   for (const [what, unpositioned] of Object.entries(BACKUPS)) {
     it(`a restore that stops behind the entries it loaded ${what} holds the space, and once it is abandoned the jobs read them`, async () => {
       await seed(SHORT);
-      if (unpositioned) await door.coll(SHORT, 'chrono').updateMany({}, { $unset: { pos: '', posAtSeq: '' } });
-      // Two edges of one relation, which the index of a restored space refuses: the entries are loaded by then, because their collection comes first.
-      await door.coll(SHORT, 'edges').dropIndexes();
-      await door.coll(SHORT, 'edges').insertMany(['one', 'two'].map((id, i) => build.edge(SHORT, id, i + 1, { from: 'x', to: 'y' })));
-      const backup = await takeBackup(SUITE, `q631-half-backup-${unpositioned}`);
+      if (unpositioned) await withoutPositions(SHORT, 'chrono');
+      const backup = await backupThatStops(`q631-half-backup-${unpositioned}`);
       await carryPositions(SHORT);
       await readAndWrittenSince(SHORT);
-
-      const modules = await restoreModules();
-      await servingOnly(modules.loader, [SHORT], async (leaveOut) => {
-        await restoreAsActs(modules, { backupId: backup.id, leaveOut });
-        // Not waited for until the runner is idle: a restore whose backup is refused stands until somebody abandons it.
-        const results = await Promise.all(startRestoreActs(modules.runner, modules.loader));
-        assert.deepEqual(results.map(r => r.ok), [false], `the restore was to stop at the edges: ${JSON.stringify(results)}`);
+      await restoreStopsAndIsAbandoned(backup, async () => {
         const loaded = await rowsOf(SHORT);
-        assert.deepEqual(await datesOf(SHORT), datesAs(SENT));
         await tick();
         assert.deepEqual(await rowsOf(SHORT), loaded, 'while the restore stands its entries are left as they are: it can load them again');
-        const abandoned = await callDataDoor(modules.dataRouter, 'post', '/restore/abandon');
-        assert.equal(abandoned.status, 200, JSON.stringify(abandoned.body));
       });
-      assert.deepEqual(await pageTo(SHORT, 'early'), { code: 503, stored: false }, 'no entry was read yet');
-      await tick();
-      const rows = await rowsOf(SHORT);
-      assert.deepEqual(NAMES.filter(id => typeof rows[id]?.pos !== 'number'), [], 'entries without a position');
-      assert.deepEqual(await datesOf(SHORT), datesAs(KEPT));
-      assert.deepEqual(await pageTo(SHORT, 'page'), { code: 200, stored: true });
+      await jobsReadThem();
+    });
+  }
+
+  // The pass over the positions has done the entries and stands at the deletions behind them when the restore puts other entries there.
+  for (const [what, whileItStands] of Object.entries({ 'while the restore stands': true, 'once it was abandoned': false })) {
+    it(`a pass over the positions that a restore overtakes does not call the space ready when it ends ${what}`, async () => {
+      await seed(SHORT);
+      await door.coll(SHORT, 'tombstones').insertOne(build.tombstone(SHORT, 'gone', 'entity', NAMES.length));
+      await withoutPositions(SHORT, 'chrono');
+      const backup = await backupThatStops(`q631-overtaken-backup-${whileItStands}`);
+      await positions.owePositions(SHORT, 'carry');
+      start();
+      const held = relay.hold(c => c.update === `${SHORT}_tombstones`);
+      const running = positions.finishPositionsOf(SHORT);
+      await Promise.race([held.first, running.then(() => { throw new Error('the pass ended without a write to hold'); })]);
+      const passEnds = async () => {
+        held.disarm();
+        held.releaseAll();
+        assert.equal((await running).finished, false, 'the space is called ready with entries that have no position');
+      };
+      await restoreStopsAndIsAbandoned(backup, async () => { if (whileItStands) await passEnds(); });
+      if (!whileItStands) await passEnds();
+      await jobsReadThem();
     });
   }
 
