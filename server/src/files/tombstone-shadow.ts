@@ -173,6 +173,10 @@ export const STORED_ROW_PROJECTION = { seq: 1, createdAt: 1, sha256: 1, deletedA
  * Anything missing or equal is no proof. A deletion that DOES name a version is never asked this: its version answers ({@link isNewerVersionByTheIssuer}).
  * With `softDeleteFileMeta` on, a file created again keeps the first `createdAt`, and an older file moved to the path keeps its own, so there is no
  * proof and the deletion counts.
+ *
+ * A deletion that a release before 6.5.16 stored is dated by its position, which can lie ahead of the clock. Until the clock has passed that date, a file
+ * created again counts as the old one. The date stays as it was stored: where the clock is the one that is wrong, a lowered date would lie before the
+ * creation of the file that the deletion erased, and a member would keep that file.
  */
 export function createdAgainSince(t: Pick<HeldFileTombstone, 'issuer' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined): boolean {
   if (row === undefined || row.deletedAt !== undefined || t.rowSeq !== undefined) return false;
