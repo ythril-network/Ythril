@@ -34,8 +34,8 @@
  * the network's `type`, a braintree `myParentInstanceId`, the peer's `direction` and member fields, and a second CLUB
  * network carrying the same spaces through a `LATERAL` member (`lateral`) — and `configure` rewrites any of them on the
  * live config for the next case, because the process has ONE door (its config, Mongo layer and engine are singletons) and
- * `reset` puts the opening topology back. With `files: true` the fake peer also serves the REAL file-tombstone and
- * manifest handlers over its own storage and disk, and canned plain-file routes.
+ * `reset` puts the opening topology back. With `files: true` the fake peer also serves the REAL file-tombstone,
+ * manifest and one-file-record handlers over its own storage and disk, and canned plain-file routes.
  *
  * ## What it does not do
  *
@@ -102,8 +102,8 @@ const SERVING_TOKEN = Object.freeze({
  * @param {object} [o.memberExtra]  further fields on the fake peer's member record (`parentInstanceId`, …)
  * @param {boolean|string[]} [o.lateral]  also carry the same spaces (or these local ids) through a CLUB network whose one
  *   member is `LATERAL`: a space reached by a non-directional network as well. Toggled later by `configure`
- * @param {boolean} [o.files]  serve the file routes on the fake peer too — the REAL `GET`/`POST /api/sync/file-tombstones`
- *   and `GET /api/sync/manifest` handlers over the peer's own storage and disk, and the plain file routes
+ * @param {boolean} [o.files]  serve the file routes on the fake peer too — the REAL `GET`/`POST /api/sync/file-tombstones`,
+ *   `GET /api/sync/manifest` and `GET /api/sync/filemeta/:id` handlers over the peer's own storage and disk, and the plain file routes
  *   (`GET`/`POST /api/files/:space`) as canned answers. Off by default: the existing callers never meet them
  *
  * ONE DOOR PER PROCESS (the config, the Mongo layer and the engine are module singletons). A case that needs another
@@ -215,8 +215,19 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
     /** Every `GET /manifest` the receiver sent, and `(req, res) => …` to answer it INSTEAD of the real handler. */
     manifestRequests: [],
     manifest: null,
-    /** Every `GET /api/files/:space?path=` the receiver sent (the byte download), by `{ space, path }`. */
+    /**
+     * Every `GET /api/sync/filemeta/:id` the receiver sent (the record of ONE file), by `{ id }` and its query, and
+     * `(req, res) => void | Promise<void>` to answer it INSTEAD of the real handler over the peer's own storage.
+     */
+    recordRequests: [],
+    record: null,
+    /**
+     * Every `GET /api/files/:space?path=` the receiver sent (the byte download), by `{ space, path }`. Answered with the bytes on the
+     * peer's disk, unless `fileDownload` — `(info, res) => boolean | Promise<boolean>` — answers it and says so; a case that only wants
+     * to do something WHILE the file is on its way does it there and answers `false`.
+     */
     fileDownloads: [],
+    fileDownload: null,
     /**
      * Every `POST /api/files/:space?path=` the receiver sent (the byte push): `{ space, path, sha256, size }`. Answered
      * `201 { path, sha256 }` as the real door does, unless `fileUpload` — `(info, res) => boolean` — answers it and returns true.
@@ -307,10 +318,17 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
       if (state.manifest) { await Promise.resolve(state.manifest(req, res)).catch(failed(res)); return; }
       await serveReal(req, res, 'get', '/manifest', SERVING_TOKEN).catch(failed(res));
     });
+    app.get('/api/sync/filemeta/:id', async (req, res) => {
+      state.recordRequests.push({ id: req.params.id, ...req.query });
+      if (state.record) { await Promise.resolve(state.record(req, res)).catch(failed(res)); return; }
+      await serveReal(req, res, 'get', '/filemeta/:id', SERVING_TOKEN).catch(failed(res));
+    });
     // The plain file routes: the bytes under the peer's disk, canned (what the byte door does is the door's own question).
-    app.get('/api/files/:space', (req, res) => {
+    app.get('/api/files/:space', async (req, res) => {
       const rel = String(req.query.path ?? '');
-      state.fileDownloads.push({ space: req.params.space, path: rel });
+      const info = { space: req.params.space, path: rel };
+      state.fileDownloads.push(info);
+      if (await state.fileDownload?.(info, res)) return;
       const abs = path.join(peerFilesRoot(req.params.space.replace(/^peer-/, '')), rel);
       if (!fs.existsSync(abs)) { res.status(404).json({ error: 'not on the fake peer' }); return; }
       res.type('application/octet-stream').send(fs.readFileSync(abs));
@@ -529,7 +547,7 @@ export async function openPullDoor({ suite, spaces, spaceMap, extraSpaces = [], 
       tamper: null, requests: [], answers: [], received: [], pushedRecords: [], records: {}, failFamily: null, network: null, meta: null, metaRequests: [],
       family: null, merkle: null, batchUpsert: null, failBatchAt: [], batchRequests: [], tombstoneStatus: null, familyRequests: [],
       fileTombstoneRequests: [], fileTombstonesReceived: [], fileTombstonePosts: [], fileTombstoneGet: null, fileTombstonePost: null,
-      manifestRequests: [], manifest: null, fileDownloads: [], fileUploads: [], fileUpload: null,
+      manifestRequests: [], manifest: null, recordRequests: [], record: null, fileDownloads: [], fileDownload: null, fileUploads: [], fileUpload: null,
     });
   }
 
