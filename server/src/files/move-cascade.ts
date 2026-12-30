@@ -288,6 +288,7 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
     // The bytes have moved, so what the path IS is read where they went.
     const kind = await kindAt(spaceId, dst);
     let sidecarFailed = false;
+    let refusedByAct: unknown;
     const unplaced: Array<{ from: string; to: string }> = [];
     for (const sidecar of await movedSidecars(spaceId, src, dst, kind)) {
       if (!(await bytesPresentAt(spaceId, sidecar.from))) continue;
@@ -296,6 +297,7 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
         // touch, and no retry will ever find it gone. Any other failure of a sidecar keeps the move owed.
         if (err instanceof DestinationExists) { unplaced.push(sidecar); return; }
         sidecarFailed = true;
+        if (isActRefusal(err)) refusedByAct = err;
         log.warn(`move sidecar error for ${peerText(spaceId)}, ${peerText(sidecar.from)} → ${peerText(sidecar.to)}: ${peerText(why(err))}`);
       });
     }
@@ -311,7 +313,7 @@ async function completeMove(spaceId: string, src: string, dst: string, held: rea
     // Every byte this move will carry has moved, or failed to: the tombstones it left pending are settled from the disk. A sidecar that
     // could not move is still here, so its tombstone is dropped rather than published.
     await settleBegunMove(spaceId, src, dst);
-    if (sidecarFailed) throw new Error('a sidecar of the moved path could not be moved, so its records stay with its bytes');
+    if (sidecarFailed) throw refusedByAct ?? new Error('a sidecar of the moved path could not be moved, so its records stay with its bytes');
 
     const plan: MovePlan = { ...await planMove(spaceId, src, dst, kind, 'after-the-bytes'), unplacedSidecars: unplaced.map(s => s.from) };
     const refused = plan.refusedAtDestination[0];

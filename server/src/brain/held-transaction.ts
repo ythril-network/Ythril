@@ -24,7 +24,8 @@
  *  - **So does the seal** of a transaction the store stopped answering (`SEAL_MS`): it comes before the read-back, and at
  *    worst adds two seals and a kill to that exit while every reader waits.
  *
- * Nothing that is not the driver is awaited inside: every await holds every reader of the space.
+ * Every await inside holds every reader of the space, so what is not the driver is awaited there only where the transaction needs the answer as it is
+ * now, and only with a bound: the look at the old path of a move (`files/move-edges.ts`).
  *
  * ## A lock met at the bound is the bound's own answer (bundle-81, decision 66)
  *

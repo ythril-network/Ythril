@@ -465,7 +465,7 @@ export const move_fileTool: ToolHandler = {
     + 'missing.\n'
     + 'This tool moves WITHIN one space; it cannot move a file between spaces — read it and write it instead.\n\n'
     + 'RESPONSE: one line confirming the move.'
-    + '\n\nWHEN IT FAILS the result carries a `code` in `structuredContent`: `path_blocked` (`409`) for a destination the tree refuses, `destination_exists` (`409`), `move_still_owed` (`503`, retry) or `file_system_fault` (`500`, `retryable: false`) when the server\'s own storage refused the act.',
+    + '\n\nWHEN IT FAILS the result carries a `code` in `structuredContent`: `path_blocked` (`409`) for a destination the tree refuses, `destination_exists` (`409`), `move_still_owed` (`503`, retry), the `409` of a wipe, rename or restore of the space (such as `space_being_wiped`), which can also stop a move half-way, or `file_system_fault` (`500`, `retryable: false`) when the server\'s own storage refused the act.',
   mutating: true,
   spaceRequired: true,
   inputSchema: (s: ToolSchemas) => ({
