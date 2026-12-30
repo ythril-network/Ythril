@@ -42,7 +42,7 @@ import { fileTombstoneFloorForSpace } from '../sync/file-tombstone-ack.js';
 import type { FileTombstoneFloor } from '../sync/file-tombstone-ack.js';
 import type { TombstoneDoc } from '../config/types.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { positionLegacyFileTombstones, pruneFileTombstonesUpTo } from '../files/tombstones.js';
+import { lowerDatesAheadOfTheClock, positionLegacyFileTombstones, pruneFileTombstonesUpTo } from '../files/tombstones.js';
 
 /** Housekeeping, not correctness — a tombstone kept six hours too long costs nothing. */
 const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;   // 6h
@@ -122,6 +122,8 @@ export async function pruneAllTombstones(): Promise<TombstonePruneResult> {
             }
             // One without a place is sent to nobody, so the member that holds the floor might wait for exactly this one. A prune places them itself.
             await positionLegacyFileTombstones(s.id);
+            // Nor does a member that holds the floor keep a stored deletion dated ahead of the clock.
+            await lowerDatesAheadOfTheClock(s.id);
           }
         },
       },

@@ -243,6 +243,33 @@ export async function positionLegacyFileTombstones(spaceId: string): Promise<num
   }
 }
 
+/**
+ * Date this instance's own published deletions no later than its clock: a date that lies ahead is lowered to now. Counts them.
+ *
+ * A release before 7.0.0 stored the place of a deletion as its date, and a place can lie ahead. Compared with that date, a file made again at the path looks
+ * older than its deletion ({@link createdAgainSince}), and every member that is sent the deletion removes it. Now is not before the time the deletion was
+ * made, so the file it erased stays the older one. A passed-on deletion keeps the time its issuer gave: that is another clock.
+ *
+ * Asked by the place, which has the index and is not below the date, and below the cap as every comparison of a place is: a deletion whose write is still
+ * open is dated by the next prune. One read of the index when there is nothing to do, so the start runs it for every space, and so does every prune: a
+ * restore can bring such rows back.
+ */
+export async function lowerDatesAheadOfTheClock(spaceId: string): Promise<number> {
+  // Housekeeping: a space an act owns is passed over (the act clears its tombstones or the space), never a failure.
+  try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (isActRefusal(err)) return 0; throw err; }
+  const own = [{ origin: 'own' as const }, { origin: { $exists: false }, storedVia: { $exists: false } }];
+  const aheadOf = (now: string) => asFilter<StoredFileTombstone>({ ...PUBLISHED, positionAt: { $gt: now }, deletedAt: { $gt: now }, $or: own });
+  // Looked for first, so a space without such a row does not wait for the clock. One that cannot be read is the walk's to judge.
+  if (await tombstonesOf(spaceId).findOne(aheadOf(new Date().toISOString()), { projection: { _id: 1 } }) === null) return 0;
+  // The cap before the time: a deletion made in between lies above the cap, so none is dated before it was made.
+  const cap = await settledPositionCap(spaceId);
+  const now = new Date().toISOString();
+  const res = await tombstonesOf(spaceId).updateMany(
+    asFilter<StoredFileTombstone>({ $and: [aheadOf(now), { positionAt: { $lt: cap } }] }),
+    asUpdate<StoredFileTombstone>({ $set: { deletedAt: now } }));
+  return res.modifiedCount;
+}
+
 // ── A position is never handed out while an earlier one is uncommitted (Q-346) ─────────────────────────────────────
 
 /*
@@ -1059,6 +1086,7 @@ export async function pruneFileTombstonesUpTo(spaceId: string, upTo: string): Pr
   // Before the placing, which stamps at or above it.
   const cap = await settledPositionCap(spaceId);
   await positionLegacyFileTombstones(spaceId);
+  await lowerDatesAheadOfTheClock(spaceId);
   let removed = 0;
   let after: IsoPosition = pruneResume.get(spaceId) ?? ISO_READ_START;
   for (let pages = 0; pages < PRUNE_PAGES_PER_PASS; pages++) {
