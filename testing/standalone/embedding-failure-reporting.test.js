@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { INSTANCES, post, get, delWithBody, readCollection, waitFor } from '../sync/helpers.js';
+import { readySpace } from '../_shared/ready-space.mjs';
 import { holdsWithin, waitForReading } from '../_shared/wait-for.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -114,6 +115,7 @@ describe('B3: embedding failure is reported, not silently completed', () => {
     originalEmbedding = readConfig().embedding; // may be undefined (local pipeline)
     const created = await post(INSTANCES.a, token, '/api/spaces', { id: SPACE_ID, label: 'B3 Embed Fail' });
     assert.ok([201, 409].includes(created.status), `create space: ${JSON.stringify(created.body)}`);
+    await readySpace(readConfig, SPACE_ID);
   });
 
   after(async () => {

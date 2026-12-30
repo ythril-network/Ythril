@@ -28,7 +28,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { INSTANCES, post, patch, get, delWithBody } from '../sync/helpers.js';
-import { waitFor, holdsWithin } from '../_shared/wait-for.mjs';
+import { readySpace } from '../_shared/ready-space.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANDIDATE_CONFIGS = [
@@ -60,6 +61,21 @@ function writeConfig(cfg) {
     return;
   }
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf8');
+}
+
+/**
+ * Wait until the running server answers `label` for a space. A timeout says when the server answered last and what stands on disk: an edit that
+ * was lost, one that was never reloaded and a server that did not answer look the same otherwise.
+ */
+async function servedWithLabel(spaceId, label) {
+  let last = 'no answer';
+  await waitFor(async () => {
+    const answer = await get(INSTANCES.a, token, '/api/spaces');
+    const served = answer.body?.spaces?.find(s => s.id === spaceId)?.label;
+    last = `${answer.status} with the label '${served}' at ${new Date().toISOString()}`;
+    return served === label;
+  }, 40_000, 100, () => `last answer: ${last}; on disk: '${readConfig().spaces.find(s => s.id === spaceId)?.label}'; now ${new Date().toISOString()}`,
+  { what: `the config watcher to load the label '${label}' into the running server` });
 }
 
 describe('config.json write safety', () => {
@@ -94,6 +110,7 @@ describe('config.json write safety', () => {
     const editedR = await post(INSTANCES.a, token, '/api/spaces', { id: edited, label: 'Before' });
     assert.equal(editedR.status, 201, JSON.stringify(editedR.body));
     createdSpaceIds.push(edited);
+    for (const id of [victim, edited]) await readySpace(readConfig, id);
 
     const cfg = readConfig();
     cfg.spaces.find(s => s.id === edited).label = 'Edited By Hand';
@@ -102,8 +119,7 @@ describe('config.json write safety', () => {
     // in-memory config, so the API listing shows the hand edit once the server has it.
     // Without this the request below would race the watcher and the test would be
     // asserting the old behaviour half the time.
-    await waitFor(async () => (await get(INSTANCES.a, token, '/api/spaces')).body?.spaces?.find(s => s.id === edited)?.label === 'Edited By Hand',
-      40_000, 100, undefined, { what: 'the config watcher to load the hand-edited label into the running server' });
+    await servedWithLabel(edited, 'Edited By Hand');
 
     // Now make the server persist config from its own copy, via an unrelated change.
     // No `confirm` — the rename route never accepted one, and since `RenameSpaceBody` became `.strict()` a
@@ -139,14 +155,12 @@ describe('config.json write safety', () => {
     // So: wait for space S to be ready (its write has landed), edit S on disk, THEN create space T, whose readiness
     // write is the background write under test and is guaranteed to come after the edit. Both S's edit and S's own
     // status must survive T's write.
-    const waitReady = (spaceId) => holdsWithin(() => readConfig().spaces.find(s => s.id === spaceId)?.indexStatus === 'ready',
-      60_000, 100, { what: `space '${spaceId}' to reach indexStatus=ready in config.json` });
     const s = `cfgsafe-ready-${RUN_ID}`;
     const t = `cfgsafe-later-${RUN_ID}`;
     const createS = await post(INSTANCES.a, token, '/api/spaces', { id: s, label: 'Readiness Race' });
     assert.equal(createS.status, 201, JSON.stringify(createS.body));
     createdSpaceIds.push(s);
-    assert.ok(await waitReady(s), `space '${s}' never reached indexStatus=ready`);
+    await readySpace(readConfig, s);
 
     const cfg = readConfig();
     cfg.spaces.find(sp => sp.id === s).label = 'Relabelled Before A Later Write';
@@ -154,13 +168,12 @@ describe('config.json write safety', () => {
     // The same window the first case waits out: the bind mount propagates and the config watcher's 2 s stat poll
     // reloads the edit. A server write inside that window is the documented gap the watcher narrows, not this
     // case's subject, which is the readiness write holding a stale snapshot.
-    await waitFor(async () => (await get(INSTANCES.a, token, '/api/spaces')).body?.spaces?.find(sp => sp.id === s)?.label === 'Relabelled Before A Later Write',
-      40_000, 100, undefined, { what: 'the config watcher to load the relabelled space into the running server' });
+    await servedWithLabel(s, 'Relabelled Before A Later Write');
 
     const createT = await post(INSTANCES.a, token, '/api/spaces', { id: t, label: 'Later Space' });
     assert.equal(createT.status, 201, JSON.stringify(createT.body));
     createdSpaceIds.push(t);
-    assert.ok(await waitReady(t), `space '${t}' never reached indexStatus=ready`);
+    await readySpace(readConfig, t);
 
     const after = readConfig().spaces.find(sp => sp.id === s);
     assert.equal(after?.label, 'Relabelled Before A Later Write',

@@ -27,6 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'url';
 import { INSTANCES, post, get, delWithBody, waitFor, readCollection } from '../sync/helpers.js';
+import { readySpace } from '../_shared/ready-space.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CANDIDATE_CONFIGS = [
@@ -120,6 +121,7 @@ describe('Space op crash recovery (A5)', () => {
 
     const createR = await post(INSTANCES.a, token, '/api/spaces', { id: oldId, label: 'Recovery Rename' });
     assert.equal(createR.status, 201, JSON.stringify(createR.body));
+    await readySpace(readConfig, oldId);
 
     // Seed one of EVERY collection — a rename reconcile that only moves the
     // memories collection (and drops entities/edges/chrono) would otherwise pass
@@ -193,6 +195,7 @@ describe('Space op crash recovery (A5)', () => {
 
     const createR = await post(INSTANCES.a, token, '/api/spaces', { id: spaceId, label: 'Recovery Delete' });
     assert.equal(createR.status, 201, JSON.stringify(createR.body));
+    await readySpace(readConfig, spaceId);
     const memR = await post(INSTANCES.a, token, `/api/brain/spaces/${spaceId}/facts`, {
       fact: 'about to be deleted', tags: ['a5-recovery'],
     });
