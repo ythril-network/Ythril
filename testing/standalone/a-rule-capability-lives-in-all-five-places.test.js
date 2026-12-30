@@ -172,6 +172,18 @@ describe('the two pages an integrator and an operator would open', () => {
     assert.match(text, /\b50 rules\b|\b50 per\b|\bat most 50\b|\bup to 50\b/i, '06a-schema-api.md does not state the count limit (50 per type and per space)');
   });
 
+  it('both pages and the MCP description state how many rules a schema holds and how large the patterns of a rule may be', () => {
+    const PLACES = {
+      '06a-schema-api.md': doc('docs/integration-guide/06a-schema-api.md'),
+      '04-settings.md': doc('docs/userguide/04-settings.md'),
+      'schema_update': String(propsOf('schema_update')['rules']?.description ?? ''),
+    };
+    for (const [place, text] of Object.entries(PLACES)) {
+      assert.match(text, /10,000 rules|all types together up to 10,000/, `${place} does not state how many rules the types of a schema hold together`);
+      assert.match(text, /patterns a rule (?:passes to|gives) `matches\(\)` (?:have )?at most 10,000 parts/, `${place} does not state how large the patterns of a rule may be`);
+    }
+  });
+
   it('16-mcp.md documents `schema_validate`', () => {
     assert.match(doc('docs/integration-guide/16-mcp.md'), /schema_validate/, 'the MCP page does not list the live-check tool');
   });

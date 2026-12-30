@@ -9,7 +9,9 @@
  * ## What holds
  *
  * - One more property costs the same few steps for a type with rules, however many rules it has.
- * - What a verdict and a compiled rule are kept under does not grow with the properties, neither the first time nor when it is used again.
+ * - What a verdict and a compiled rule are kept under does not grow with the properties, neither the first time nor when it is used again, and not with the
+ *   length of an allowed value either.
+ * - A pattern is built once while its rule is judged and once for a record, and not at all where its size is refused.
  *
  * The work is counted (`_counted-work.mjs`) and so are the characters of the keys; no clock is read, and every schema here is small.
  *
@@ -17,6 +19,7 @@
  */
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { RE2JS } from '@bufbuild/re2';
 import { countedImport, workOf } from './_counted-work.mjs';
 
 /** The most steps that one more property may cost: room to read its definition, none to name it again for each rule. */
@@ -86,6 +89,63 @@ describe('the verdict on a rule', () => {
   it('is kept under a text that does not grow with the properties', () => {
     const kept = (n) => keyText(() => assert.deepEqual(schema.typeRuleIssues('entity', type(n, `kept ${n}`)), []), OF_A_VERDICT);
     asShort('a verdict', kept(FEW), kept(MANY));
+  });
+
+  it('is kept under a short text, however long an allowed value of a property is', () => {
+    const kept = (n) => keyText(() => {
+      const propertySchemas = { one: { type: 'string', enum: ['v'.repeat(n), 'w'.repeat(n)] } };
+      assert.deepEqual(schema.typeRuleIssues('entity', { propertySchemas, rules: { r: { rule: `self.properties.one != 'value ${n}'`, message: 'm' } } }), []);
+    }, OF_A_VERDICT);
+    const [short, long, longer] = [100, 1_000, 3_000].map(kept);
+    assert.ok(short > 0, 'nothing was kept, so the keys changed their form and this case looks at nothing');
+    assert.ok(longer <= long * ROOM, `${long} characters of keys for a value of 1,000 characters, ${longer} for one of 3,000`);
+  });
+
+  it('is kept nowhere for a text over the length of a rule', () => {
+    const tooLong = { propertySchemas: {}, rules: { r: { rule: `self.title == '${'t'.repeat(1_500)}'`, message: 'm' } } };
+    let issues;
+    const kept = keyText(() => { issues = schema.typeRuleIssues('entity', tooLong); }, key => key.includes('t'.repeat(1_000)));
+    assert.equal(kept, 0, `${kept} characters of keys for a text of 1,500 characters`);
+    assert.match(issues.map(i => i.message).join('\n'), /longer than the 1000 characters/);
+  });
+});
+
+describe('a pattern', () => {
+  /** How often the regex engine builds a pattern while `run` runs. */
+  function builds(run) {
+    const real = RE2JS.compile;
+    let built = 0;
+    RE2JS.compile = function (...args) { built++; return real.apply(this, args); };
+    try { run(); } finally { RE2JS.compile = real; }
+    return built;
+  }
+  const typeWith = (rule) => ({ propertySchemas: properties(5), rules: { r: { rule, message: 'm' } } });
+
+  it('is built once while its rule is judged, however often the rule uses it, and not again for a verdict that is kept', () => {
+    const five = Array.from({ length: 5 }, (_, i) => `(has(self.properties.p${i}) && self.properties.p${i}.matches('^a{8}$'))`).join(' || ');
+    assert.deepEqual([1, 2].map(() => builds(() => assert.deepEqual(schema.typeRuleIssues('entity', typeWith(five)), []))), [1, 0]);
+    const ofASpace = { r: { rule: `self.tags.all(t, t.matches('^b{8}$'))`, message: 'm' } };
+    assert.equal(builds(() => assert.deepEqual(schema.spaceRuleIssues(ofASpace), [])), 1, 'a rule of a space, judged for every kind');
+  });
+
+  it('is built once for a record, however many tags the record has', () => {
+    const compiled = internal.compileRule('entity', 'type', new Set(), `self.tags.all(t, t.matches('^c{8}$'))`);
+    for (const tags of [1, 40]) {
+      const self = { title: 'x', type: 't', description: '', tags: Array.from({ length: tags }, () => 'cccccccc'), properties: {} };
+      assert.equal(builds(() => assert.equal(compiled.run({ self }), true)), 1, `${tags} tags`);
+    }
+  });
+
+  it('is not built where its rule is over the size, nor where the types together are over theirs', () => {
+    const judged = (rule, left) => {
+      let issues;
+      const built = builds(() => { issues = schema.typeRuleIssues('entity', typeWith(rule), undefined, left); });
+      return { built, refusals: issues.length };
+    };
+    const rule = `self.title.matches('^d{20}$')`;
+    assert.deepEqual(internal.underSmallerRuleLimits({ rulePatternParts: 20 }, () => judged(rule)), { built: 0, refusals: 1 });
+    assert.deepEqual(judged(rule, { parts: 3 }), { built: 0, refusals: 1 });
+    assert.deepEqual(judged(rule, { parts: -1 }), { built: 0, refusals: 0 }, 'a type after the one that said it');
   });
 });
 

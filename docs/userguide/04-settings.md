@@ -146,7 +146,7 @@ member. Your own definitions are not changed. It needs the Networks right at wri
     `self.properties.age >= 0` or `size(self.title) > 3`. **A rule that reads a property the record does not have does not
     apply to that record**, and dates are compared as ISO text (the box's *Field reference and examples* says the same). A
     write that breaks a rule is refused in `strict` and warned about in `warn`, with your message; a type may carry up to 50
-    rules, a rule is at most 1000 characters and a message 300. **A rule the instance could not apply is refused when you
+    rules and all types together up to 10,000, a rule is at most 1000 characters and a message 300, and the patterns a rule gives `matches()` have at most 10,000 parts, every count written out (`[a-z]{3}` is three parts), and those of all types together at most 2,000,000. A change to one type is saved with all of them here, so a schema that an earlier version stored over a limit has to come under it with that save. **A rule the instance could not apply is refused when you
     save**, the footer names it, and the tab opens that type and row and puts the cursor in it. A type linked to the library
     shows the library entry's rules read-only (*From the library entry; unlink the type to edit them*), and a token without
     the Schema right at **admin** sees every rule read-only with the reason (*Changing rules needs schema admin rights on

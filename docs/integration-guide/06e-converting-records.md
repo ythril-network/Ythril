@@ -75,7 +75,7 @@ How the steps apply to one record, in a fixed order whatever the order of the li
 
 A rename moves the companions of a marked property with its value (`weight@unit` to `mass@unit`, `label@de` to `name@de`). A record that holds both the old and the new name of a rename, or a companion of the new name already, is not convertible (`both_set`). A condition is a [rule](06a-schema-api.md#rules) expression that must answer true or false, judged by the same engine and priced against the same budget as a type's rules, and it reads `self.properties.<name>` as a rule does.
 
-The bounds are each refused, never cut, and the refusal names the one that was passed: the steps in one `convertRecords` (as many as a space may have rules), the entries in one `values`, the `cases` in one split, the length of a type name and the length of a `when` (a rule's length).
+The bounds are each refused, never cut, and the refusal names the one that was passed: the steps in one `convertRecords` (as many as a space may have rules), the entries in one `values`, the `cases` in one split, the length of a type name, the length of a `when` (a rule's length), and the size of the patterns that conditions pass to `matches()`: those of one condition may be as large as those of one [rule](06a-schema-api.md#rules), and those of all conditions together as large as those of the rules of all types.
 
 ### How a step is checked
 

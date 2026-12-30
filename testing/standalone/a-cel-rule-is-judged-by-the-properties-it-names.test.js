@@ -30,6 +30,8 @@ describe('the verdict on a rule', () => {
     ['the first allowed value', 'self.properties.flag', { flag: { enum: [true, false] } }, { flag: { enum: ['yes', false] } }, /answers a string/],
     ['the last allowed value', 'self.properties.flag', { flag: { enum: [true, false] } }, { flag: { enum: [true, 'no'] } }, /answers a string/],
     ['a long allowed value', 'self.properties.flag', { flag: { enum: [true, false] } }, { flag: { enum: [LONG, false] } }, /answers a string/],
+    ['the last character of a long allowed value', 'self.properties.flag.endsWith("b") ? "text" : true',
+      { flag: { enum: [`${'v'.repeat(999)}a`] } }, { flag: { enum: [`${'v'.repeat(999)}b`] } }, /answers a string/],
     ['an allowed value beside a long one', 'self.properties.long == "x" ? true : self.properties.flag',
       { long: { enum: [LONG] }, flag: { enum: [true, false] } }, { long: { enum: [LONG] }, flag: { enum: ['yes', false] } }, /answers a string/],
     ['whether the property is declared', 'self.properties.flag == true', { flag: { type: 'boolean' } }, {}, /reads self\.properties\.flag, which this type does not declare/],
