@@ -22,9 +22,11 @@
  *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page. One more stays where
  *   that copy is overtaken by a newer entry before it becomes the entry, and none beyond that one.
  * - Nor does one go that another page is setting its entry aside for: the pages of a space that set aside, swap and remove versions take turns, and each
- *   plans only when it has its turn. What somebody settled, deleted, redacted or opened while a page waited is what it finds. A page waits only for a part
- *   of its time: then it has written nothing and is answered with an error its sender repeats. A page that is sent again after a later failure removes
- *   what the first one left open twice, where a copy of it is set aside or a newer entry overtook one.
+ *   plans only when it has its turn. What somebody settled, deleted, redacted or opened while a page waited is what it finds, and so are the types of the
+ *   space and whether it can take a page at all. A page that only fills in what the entry here lacks takes its turn as well: the entry it fills can be
+ *   replaced by another page. A page waits only for a part of its time: then it has written nothing and is answered with an error its sender repeats, and
+ *   in a cycle of this instance it is not taken for a database that is down. A page that is sent again after a later failure removes what the first one
+ *   left open twice, where a copy of it is set aside or a newer entry overtook one.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -270,8 +272,13 @@ describe('a chrono entry that arrives', { skip }, () => {
     });
   }
 
-  /** Send `docs` while another page has the turn, and run `meanwhile` in that turn once the page of `docs` has read which versions of its entries are open. */
-  async function whileAnotherHasTheTurn(docs, meanwhile) {
+  const send = (...docs) => door.push('/batch-upsert', { chrono: docs }, { spaceId: S });
+
+  /**
+   * Send `docs` while another page has the turn, and run `meanwhile` in that turn once the page of `docs` has read which versions of its entries are open.
+   * `sending` is how they are sent: by default as a page that has to be taken.
+   */
+  async function whileAnotherHasTheTurn(docs, meanwhile, sending = page) {
     const client = door.mongo.getMongo(), asked = new Set();
     let read = false, sent;
     const onStarted = ({ commandName, command, requestId }) => {
@@ -282,7 +289,7 @@ describe('a chrono entry that arrives', { skip }, () => {
     client.on('commandSucceeded', onSucceeded);
     try {
       await inTurnOfVersions(S, async () => {
-        sent = page(...docs);
+        sent = sending(...docs);
         await waitFor(async () => read, 10_000, 5, undefined, { what: 'the page to read which versions of its entries are open' });
         await meanwhile();
       });
@@ -293,12 +300,12 @@ describe('a chrono entry that arrives', { skip }, () => {
     return sent;
   }
 
-  /** What `send` is answered while another page has the turn and keeps it. */
-  async function answeredInAnothersTurn(send) {
+  /** What `sending` is answered while another page has the turn and keeps it, where a page has `whole` ms in all. */
+  async function answeredInAnothersTurn(sending, whole = 8_000) {
     let answer;
-    // The page may spend a quarter of its time on the wait: 2 seconds here. The limit below is only for a page that would wait for ever.
-    await withWriteBound({ holdDeadlineMs: 8_000, writeTimeoutMs: 8_000 }, () => inTurnOfVersions(S, async () => {
-      send().then(got => { answer = got; });
+    // The page may spend a quarter of its time on the wait: 2 seconds of the 8. The limit below is only for a page that would wait for ever, or for all its time.
+    await withWriteBound({ holdDeadlineMs: whole, writeTimeoutMs: whole }, () => inTurnOfVersions(S, async () => {
+      sending().then(got => { answer = got; });
       await waitFor(async () => answer !== undefined, 20_000, 20, undefined, { what: 'the page to be answered while another one has the turn' });
     }));
     // Its place in the row of turns has passed once a later one has run.
@@ -385,7 +392,7 @@ describe('a chrono entry that arrives', { skip }, () => {
       const docs = make(wins);
       await withOpen(0, loses);
       const before = await rows();
-      const { code, body } = await answeredInAnothersTurn(() => door.push('/batch-upsert', { chrono: docs }, { spaceId: S }));
+      const { code, body } = await answeredInAnothersTurn(() => send(...docs));
       assert.equal(code, 503, JSON.stringify(body));
       assert.deepEqual(await rows(), before);
       await page(...docs);
@@ -400,7 +407,7 @@ describe('a chrono entry that arrives', { skip }, () => {
     try {
       const { reached, release } = park.arm(`${S}_chrono`, { when: method => method === 'bulkWrite' });
       const { code, body } = await answeredInAnothersTurn(async () => {
-        const sent = door.push('/batch-upsert', { chrono: [copy(wins)] }, { spaceId: S });
+        const sent = send(copy(wins));
         await reached;
         await stored(copy(loses));
         release();
@@ -412,6 +419,84 @@ describe('a chrono entry that arrives', { skip }, () => {
     await page(copy(wins));
     assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
     assert.deepEqual(await open(), [loses]);
+  });
+
+  it('a page that has its turn sets a copy aside that was stored while it writes, waits for nobody, and keeps who sent that copy', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await stored({ ...copy(loses), seq: SEQ - 1 });
+    const park = parkWrites(Object.getPrototypeOf(door.mongo.col('probe')));
+    try {
+      const { reached, release } = park.arm(`${S}_chrono`, { when: method => method === 'bulkWrite' });
+      const sent = send(version(NEW), copy(wins));
+      await reached;
+      await chrono().replaceOne({ _id: 'P' }, { pos: SEQ, posAtSeq: SEQ, ...copy(loses), deliveredBy: 'member-b' });
+      release();
+      const { code, body } = await sent;
+      assert.equal(code, 200, JSON.stringify(body));
+    } finally { park.restore(); }
+    assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
+    assert.deepEqual(await open(), [loses, NEW].sort());
+    assert.equal((await chrono().findOne({ _id: version(loses)._id })).deliveredBy, 'member-b');
+  });
+
+  it('a page that only fills in what the entry here lacks waits for its turn, too, and has written nothing when it waited too long', async () => {
+    const sourceAddresses = ['https://example.org/entries/1'];
+    await stored(copy(OTHER));
+    const before = await rows();
+    const { code, body } = await answeredInAnothersTurn(() => send({ ...copy(OTHER), sourceAddresses }));
+    assert.equal(code, 503, JSON.stringify(body));
+    assert.deepEqual(await rows(), before);
+    await page({ ...copy(OTHER), sourceAddresses });
+    assert.deepEqual((await rows()).map(r => [r._id, r.sourceAddresses]), [['P', sourceAddresses]]);
+  });
+
+  it('a page waits for its turn only for a part of its time, so its sender still hears that it has to send it again', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses);
+    // Longer in all than the helper waits for the answer, and a quarter of it is well within that.
+    assert.equal((await answeredInAnothersTurn(() => send(copy(wins)), 24_000)).code, 503);
+  });
+
+  it('a page of a cycle that does not get its turn stops what it belongs to, and is not taken for a database that is down', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses);
+    const { acceptArrivingPage } = await import('../../server/dist/sync/accept-page.js');
+    const { LinkageCheck } = await import('../../server/dist/sync/linkage-check.js');
+    const { landingStop } = await import('../../server/dist/sync/arrival-stop.js');
+    const { StoreTimeout } = await import('../../server/dist/db/write-timeout.js');
+    const pulled = { door: 'pull', deliveredBy: 'member-b', from: 'Peer', linkage: new LinkageCheck(S, 'member-b') };
+    const thrown = await answeredInAnothersTurn(() => acceptArrivingPage(S, { chrono: [copy(wins)] }, pulled).then(() => 'taken', err => err));
+    const stoppedBy = (err) => {
+      const outcome = { deliveredThrough: 0, truncated: false };
+      landingStop(outcome, err, S);
+      return [outcome.stoppedBy, outcome.storeDown === true];
+    };
+    assert.deepEqual(stoppedBy(thrown), ['local', false], String(thrown));
+    assert.deepEqual(stoppedBy(new StoreTimeout()), ['local', true]);
+  });
+
+  it('a page is judged by the types its space has when the page has its turn', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses);
+    const { getConfig } = await import('../../server/dist/config/loader.js');
+    const { meta } = getConfig().spaces.find(space => space.id === S);
+    try {
+      await whileAnotherHasTheTurn([copy(wins)], async () => { meta.typeSchemas = { chrono: { milestone: {} } }; });
+    } finally { delete meta.typeSchemas; }
+    assert.deepEqual((await rows()).map(saysOf), [loses]);
+  });
+
+  it('a page whose space cannot take one any more when the page has its turn is answered as held, and has written nothing', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses);
+    const { COUNTERS, forgetPositionsReady } = await import('../../server/dist/sync/positions-ready.js');
+    const owes = async (change) => { await door.mongo.col(COUNTERS).updateOne({ _id: S }, change); forgetPositionsReady(S); };
+    const before = await rows();
+    try {
+      const { code, body } = await whileAnotherHasTheTurn([copy(wins)], () => owes({ $set: { positionsOwed: 'repair' } }), send);
+      assert.deepEqual([code, body.code], [503, 'positions_building']);
+    } finally { await owes({ $unset: { positionsOwed: '' } }); }
+    assert.deepEqual(await rows(), before);
   });
 
   it('an open version that says what the entry says is not removed while another page replaces that entry', async () => {
