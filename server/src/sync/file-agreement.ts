@@ -128,10 +128,17 @@ export function copiesOf(doc: Pick<ConflictDoc, 'conflictPath' | 'detectedAt' | 
   return [newest, ...(doc.olderCopies ?? [])];
 }
 
+/** The copy that holds a peer's version already, and whether the page shows that version as the peer's own now. */
+export interface HeldCopy { path: string; shown: boolean }
+
 /**
  * Which of a peer's `versions` (the key of a file, and the hash the peer lists or sends for it) lie here already as a copy in the open conflict with
- * that peer. The answer is a look-up: the path of the copy that holds the version, or nothing. Both byte doors ask it before they store a
- * conflict copy, so a version is kept beside ours once.
+ * that peer. The answer is a look-up: the copy that holds the version, or nothing. Both byte doors ask it before they store a
+ * conflict copy, so a version is kept beside ours once, and hand what they find to {@link showHeldCopy}.
+ *
+ * `shown`: the copy is the record's newest, which the page shows and a resolution takes as the incoming version. A version held only among the older
+ * ones is one the peer went back to, and is not shown; but where the newest is a version the peer offers beside it (two spellings of one name), both
+ * are the peer's own now and neither takes the other's place, or they would change places on every cycle.
  *
  * The BYTES decide: `hashAt` answers the hash of what lies at a path now, or nothing. A copy that somebody deleted, renamed or changed by hand
  * holds nothing back, and neither does one nobody can look at: each doubt costs one more copy, none hides a version. A copy whose record names
@@ -140,13 +147,14 @@ export function copiesOf(doc: Pick<ConflictDoc, 'conflictPath' | 'detectedAt' | 
 export async function heldConflictCopies(
   spaceId: string, peerId: string, versions: readonly { key: string; sha256: string }[],
   hashAt: (path: string) => string | undefined | Promise<string | undefined>,
-): Promise<(key: string, sha256: string) => string | undefined> {
+): Promise<(key: string, sha256: string) => HeldCopy | undefined> {
   const idOf = (key: string): string => fileConflictIdFor(spaceId, key, peerId);
   const docs = await readStoredById<ConflictDoc>(spaceCollection(spaceId, 'conflicts'), versions.map(v => idOf(v.key)),
     { conflictPath: 1, detectedAt: 1, sha256: 1, olderCopies: 1, deleteOnlyPaths: 1 });
   // By key AND hash: a peer that keeps two spellings of one name offers two versions of one key, and a copy of one says nothing of the other.
   const versionOf = (key: string, sha256: string): string => JSON.stringify([key, sha256]);
-  const held = new Map<string, string>();
+  const offered = new Set(versions.map(v => versionOf(v.key, v.sha256)));
+  const held = new Map<string, HeldCopy>();
   for (const { key, sha256 } of versions) {
     const doc = docs.get(idOf(key));
     if (doc?.conflictPath == null) continue;   // the page lists no record without a newest copy, so it shows nobody this version
@@ -154,7 +162,8 @@ export async function heldConflictCopies(
       if (doc.deleteOnlyPaths?.includes(copy.path)) continue;   // a resolution is to delete it, whatever is chosen next
       if (copy.sha256 !== undefined && copy.sha256 !== sha256) continue;
       if (await hashAt(copy.path) !== sha256) continue;
-      held.set(versionOf(key, sha256), copy.path);
+      const shown = copy.path === doc.conflictPath || (doc.sha256 !== undefined && offered.has(versionOf(key, doc.sha256)));
+      held.set(versionOf(key, sha256), { path: copy.path, shown });
       break;
     }
   }
@@ -171,17 +180,28 @@ export const KEY_WRITE_ATTEMPTS = 3;
 export const NEWEST_COPY = { path: '$conflictPath', detectedAt: '$detectedAt', size: '$size', sha256: '$sha256' } as const;
 
 /**
- * Make `conflictPath` the newest copy of the record under `id`, and the copy it replaces the first of `olderCopies`, in ONE atomic write: the
- * replaced copy is read from the stored record inside the write, so racing writers on one key each push the copy the other set, and none
- * is lost. Returns the record as it was before (null for the first copy). A concurrent first insert of the key raises a duplicate key on
- * the loser, which writes again over the record the winner made.
+ * The write that makes the copy at `conflictPath` a record's newest and the copy it replaces the first of `olderCopies`: the replaced copy is read
+ * from the stored record inside the write, so racing writers on one key each push the copy the other set, and none is lost. The network is
+ * recorded only as `conflictNetworkFor` admits it. `more` is what a record made by this write says beside its copy.
  */
-async function setNewestCopy(spaceId: string, id: string, fields: Record<string, unknown>, conflictPath: string): Promise<ConflictDoc | null> {
+function asNewestCopy(
+  spaceId: string, peerId: string, conflictPath: string, detectedAt: string, facts: ConflictCopyFacts, more: Record<string, unknown> = {},
+): Record<string, unknown>[] {
   const older = { $filter: { input: { $concatArrays: [[NEWEST_COPY], { $ifNull: ['$olderCopies', []] }] }, cond: { $ne: ['$$this.path', lit(conflictPath)] } } };
-  const pipeline: Record<string, unknown>[] = [{ $set: {
+  return [{ $set: {
     olderCopies: { $cond: [{ $ifNull: ['$conflictPath', false] }, { $slice: [older, MAX_OLDER_COPIES] }, { $ifNull: ['$olderCopies', []] }] },
-    ...fields,
+    conflictPath: lit(conflictPath), detectedAt: lit(detectedAt), size: setOrRemove(facts.size), sha256: setOrRemove(facts.sha256),
+    networkId: setOrRemove(conflictNetworkFor(spaceId, peerId, facts.networkId)),
+    ...more,
   } }];
+}
+
+/**
+ * Write `pipeline` ({@link asNewestCopy}) on the record under `id`, which it makes when there is none, in ONE atomic write. Returns the record as it
+ * was before (null for the first copy). A concurrent first insert of the key raises a duplicate key on the loser, which writes again over the
+ * record the winner made.
+ */
+async function setNewestCopy(spaceId: string, id: string, pipeline: Record<string, unknown>[]): Promise<ConflictDoc | null> {
   for (let attempt = 1; ; attempt++) {
     try {
       return await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
@@ -237,12 +257,10 @@ export async function recordFileConflict(
   spaceId: string, originalPath: string, conflictPath: string, peer: { instanceId: string; label: string }, facts: ConflictCopyFacts = {},
 ): Promise<void> {
   const detectedAt = new Date().toISOString();
-  const networkId = conflictNetworkFor(spaceId, peer.instanceId, facts.networkId);
-  const before = await setNewestCopy(spaceId, fileConflictIdFor(spaceId, originalPath, peer.instanceId), {
-    spaceId: lit(spaceId), originalPath: lit(originalPath), conflictPath: lit(conflictPath), detectedAt: lit(detectedAt),
-    peerInstanceId: lit(peer.instanceId), peerInstanceLabel: lit(peer.label),
-    size: setOrRemove(facts.size), sha256: setOrRemove(facts.sha256), networkId: setOrRemove(networkId),
-  }, conflictPath);
+  const before = await setNewestCopy(spaceId, fileConflictIdFor(spaceId, originalPath, peer.instanceId),
+    asNewestCopy(spaceId, peer.instanceId, conflictPath, detectedAt, facts, {
+      spaceId: lit(spaceId), originalPath: lit(originalPath), peerInstanceId: lit(peer.instanceId), peerInstanceLabel: lit(peer.label),
+    }));
   if (before?.conflictPath) {
     const chain = copiesOf(before).filter(c => c.path !== conflictPath);
     const newest: ConflictCopy = { path: conflictPath, detectedAt, ...(facts.sha256 !== undefined ? { sha256: facts.sha256 } : {}) };
@@ -268,3 +286,26 @@ export async function recordFileConflict(
   });
 }
 
+/**
+ * Show a version that lies here already ({@link heldConflictCopies}) as the peer's own now: its copy becomes the record's newest, with no bytes
+ * written. Nothing is done for one that is shown.
+ *
+ * ## What it prevents
+ *
+ * The page shows the newest copy as the incoming version, and a resolution takes that one. A peer that went back to a version kept here among the older
+ * copies would have the version it left placed as its own.
+ *
+ * Written only while the record still names the copy and no resolution is to delete it: a conflict resolved since the look stays closed. It is no new
+ * conflict and no new copy, so no event is sent.
+ */
+export async function showHeldCopy(
+  spaceId: string, originalPath: string, held: HeldCopy, peer: { instanceId: string; label: string }, facts: ConflictCopyFacts,
+): Promise<void> {
+  if (held.shown) return;
+  const written = await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).updateOne(
+    asFilter<ConflictDoc>({ _id: fileConflictIdFor(spaceId, originalPath, peer.instanceId), 'olderCopies.path': held.path, deleteOnlyPaths: { $ne: held.path } }),
+    asNewestCopy(spaceId, peer.instanceId, held.path, new Date().toISOString(), facts),
+  );
+  if (written.modifiedCount === 0) return;
+  log.info(`FILE_CONFLICT: '${peerText(originalPath)}' at peer '${peerText(peer.label)}' is again the version kept as '${peerText(held.path)}', which is shown as the incoming one.`);
+}
