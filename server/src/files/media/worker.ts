@@ -502,7 +502,8 @@ async function processJob(
 
     // Mark file as "processing" in file meta — under the run's claim, like every write it makes about its file: a run whose claim
     // went (a delete and a re-upload of the path) marks nothing, and is abandoned here rather than at its first embedder write.
-    await markFileProcessing(spaceId, claim, { embeddingStatus: 'processing' })
+    // The reason an older run left goes at the same moment: this run leaves its own, and not every door that queues a job touches the row.
+    await markFileProcessing(spaceId, claim, { embeddingStatus: 'processing', mediaJobError: undefined })
       .catch(err => { if (isAbandonment(err)) throw err; }); // otherwise non-fatal — job tracking is the source of truth
 
     // THE RUN'S START, before any model call: an image, an audio or a video run removes what OTHER bytes at this path made (a caption, faces,
