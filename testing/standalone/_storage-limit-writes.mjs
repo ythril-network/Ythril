@@ -58,7 +58,9 @@ const extractionOf = (mark) => ({
 
 const RDFS_LABEL = '<http://www.w3.org/2000/01/rdf-schema#label>';
 const personInTurtle = (mark, { vocab }) => `<http://people.example/${mark}> a <${vocab}entity/person> ; ${RDFS_LABEL} "${mark}" .\n`;
-const aliasUpdate = (mark, { base, vocab }, door) => `INSERT DATA { <${base}entity/${HELD.entity[door]}> <${vocab}entity/person#aliases> "${mark}" }`;
+/** A property of its own for each request: a second value for one that holds a single value is refused for that, and not for want of room. */
+const noteOf = (mark) => `note_${mark.replaceAll('-', '_')}`;
+const noteUpdate = (mark, { base, vocab }, door) => `INSERT DATA { <${base}entity/${HELD.entity[door]}> <${vocab}entity/person#${noteOf(mark)}> "${mark}" }`;
 
 const BRAIN = '/api/brain/spaces/:spaceId';
 const record = (collection, match) => ({ collection, match });
@@ -127,9 +129,9 @@ export const WRITES = [
     args: (mark, at) => ({ document: personInTurtle(mark, at), format: 'turtle' }),
     stores: (mark) => record('entities', { name: mark }) },
   { name: 'a SPARQL Update', route: `POST ${BRAIN}/sparql/update`, tool: 'sparql_update',
-    rest: (mark, at) => ({ raw: aliasUpdate(mark, at, 'rest'), contentType: 'application/sparql-update' }),
-    args: (mark, at) => ({ update: aliasUpdate(mark, at, 'mcp') }),
-    stores: (mark) => record('entities', { 'properties.aliases': mark }) },
+    rest: (mark, at) => ({ raw: noteUpdate(mark, at, 'rest'), contentType: 'application/sparql-update' }),
+    args: (mark, at) => ({ update: noteUpdate(mark, at, 'mcp') }),
+    stores: (mark) => record('entities', { [`properties.${noteOf(mark)}`]: mark }) },
   { name: 'a conversation', route: `POST ${BRAIN}/ingest`, tool: 'ingest',
     rest: (mark) => ({ body: { kind: 'conversation', extraction: extractionOf(mark) } }),
     args: (mark) => ({ kind: 'conversation', extraction: extractionOf(mark) }),
