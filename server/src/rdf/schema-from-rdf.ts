@@ -28,8 +28,8 @@
  * with a refusal it is the stored schema as it was. The addresses of the file's terms are kept: a term not under the space's own vocabulary
  * becomes the type's or property's `iri`; one the vocabulary names is read to its derived name and carries none.
  *
- * Pure: it reads the quads it is handed (the caller has bounded them: {@link SCHEMA_RDF_MAX_QUADS}), the space's reverse names and the stored
- * type schemas, and nothing else.
+ * Pure: it reads the quads it is handed, up to the bounds of a schema file ({@link SCHEMA_RDF_MAX_QUADS}, {@link SCHEMA_RDF_MAX_READS}), the space's
+ * reverse names and the stored type schemas, and nothing else.
  */
 import { IriZ, KNOWLEDGE_TYPES, TypeSchemaZ, refusalOfParse, RDF_TYPE_RELATION_FIELDS, type KnowledgeType } from '@ythril-network/schema';
 // Q-778: the label hierarchy fields an edge label is built with, each claimed per target as a type relation is (`LABEL_HIERARCHY_TERMS`).
@@ -37,20 +37,25 @@ import { LABEL_HIERARCHY_FIELDS } from '@ythril-network/schema/internal';
 import type { Quad } from './literals.js';
 import type { AddressNames } from './term-reverse.js';
 import { SHACL_CONSTRAINTS, leftoverWhy, type ConstraintRow } from './schema-from-rdf-constraints.js';
+import { ClassLines, INHERITED_FROM_MAX } from './schema-from-rdf-class-lines.js';
 import {
-  chooseName, classesInheritedFrom, inheritedFromWasCut, INHERITED_FROM_MAX, localPart, mergeClaims, nameKey, refuseWith, validPropertyKey, validTypeName,
-  type Draft, type Merged, type PropDraft, type ReadContext, type SchemaRefusal, type TypeDraft,
+  addressReadings, chooseName, isLive, mergeClaims, refuseWith, validPropertyKey, validTypeName, writeValue,
+  type ClaimGroup, type Draft, type PropDraft, type ReadContext, type SchemaRefusal, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
+import { schemaReadsText, type SchemaBound } from './schema-from-rdf-intake.js';
 import { buildWhole, firstStoredType, meetStored, normalizedStored, type BuiltType, type SchemaChange, type SchemaMode, type StoredTypeSchemas, type TypeSchemasByKind } from './schema-from-rdf-modes.js';
 import { settleLabelPairings } from './schema-from-rdf-pairings.js';
 import { reservedEdgeNames } from '../spaces/reserved-edge-names.js';
 import { discoverDeclared, nameTermsOutsideTheMapping, readDeclared, settleInversePairs } from './schema-from-rdf-owl.js';
 import { discoverShapes, readShapes } from './schema-from-rdf-shacl.js';
 import {
-  Ledger, OWL, RDF, RDFS, SCHEMA_RDF_MAX_QUADS, SH, Store, type NotTakenEntry, type Place, type SchemaSource, type Stmt, type TakenEntry,
+  Ledger, SCHEMA_RDF_BOUND_NAMES, SCHEMA_RDF_MAX_QUADS, SCHEMA_RDF_MAX_READS, SchemaReadsExceeded, Store,
+  type NotTakenEntry, type Place, type SchemaSource, type Stmt, type TakenEntry,
 } from './schema-from-rdf-store.js';
+import { Texts, writtenLength, type Items, type Text } from './schema-from-rdf-texts.js';
 
-export { SHACL_CONSTRAINTS, SCHEMA_RDF_MAX_QUADS };
+export { SHACL_CONSTRAINTS, SCHEMA_RDF_BOUND_NAMES, SCHEMA_RDF_MAX_QUADS, SCHEMA_RDF_MAX_READS };
+export { isSchemaGroup, schemaGroupsOf, schemaReadsText, SCHEMA_DECLARING_CLASSES, SchemaIntake, type SchemaBound } from './schema-from-rdf-intake.js';
 export type { ConstraintRow, SchemaChange, SchemaMode, SchemaRefusal, SchemaSource, StoredTypeSchemas, TypeSchemasByKind, TakenEntry, NotTakenEntry };
 
 export interface SchemaFromRdfOptions {
@@ -66,6 +71,8 @@ export interface SchemaFromRdfOptions {
    * is decided by them. `too-large`: the file named more labels than the probe reads, and such a pair is left undecided. Absent: no label has data.
    */
   labelsWithData?: ReadonlySet<string> | 'too-large';
+  /** What the reading may cost, for a caller with less room than {@link SCHEMA_RDF_MAX_READS}: never more than that. */
+  maxReads?: number;
 }
 
 export interface SchemaFromRdfAnswer {
@@ -83,72 +90,87 @@ const SOURCES: readonly string[] = Object.freeze(['declared', 'shacl']);
 const MODES: readonly string[] = Object.freeze(['generate', 'expand', 'update']);
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+const isIri = (address: string): boolean => IriZ.safeParse(address).success;
+
 /** The first statement a draft's claims and structure give: where a refusal about the draft points when nothing says more. */
 function anchorOf(draft: Draft): Stmt | undefined {
-  return draft.structure[0]?.stmt ?? draft.claims[0]?.stmt;
+  return draft.structure.first()?.stmt ?? draft.claims.first()?.stmt;
 }
 
 /** Name every statement the draft holds that is not yet named: it has no name a schema can hold. */
 function dropDraft(ctx: ReadContext, draft: Draft, why: 'unreadable-value', message: string): void {
-  for (const s of [...draft.structure.map(x => x.stmt), ...draft.claims.map(c => c.stmt)]) if (!ctx.ledger.isUsed(s)) ctx.ledger.name(s, why, message);
+  for (const held of [draft.structure, draft.claims]) for (const { stmt } of held.each()) if (!ctx.ledger.isUsed(stmt)) ctx.ledger.name(stmt, why, message);
 }
+
+/** The statements a refusal points at, each once. */
+const pointsAt = (...stmts: Array<Stmt | undefined>): Stmt[] => [...new Set(stmts.filter((s): s is Stmt => s !== undefined))];
 
 // -- types: kind, name, collisions -------------------------------------------------------------------------------------------------------
 
+/** The kind of the type `draft` drafts and the first statement that declares it, or undefined for one the file contradicts, which is then refused. */
+function kindOf(ctx: ReadContext, draft: TypeDraft): { kind: KnowledgeType; at: Stmt } | undefined {
+  const [asClass, asLabel] = [draft.classStmts.first(), draft.labelStmts.first()];
+  const at = asClass ?? asLabel;
+  if (at === undefined) return undefined;
+  if (asClass !== undefined && asLabel !== undefined) {
+    refuseWith(ctx, 'contradiction', 'a term is declared both a record type (a class) and an edge label (a property): it cannot be both', [asClass, asLabel]);
+    return undefined;
+  }
+  const first = draft.kinds.first();
+  const other = first === undefined ? undefined : draft.kinds.find(k => k.kind !== first.kind);
+  if (first !== undefined && other !== undefined) {
+    refuseWith(ctx, 'contradiction', `the file gives one type two kinds: ${first.kind} and ${other.kind}`, [first.stmt, other.stmt]);
+    return undefined;
+  }
+  const kind: KnowledgeType = first?.kind ?? (asLabel !== undefined ? 'edge' : 'entity');
+  if ((asClass !== undefined) === (kind === 'edge')) {
+    refuseWith(ctx, 'contradiction', kind === 'edge' ? 'a class is read as an edge label by its address' : 'a property is read as a record type by its address', [at, first?.stmt ?? at]);
+    return undefined;
+  }
+  return { kind, at };
+}
+
 function finalizeTypes(ctx: ReadContext): void {
-  const live: TypeDraft[] = [];
-  for (const draft of ctx.drafts.values()) {
-    const at = draft.classStmts[0] ?? draft.labelStmts[0];
-    if (at === undefined) { draft.broken = true; continue; }
-    if (draft.classStmts[0] !== undefined && draft.labelStmts[0] !== undefined) {
-      refuseWith(ctx, 'contradiction', 'a term is declared both a record type (a class) and an edge label (a property): it cannot be both', [draft.classStmts[0], draft.labelStmts[0]]);
-      draft.broken = true;
-      continue;
-    }
-    const first = draft.kinds[0];
-    const other = first === undefined ? undefined : draft.kinds.find(k => k.kind !== first.kind);
-    if (first !== undefined && other !== undefined) {
-      refuseWith(ctx, 'contradiction', `the file gives one type two kinds: ${first.kind} and ${other.kind}`, [first.stmt, other.stmt]);
-      draft.broken = true;
-      continue;
-    }
-    const kind: KnowledgeType = first?.kind ?? (draft.labelStmts.length > 0 ? 'edge' : 'entity');
-    if ((draft.classStmts.length > 0) === (kind === 'edge')) {
-      refuseWith(ctx, 'contradiction', kind === 'edge' ? 'a class is read as an edge label by its address' : 'a property is read as a record type by its address', [at, first?.stmt ?? at]);
-      draft.broken = true;
-      continue;
-    }
-    const local = localPart(draft.termIri);
-    if (local !== '') draft.nameBy(local, 'local', 'declared');
-    const choice = chooseName(draft.names, validTypeName);
+  const { ledger, store: { texts } } = ctx;
+  const isTypeName = texts.reading(validTypeName);
+  const live = texts.list<TypeDraft>();
+  for (const draft of ctx.types.each()) {
+    const read = kindOf(ctx, draft);
+    if (read === undefined) { draft.broken = true; continue; }
+    const { kind, at } = read;
+    const local = ctx.localName(draft.term.text);
+    if (local !== null) draft.nameBy(local, 'local', 'declared');
+    const choice = chooseName(draft.names, isTypeName);
     if (!choice.ok) {
       draft.broken = true;
       if (choice.reason === 'conflict') {
-        refuseWith(ctx, 'contradiction', `a type has two names: ${choice.a.text} and ${choice.b.text}`, [choice.a.stmt ?? at, choice.b.stmt ?? at].filter((s, i, all) => all.indexOf(s) === i));
+        refuseWith(ctx, 'contradiction', `a type has two names: ${choice.a.text.write()} and ${choice.b.text.write()}`, pointsAt(choice.a.stmt ?? at, choice.b.stmt ?? at));
       } else {
         const message = choice.reason === 'invalid' ? 'a name no schema can hold (empty, too long, or an object\'s internals)' : 'no name: no label, and the address has no local part';
-        for (const s of [...draft.classStmts, ...draft.labelStmts]) ctx.ledger.name(s, 'unreadable-value', message);
+        for (const stmts of [draft.classStmts, draft.labelStmts]) for (const s of stmts.each()) ledger.name(s, 'unreadable-value', message);
       }
       continue;
     }
+    const name = choice.name.write();
+    const where: Place = { kind, type: name };
     draft.kind = kind;
     draft.name = choice.name;
-    const where: Place = { kind, type: choice.name };
-    for (const c of choice.agreeing) if (c.stmt !== undefined) ctx.ledger.take(c.source, c.stmt, '(name)', where);
-    for (const c of choice.demoted) if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'second-value', `the type is named ${choice.name}, by its address or its other names: this ${c.level} says another`, where);
-    live.push(draft);
+    draft.place = where;
+    for (const c of choice.agreeing.each()) if (c.stmt !== undefined) ledger.take(c.source, c.stmt, '(name)', where);
+    for (const c of choice.demoted.each()) if (c.stmt !== undefined) ledger.name(c.stmt, 'second-value', `the type is named ${name}, by its address or its other names: this ${c.level} says another`, where);
+    live.add(draft);
   }
-  for (const draft of live) {
-    if (draft.kind === undefined || draft.name === undefined) continue;
-    const key = nameKey(draft.kind, draft.name);
-    const held = ctx.byName.get(key);
-    if (held === undefined) { ctx.byName.set(key, draft); continue; }
-    const a = held.classStmts[0] ?? held.labelStmts[0];
-    const b = draft.classStmts[0] ?? draft.labelStmts[0];
-    refuseWith(ctx, 'name-collision', `two addresses give one name: ${held.termIri} and ${draft.termIri} are both the ${draft.kind} type ${draft.name}`, [a, b].filter((s): s is Stmt => s !== undefined));
+  for (const draft of live.each()) {
+    if (!isLive(draft)) continue;
+    const named = ctx.byName[draft.kind];
+    const held = named.get(draft.name);
+    if (held === undefined) { named.set(draft.name, draft); continue; }
+    const first = (d: TypeDraft): Stmt | undefined => d.classStmts.first() ?? d.labelStmts.first();
+    refuseWith(ctx, 'name-collision', `two addresses give one name: ${held.term.text.write()} and ${draft.term.text.write()} are both the ${draft.kind} type ${draft.place.type}`,
+      [first(held), first(draft)].filter((s): s is Stmt => s !== undefined));
     held.broken = true;
+    named.delete(draft.name);
     draft.broken = true;
-    ctx.byName.delete(key);
   }
 }
 
@@ -156,85 +178,121 @@ function finalizeTypes(ctx: ReadContext): void {
 
 /** Take what a draft's structural statements name, now that it has its place. */
 function emitStructure(ctx: ReadContext, draft: Draft, where: Place): void {
-  for (const s of draft.structure) ctx.ledger.take(s.source, s.stmt, s.field, where, s.value, s.declared === undefined ? {} : { declared: s.declared });
+  for (const s of draft.structure.each()) ctx.ledger.take(s.source, s.stmt, s.field, where, s.value, s.declared === undefined ? {} : { declared: s.declared });
+}
+
+/** The fields that list targets, each claimed on its own. */
+const TARGET_FIELDS: readonly string[] = Object.freeze([...RDF_TYPE_RELATION_FIELDS, ...LABEL_HIERARCHY_FIELDS]);
+
+/** The believed fields of a type or a property, their values as the definition holds them. */
+class Fields {
+  /** The fields that hold one value, with the first statement that claims it. */
+  readonly #plain = new Map<string, { readonly value: unknown; readonly stmt: Stmt }>(); // bounded: the fields of a schema
+  /** The fields that list others by name: each name, its value and its text. */
+  readonly #listed = new Map<string, Items<{ readonly name: Text; readonly value: unknown }>>(); // bounded: the fields of a schema that list others by name
+  /** The first statement of a field other than the type's address and its reference to a library entry. */
+  own: Stmt | undefined;
+
+  constructor(readonly texts: Texts) {}
+
+  add({ field, target, first }: ClaimGroup, value: unknown): void {
+    if (field !== '$ref' && field !== 'iri') this.own ??= first.stmt;
+    if (target === undefined) { this.#plain.set(field, { value, stmt: first.stmt }); return; }
+    let listed = this.#listed.get(field);
+    if (listed === undefined) { listed = this.texts.list(); this.#listed.set(field, listed); }
+    listed.add({ name: target, value });
+  }
+  of(field: string): unknown { return this.#plain.get(field)?.value; }
+  stmtOf(field: string): Stmt | undefined { return this.#plain.get(field)?.stmt; }
+  /** What `field` lists, in the order the file states it. */
+  listed(field: string): Items<{ readonly name: Text; readonly value: unknown }> { return this.#listed.get(field) ?? this.texts.list(); }
 }
 
 /**
  * Believe the claims of a draft: a field whose claims agree is its value and each claim is taken; a field whose claims differ is a refusal
  * naming two of them. A description is the exception: a type holds one, the first (shapes before axioms) wins and a different second is named.
  */
-function settle(ctx: ReadContext, draft: Draft, where: Place): Merged['fields'] | undefined {
-  const described = draft.claims.filter(c => c.field === 'description');
-  const winner = [...described].sort((x, y) => (x.source === y.source ? x.order - y.order : x.source === 'shacl' ? -1 : 1))[0];
-  const kept = draft.claims.filter(c => c.field !== 'description' || winner === undefined || c.value === winner.value);
-  for (const c of described) if (winner !== undefined && c.value !== winner.value) ctx.ledger.name(c.stmt, 'second-value', 'a type or property holds one description: the first the file states is kept', where);
-  const merged = mergeClaims(kept);
-  for (const { field, a, b } of merged.conflicts) {
-    refuseWith(ctx, 'contradiction', `${field} is stated two ways: ${String(JSON.stringify(a.value))} and ${String(JSON.stringify(b.value))}`, [a.stmt, b.stmt], { where, field });
+function settle(ctx: ReadContext, draft: Draft, where: Place): Fields | undefined {
+  const { ledger, store: { texts } } = ctx;
+  const described = draft.claims.where(c => c.field === 'description');
+  const winner = described.find(c => c.source === 'shacl') ?? described.first();
+  for (const c of described.each()) if (c.value !== winner?.value) ledger.name(c.stmt, 'second-value', 'a type or property holds one description: the first the file states is kept', where);
+  const merged = mergeClaims(texts, draft.claims, c => c.field !== 'description' || c.value === winner?.value);
+  for (const { field, target, a, b } of merged.conflicts.each()) {
+    const stated = target === undefined ? field : `${field}.${target.write()}`;
+    const [one, other] = [a, b].map(c => String(JSON.stringify(writeValue(texts, c.value).value)));
+    refuseWith(ctx, 'contradiction', `${stated} is stated two ways: ${one} and ${other}`, [a.stmt, b.stmt], { where, field: stated });
   }
-  if (merged.conflicts.length > 0) return undefined;
-  for (const [field, { value, claims }] of merged.fields) {
-    if (field === 'iri' && !IriZ.safeParse(value).success) {
-      for (const c of claims) ctx.ledger.name(c.stmt, 'unreadable-value', 'an address a schema can hold (an absolute address with no character an RDF writer cannot spell)', where);
-      merged.fields.delete(field);
+  if (merged.conflicts.size > 0) return undefined;
+  const fields = new Fields(texts);
+  for (const group of merged.fields.each()) {
+    const { field, target, first, claims } = group;
+    // Every value claimed as an address is the text of one the file names.
+    if (field === 'iri' && !texts.reading(isIri)(first.value as Text)) {
+      for (const c of claims.each()) ledger.name(c.stmt, 'unreadable-value', 'an address a schema can hold (an absolute address with no character an RDF writer cannot spell)', where);
       continue;
     }
-    // A label hierarchy target is claimed as `<field>.<label>` and taken as the field it builds (Q-778), so a pairing the table refuses retires it.
-    const taken = LABEL_HIERARCHY_FIELDS.find(f => field.startsWith(`${f}.`)) ?? field;
-    for (const c of claims) ctx.ledger.take(c.source, c.stmt, taken, where, value);
+    const { value, characters } = writeValue(texts, first.value);
+    texts.build(characters);
+    fields.add(group, value);
+    // A target of a type relation or of a label hierarchy is taken as the field it builds (Q-778), so a pairing the table refuses, and a stored field
+    // that `expand` keeps, retire it. A rule is a field of its own.
+    const taken = target === undefined || TARGET_FIELDS.includes(field) ? field : `${field}.${target.write()}`;
+    for (const c of claims.each()) ledger.take(c.source, c.stmt, taken, where, value, { characters });
   }
-  return merged.fields;
+  return fields;
 }
 
-const valueOf = (fields: Merged['fields'], field: string): unknown => fields.get(field)?.value;
-
 /** The definition of a property from its believed fields. */
-function propertyDef(fields: Merged['fields']): Record<string, unknown> {
+function propertyDef(fields: Fields): Record<string, unknown> {
   const def: Record<string, unknown> = {};
   for (const field of ['iri', 'description', 'type', 'enum', 'minimum', 'maximum', 'pattern', 'mergeFn', 'carries', 'renamedFrom']) {
-    const value = valueOf(fields, field);
+    const value = fields.of(field);
     if (value !== undefined) def[field] = value;
   }
-  if (valueOf(fields, 'required') === true) def['required'] = true;
-  const dflt = valueOf(fields, 'default');
+  if (fields.of('required') === true) def['required'] = true;
+  const dflt = fields.of('default');
   if (dflt !== undefined) def['default'] = dflt;
   return def;
 }
 
 /** The definition of a type from its believed fields and its properties. */
-function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Record<string, unknown> {
+function typeDef(fields: Fields, props: Record<string, unknown>): Record<string, unknown> {
   const def: Record<string, unknown> = {};
-  const ref = valueOf(fields, '$ref');
+  const ref = fields.of('$ref');
   if (ref !== undefined) { def['$ref'] = ref; return def; }
   for (const field of ['iri', 'description', 'namingPattern', 'renamedFrom']) {
-    const value = valueOf(fields, field);
+    const value = fields.of(field);
     if (value !== undefined) def[field] = value;
   }
   const retention: Record<string, unknown> = {};
-  for (const member of ['days', 'contentDays']) { const v = valueOf(fields, `retention.${member}`); if (v !== undefined) retention[member] = v; }
+  for (const member of ['days', 'contentDays']) { const v = fields.of(`retention.${member}`); if (v !== undefined) retention[member] = v; }
   if (Object.keys(retention).length > 0) def['retention'] = retention;
-  const embeddings = valueOf(fields, 'suppressEmbeddings');
+  const embeddings = fields.of('suppressEmbeddings');
   if (embeddings !== undefined) def['suppressEmbeddings'] = embeddings;
-  const due = valueOf(fields, 'whenDuePasses');
+  const due = fields.of('whenDuePasses');
   if (due !== undefined) def['whenDuePasses'] = due;
   const endpoints: Record<string, unknown> = {};
-  for (const side of ['from', 'to']) { const v = valueOf(fields, `endpoints.${side}`); if (v !== undefined) endpoints[side] = v; }
+  for (const side of ['from', 'to']) { const v = fields.of(`endpoints.${side}`); if (v !== undefined) endpoints[side] = v; }
   if (Object.keys(endpoints).length > 0) def['endpoints'] = endpoints;
-  if (valueOf(fields, 'functional') === true) def['functional'] = true;
-  if (valueOf(fields, 'inverseFunctional') === true) def['inverseFunctional'] = true;
-  if (valueOf(fields, 'symmetric') === true) def['symmetric'] = true;
-  if (valueOf(fields, 'transitive') === true) def['transitive'] = true;
-  const inverse = valueOf(fields, 'inverseOf');
+  if (fields.of('functional') === true) def['functional'] = true;
+  if (fields.of('inverseFunctional') === true) def['inverseFunctional'] = true;
+  if (fields.of('symmetric') === true) def['symmetric'] = true;
+  if (fields.of('transitive') === true) def['transitive'] = true;
+  const inverse = fields.of('inverseOf');
   if (inverse !== undefined) def['inverseOf'] = inverse;
-  // Q-770: one claim per target (`<field>.<type>`), gathered in code-unit order, the order the export writes them in. Q-778: an edge label's
-  // hierarchy (`subLabelOf`, `equivalentLabel`) is claimed the same way.
-  for (const field of [...RDF_TYPE_RELATION_FIELDS, ...LABEL_HIERARCHY_FIELDS]) {
-    const targets = [...fields.keys()].filter(f => f.startsWith(`${field}.`)).map(f => f.slice(field.length + 1)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    if (targets.length > 0) def[field] = targets;
+  // Q-770: one claim per target, gathered in code-unit order, the order the export writes them in. Q-778: an edge label's hierarchy (`subLabelOf`,
+  // `equivalentLabel`) is claimed the same way.
+  for (const field of TARGET_FIELDS) {
+    const targets = fields.listed(field);
+    if (targets.size > 0) def[field] = Array.from(targets.sorted((a, b) => a.name.compare(b.name)).each(), t => t.value);
   }
-  const rules: Record<string, unknown> = {};
-  for (const [field, { value }] of fields) if (field.startsWith('rules.')) rules[field.slice('rules.'.length)] = value;
-  if (Object.keys(rules).length > 0) def['rules'] = rules;
+  const rules = fields.listed('rules');
+  if (rules.size > 0) {
+    const held: Record<string, unknown> = {};
+    for (const { name, value } of rules.each()) held[name.write()] = value;
+    def['rules'] = held;
+  }
   if (Object.keys(props).length > 0) def['propertySchemas'] = props;
   return def;
 }
@@ -243,9 +301,24 @@ function typeDef(fields: Merged['fields'], props: Record<string, unknown>): Reco
  * The name of the property draft of ANOTHER type, read before that type's properties are built: the strongest name it states, else the local part of
  * its address (which `buildProperties` gives every draft as its weakest name). The property being built asks its own chosen name.
  */
-function nameOfPropDraft(prop: PropDraft): string {
-  const choice = chooseName(prop.names, validPropertyKey);
-  return choice.ok ? choice.name : localPart(prop.termIri);
+function nameOfHeld(ctx: ReadContext, prop: PropDraft): Text | null {
+  if (prop.called === undefined) {
+    const choice = chooseName(prop.names, ctx.store.texts.reading(validPropertyKey));
+    prop.called = choice.ok ? choice.name : ctx.localName(prop.term.text);
+  }
+  return prop.called;
+}
+
+/** Does a class the file makes the type of `prop` inherit from hold a property called `name` at the same address? */
+function isHeldAbove(ctx: ReadContext, prop: PropDraft, name: Text): boolean {
+  const holders = ctx.holders.get(prop.term);
+  if (holders === undefined || holders.size <= 1) return false;
+  const inherited = ctx.lines.above(prop.owner.term);
+  const holdsIt = (held: PropDraft | undefined): boolean => held !== undefined && nameOfHeld(ctx, held) === name;
+  // The shorter list is gone through: those who hold the address, once the line above the type is known, or the line.
+  return inherited.isWhole && holders.size < inherited.size
+    ? holders.some(held => inherited.has(held.owner.term) && holdsIt(held))
+    : inherited.some(node => holdsIt(ctx.drafts.get(node)?.prop(prop.term)));
 }
 
 /**
@@ -256,198 +329,91 @@ function nameOfPropDraft(prop: PropDraft): string {
  * ({@link INHERITED_FROM_MAX}): where it stopped before it could place an `iri`, the `iri` is left out and its statement is named `too-large` (and not taken), so the
  * import never keeps an address as the type's own in silence.
  */
-function dropInheritedIri(ctx: ReadContext, draft: TypeDraft, prop: PropDraft, name: string, placed: Place): void {
-  const iris = prop.claims.filter(c => c.field === 'iri');
-  if (iris.length === 0) return;
-  const holdsIt = (address: string): boolean => {
-    const held = ctx.drafts.get(address)?.props.get(prop.termIri);
-    return held !== undefined && nameOfPropDraft(held) === name;
-  };
-  const inherited = classesInheritedFrom(ctx, draft.termIri);
-  if (![...inherited].some(holdsIt)) {
-    if (inheritedFromWasCut(inherited)) {
-      for (const c of iris) {
-        if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'too-large', `the type inherits from more than ${INHERITED_FROM_MAX} classes, the most the reader walks: whether this address is an ancestor's is not read, so the iri is left out`, placed);
-        // A statement named is not also taken (R6-4): taken wins in the ledger's counts, and the report would count it taken.
-        prop.claims.splice(prop.claims.indexOf(c), 1);
-      }
+function dropInheritedIri(ctx: ReadContext, prop: PropDraft, name: Text, placed: Place): void {
+  if (!prop.claims.some(c => c.field === 'iri')) return;
+  if (isHeldAbove(ctx, prop, name)) {
+    for (const c of prop.unclaim('iri').each()) prop.structural('(declaration)', c.stmt, c.source);
+  } else if (ctx.lines.isCut(prop.owner.term)) {
+    // A statement named is not also taken (R6-4): taken wins in the ledger's counts, and the report would count it taken.
+    for (const c of prop.unclaim('iri').each()) {
+      ctx.ledger.name(c.stmt, 'too-large', `the type inherits from more than ${INHERITED_FROM_MAX} classes, the most the reader walks: whether this address is an ancestor's is not read, so the iri is left out`, placed);
     }
-    return;
-  }
-  for (const c of iris) {
-    prop.claims.splice(prop.claims.indexOf(c), 1);
-    prop.structural('(declaration)', c.stmt, c.source);
   }
 }
 
 /** The properties of a type, named and settled: their names (refused when two addresses give one), their claims, their definitions. */
 function buildProperties(ctx: ReadContext, draft: TypeDraft, where: Place): Record<string, unknown> {
+  const { ledger, store: { texts } } = ctx;
+  const isPropertyKey = texts.reading(validPropertyKey);
   const out: Record<string, unknown> = {};
-  const held = new Map<string, PropDraft>();
+  const held = new Map<Text, PropDraft>();
+  const named = texts.list<{ prop: PropDraft; placed: Place & { prop: string } }>();
   const refused = new Set<PropDraft>();
-  for (const prop of draft.props.values()) {
+  for (const prop of draft.properties.each()) {
     const at = anchorOf(prop);
-    const local = localPart(prop.termIri);
-    if (local !== '') prop.nameBy(local, 'local', 'declared');
-    const choice = chooseName(prop.names, validPropertyKey);
+    const local = ctx.localName(prop.term.text);
+    if (local !== null) prop.nameBy(local, 'local', 'declared');
+    const choice = chooseName(prop.names, isPropertyKey);
     if (!choice.ok) {
       refused.add(prop);
       if (choice.reason === 'conflict') {
-        refuseWith(ctx, 'contradiction', `a property has two names: ${choice.a.text} and ${choice.b.text}`, [choice.a.stmt ?? at, choice.b.stmt ?? at].filter((s, i, all): s is Stmt => s !== undefined && all.indexOf(s) === i), { where });
+        refuseWith(ctx, 'contradiction', `a property has two names: ${choice.a.text.write()} and ${choice.b.text.write()}`, pointsAt(choice.a.stmt ?? at, choice.b.stmt ?? at), { where });
       } else dropDraft(ctx, prop, 'unreadable-value', choice.reason === 'invalid' ? 'a name no schema can hold as a property key' : 'no name: no label, and the address has no local part');
       continue;
     }
-    prop.name = choice.name;
-    const placed: Place = { ...where, prop: choice.name };
-    dropInheritedIri(ctx, draft, prop, choice.name, placed);
-    for (const c of choice.agreeing) if (c.stmt !== undefined) ctx.ledger.take(c.source, c.stmt, '(key)', placed);
-    for (const c of choice.demoted) if (c.stmt !== undefined) ctx.ledger.name(c.stmt, 'second-value', `the property is named ${choice.name}, by its address or its other names: this ${c.level} says another`, placed);
+    const name = choice.name.write();
+    const placed = { ...where, prop: name };
+    dropInheritedIri(ctx, prop, choice.name, placed);
+    for (const c of choice.agreeing.each()) if (c.stmt !== undefined) ledger.take(c.source, c.stmt, '(key)', placed);
+    for (const c of choice.demoted.each()) if (c.stmt !== undefined) ledger.name(c.stmt, 'second-value', `the property is named ${name}, by its address or its other names: this ${c.level} says another`, placed);
     const other = held.get(choice.name);
     if (other !== undefined) {
-      refuseWith(ctx, 'name-collision', `two addresses give one name: ${other.termIri} and ${prop.termIri} are both the property ${choice.name} of ${where.kind} type ${where.type}`, [anchorOf(other), at].filter((s): s is Stmt => s !== undefined), { where });
+      refuseWith(ctx, 'name-collision', `two addresses give one name: ${other.term.text.write()} and ${prop.term.text.write()} are both the property ${name} of ${where.kind} type ${where.type}`,
+        [anchorOf(other), at].filter((s): s is Stmt => s !== undefined), { where });
       refused.add(other);
       refused.add(prop);
       continue;
     }
     held.set(choice.name, prop);
+    named.add({ prop, placed });
   }
-  for (const [name, prop] of held) {
+  for (const { prop, placed } of named.each()) {
     if (refused.has(prop)) continue;
-    const placed: Place = { ...where, prop: name };
     emitStructure(ctx, prop, placed);
     const fields = settle(ctx, prop, placed);
-    if (fields !== undefined) out[name] = propertyDef(fields);
+    if (fields === undefined) continue;
+    texts.build(writtenLength(placed.prop));
+    out[placed.prop] = propertyDef(fields);
   }
   return out;
 }
 
 /** The types the file builds, settled; each is checked by the schema package's own parse before it is answered. */
 function buildTypes(ctx: ReadContext): BuiltType[] {
-  const built: BuiltType[] = [];
-  for (const draft of ctx.drafts.values()) {
-    if (draft.broken || draft.kind === undefined || draft.name === undefined) continue;
-    const where: Place = { kind: draft.kind, type: draft.name };
+  const { texts } = ctx.store;
+  const built = texts.list<BuiltType>();
+  for (const draft of ctx.types.each()) {
+    if (!isLive(draft)) continue;
+    const where = draft.place;
     emitStructure(ctx, draft, where);
     const props = buildProperties(ctx, draft, where);
     const fields = settle(ctx, draft, where);
     if (fields === undefined) continue;
-    const ref = fields.get('$ref');
-    const own = [...fields.entries()].find(([f]) => f !== '$ref' && f !== 'iri');
-    if (ref !== undefined && (own !== undefined || Object.keys(props).length > 0)) {
-      refuseWith(ctx, 'contradiction', 'a type refers to a library entry and also states fields of its own', [ref.claims[0]!.stmt, ...(own === undefined ? [] : [own[1].claims[0]!.stmt])], { where });
+    const ref = fields.stmtOf('$ref');
+    if (ref !== undefined && (fields.own !== undefined || Object.keys(props).length > 0)) {
+      refuseWith(ctx, 'contradiction', 'a type refers to a library entry and also states fields of its own', [ref, ...(fields.own === undefined ? [] : [fields.own])], { where });
       continue;
     }
     const def = typeDef(fields, props);
     const parsed = TypeSchemaZ.safeParse(def);
     if (!parsed.success) {
-      refuseWith(ctx, 'invalid-schema', `the ${draft.kind} type ${draft.name} read from the file is no type schema: ${refusalOfParse(parsed.error).error}`, [], { where });
+      refuseWith(ctx, 'invalid-schema', `the ${where.kind} type ${where.type} read from the file is no type schema: ${refusalOfParse(parsed.error).error}`, [], { where });
       continue;
     }
-    built.push({ kind: draft.kind, name: draft.name, def });
+    texts.build(writtenLength(where.type));
+    built.add({ kind: where.kind, name: where.type, def });
   }
-  return built.sort((a, b) => KNOWLEDGE_TYPES.indexOf(a.kind) - KNOWLEDGE_TYPES.indexOf(b.kind) || byName(a.name, b.name));
-}
-
-// -- the schema groups of a data file (Q-955) ------------------------------------------------------------------------------------------------
-
-/**
- * The classes a subject is typed with when it declares something the mapping reads, by the source that reads it: the one list, never a namespace
- * prefix (an `owl:NamedIndividual` or an `owl:Thing` instance is a record, and so is a SHACL validation report). The classes the mapping asks the
- * file for (`withType` in `schema-from-rdf-owl.ts` and `-shacl.ts`) are all here, which `the-rdf-import-takes-as-schema-only-what-declares-one`
- * holds against their source, so the selector and the mapping cannot drift apart. `owl:Restriction` and `rdfs:Datatype` are the nodes a class or a
- * range is built from; the other OWL property kinds are declarations a file states beside the two the mapping builds from.
- */
-export const SCHEMA_DECLARING_CLASSES: Readonly<Record<SchemaSource, readonly string[]>> = Object.freeze({
-  declared: Object.freeze([
-    OWL('Ontology'), OWL('Class'), OWL('ObjectProperty'), OWL('DatatypeProperty'), OWL('AnnotationProperty'), OWL('FunctionalProperty'), OWL('Restriction'),
-    OWL('AllDisjointClasses'),
-    RDFS('Class'), RDFS('Datatype'), RDF('Property'),
-  ]),
-  shacl: Object.freeze([SH('NodeShape'), SH('PropertyShape')]),
-});
-/** The predicates only a declaration states, by source: an RDFS declaration of a class or property, and what makes a shape of one with no type. */
-export const SCHEMA_DECLARING_PREDICATES: Readonly<Record<SchemaSource, readonly string[]>> = Object.freeze({
-  declared: Object.freeze([RDFS('subClassOf'), RDFS('subPropertyOf'), RDFS('domain'), RDFS('range')]),
-  shacl: Object.freeze([SH('targetClass'), SH('targetSubjectsOf'), SH('targetObjectsOf'), SH('targetNode'), SH('path'), SH('property')]),
-});
-
-/** The test of a declaring group for the sources asked: the sets are made once, the test is called per group. */
-function declaringTest(from: readonly SchemaSource[]): (quads: readonly Quad[]) => boolean {
-  const classes = new Set(from.flatMap(source => SCHEMA_DECLARING_CLASSES[source]));
-  const predicates = new Set(from.flatMap(source => SCHEMA_DECLARING_PREDICATES[source]));
-  const type = RDF('type');
-  return (quads) => quads.some(q => predicates.has(q.predicate.value) || (q.predicate.value === type && q.object.kind === 'iri' && classes.has(q.object.value)));
-}
-
-/**
- * Is the subject of `quads` a declaration of a source in `from` (both by default): typed with one of {@link SCHEMA_DECLARING_CLASSES}, or stating
- * one of {@link SCHEMA_DECLARING_PREDICATES} of its own (a shape with no type, a property with only a domain). A data record is typed with a
- * class of a vocabulary, never with one of these.
- */
-export function isSchemaGroup(quads: readonly Quad[], from: readonly SchemaSource[] = SOURCES as readonly SchemaSource[]): boolean {
-  return declaringTest(from)(quads);
-}
-
-/** A group of a sorted file as the selector reads it: its key, its graph, its subject and its quads. */
-export interface SchemaGroupInput { key: string; graph?: { value: string }; subject: { kind: string }; quads: Quad[] }
-
-/**
- * The schema groups of a file: the keys of every declaring group (never a record with `schema` set), those of a source `from` did not ask for
- * (`notAsked`: skipped, never mapped), and the quads of the asked ones; or `over` when those quads pass the bound.
- */
-export type SchemaGroups = { kind: 'groups'; keys: Set<string>; notAsked: Set<string>; quads: Quad[] } | { kind: 'over'; limit: number };
-
-/**
- * The groups of a data file the schema option skips and builds from (Q-955; Q-755 design revision 3), read in two passes over `groups` (a
- * sorted file, read again for each pass): every {@link isSchemaGroup} of either source, and every blank node such a group reaches through its
- * objects, followed through blank nodes to any depth (a blank-node property shape, `sh:property [ ... ]`, its `sh:in` list, an OWL restriction).
- * A declaring group is never a record, whichever source `from` asks for: the groups (and the blank nodes only they reach) of a source `from`
- * does not ask for are `notAsked`, skipped and never mapped. `keyOfBlank` gives a blank object's group key in its graph (the spool's own key).
- * The asked groups' quads are collected up to `max`; one more answers `over`, before anything maps them. `max` null: the keys alone, in one
- * pass (an act that skips the groups a door already bounded).
- */
-export async function schemaGroupsOf(
-  groups: () => AsyncIterable<SchemaGroupInput>, keyOfBlank: (id: string, graph: { value: string } | undefined) => string, max: number | null,
-  from: readonly SchemaSource[] = SOURCES as readonly SchemaSource[],
-): Promise<SchemaGroups> {
-  const asked = declaringTest(from);
-  const declares = declaringTest(SOURCES as readonly SchemaSource[]);
-  const askedRoots: string[] = [];
-  const otherRoots: string[] = [];
-  /** A declaring group's or a blank subject's blank objects, by key: only these edges are kept, so a file of records holds nothing here. */
-  const blankEdges = new Map<string, string[]>();
-  const blankObjectsOf = (g: SchemaGroupInput): string[] =>
-    g.quads.filter(q => q.object.kind === 'blank').map(q => keyOfBlank((q.object as { id: string }).id, g.graph));
-  for await (const g of groups()) {
-    const declaring = declares(g.quads);
-    if (declaring) (asked(g.quads) ? askedRoots : otherRoots).push(g.key);
-    if (declaring || g.subject.kind === 'blank') {
-      const objects = blankObjectsOf(g);
-      if (objects.length > 0) blankEdges.set(g.key, objects);
-    }
-  }
-  const reach = (roots: readonly string[], into: Set<string>, besides: ReadonlySet<string>): void => {
-    const todo = [...roots];
-    while (todo.length > 0) {
-      const key = todo.pop()!;
-      if (into.has(key) || besides.has(key)) continue;
-      into.add(key);
-      todo.push(...(blankEdges.get(key) ?? []));
-    }
-  };
-  const askedKeys = new Set<string>();
-  reach(askedRoots, askedKeys, new Set());
-  const notAsked = new Set<string>();
-  reach(otherRoots, notAsked, askedKeys);
-  const keys = new Set([...askedKeys, ...notAsked]);
-  const quads: Quad[] = [];
-  if (askedKeys.size === 0 || max === null) return { kind: 'groups', keys, notAsked, quads };
-  for await (const g of groups()) {
-    if (!askedKeys.has(g.key)) continue;
-    if (quads.length + g.quads.length > max) return { kind: 'over', limit: max };
-    quads.push(...g.quads);
-  }
-  return { kind: 'groups', keys, notAsked, quads };
+  return [...built.sorted((a, b) => KNOWLEDGE_TYPES.indexOf(a.kind) - KNOWLEDGE_TYPES.indexOf(b.kind) || byName(a.name, b.name)).each()];
 }
 
 /**
@@ -479,49 +445,74 @@ const VOCAB_TERM = /^(.+\/)vocab\/(?:entity|fact|chrono|edge)\//;
  * nor `sourceBase`. When no source was given, every refusal names statements, and every subject of them is a vocabulary term under one base other
  * than the space's, each refusal says so and names `sourceBase`. Any other refusal is left as it is.
  */
-function withSourceBaseHint(refusals: SchemaRefusal[], names: AddressNames): SchemaRefusal[] {
+function withSourceBaseHint(texts: Texts, refusals: SchemaRefusal[], names: AddressNames): SchemaRefusal[] {
   const own = names.sides[0];
   if (own === undefined || refusals.length === 0 || names.sides.some(s => s.of === 'source')) return refusals;
-  const bases = new Set<string>();
+  let base: string | undefined;
   for (const refusal of refusals) {
     if (refusal.statements.length === 0) return refusals;
     for (const { subject } of refusal.statements) {
-      const base = VOCAB_TERM.exec(subject)?.[1];
-      if (base === undefined) return refusals;
-      bases.add(base);
+      const under = VOCAB_TERM.exec(subject)?.[1];
+      if (under === undefined || (base !== undefined && under !== base)) return refusals;
+      base = under;
     }
   }
-  const [base] = bases;
-  if (bases.size !== 1 || base === undefined || base === own.base) return refusals;
-  return refusals.map(r => ({ ...r, message: `${r.message} (every term of the file sits under ${base}, which is not this space's base ${own.base}: if the file is another space's export, read it with sourceBase ${base})` }));
+  if (base === undefined || base === own.base) return refusals;
+  const hint = ` (every term of the file sits under ${base}, which is not this space's base ${own.base}: if the file is another space's export, read it with sourceBase ${base})`;
+  return refusals.map(r => {
+    texts.keep(hint.length);
+    return { ...r, message: `${r.message}${hint}` };
+  });
+}
+
+/** The answer for a file past a bound: refused whole, with the bound named. The stored schema stands and nothing is taken, since a schema built from a part of a file is none. */
+function refusedForSize(options: SchemaFromRdfOptions, statements: number, bound: SchemaBound, message: string): SchemaFromRdfAnswer {
+  return {
+    typeSchemas: normalizedStored(options.stored), taken: [], notTaken: [], changes: [],
+    refusals: [{ code: 'too-large', message, statements: [], bound }],
+    counts: { statements, taken: 0, notTaken: 0, outside: statements },
+  };
 }
 
 /**
  * The type schemas the classes, properties and shapes of `quads` give, and what became of each statement. Never throws for what a file says:
- * a contradiction, a collision, a stored schema `generate` may not build into and a file over {@link SCHEMA_RDF_MAX_QUADS} are `refusals`.
+ * a contradiction, a collision, a stored schema `generate` may not build into, a file over {@link SCHEMA_RDF_MAX_QUADS} and one whose reading costs more
+ * than {@link SCHEMA_RDF_MAX_READS} are `refusals`. The statements are taken in one by one, no further than the first bound.
  *
  * @throws TypeError for options that are none (a mode that is not one, no source of declarations, no names).
  */
 export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptions): SchemaFromRdfAnswer {
   checkOptions(options);
-  const held: Quad[] = [];
-  for (const quad of quads) {
-    held.push(quad);
-    if (held.length > SCHEMA_RDF_MAX_QUADS) {
-      return {
-        typeSchemas: normalizedStored(options.stored), taken: [], notTaken: [], changes: [],
-        refusals: [{ code: 'too-large', message: `a schema file holds at most ${SCHEMA_RDF_MAX_QUADS} statements`, statements: [] }],
-        counts: { statements: held.length, taken: 0, notTaken: 0, outside: held.length },
-      };
+  const limit = Math.min(options.maxReads ?? SCHEMA_RDF_MAX_READS, SCHEMA_RDF_MAX_READS);
+  let statements = 0;
+  try {
+    const store = new Store(new Texts(limit));
+    for (const quad of quads) {
+      statements += 1;
+      if (statements > SCHEMA_RDF_MAX_QUADS) {
+        return refusedForSize(options, statements, { name: SCHEMA_RDF_BOUND_NAMES.quads, limit: SCHEMA_RDF_MAX_QUADS }, `a schema file holds at most ${SCHEMA_RDF_MAX_QUADS} statements`);
+      }
+      store.add(quad);
     }
+    return readSchema(store, options);
+  } catch (err) {
+    if (!(err instanceof SchemaReadsExceeded)) throw err;
+    return refusedForSize(options, statements, { name: SCHEMA_RDF_BOUND_NAMES.reads, limit }, schemaReadsText(limit));
   }
-  const store = new Store(held);
+}
+
+/** {@link schemaFromRdf} for the statements `store` holds. @throws SchemaReadsExceeded */
+function readSchema(store: Store, options: SchemaFromRdfOptions): SchemaFromRdfAnswer {
+  const { texts } = store;
   const ledger = new Ledger(store);
+  const storedEdges: Readonly<Record<string, unknown>> = options.stored?.edge ?? {};
   const ctx: ReadContext = {
-    store, ledger, names: options.names, drafts: new Map(), byName: new Map(), owned: new Set(), refusals: [], reifiers: [], skip: new Set(),
-    labelsWithData: options.labelsWithData ?? new Set(), storedEdges: options.stored?.edge ?? {}, probeLabels: new Set(), handled: new Set(),
+    store, ledger, lines: new ClassLines(store), ...addressReadings(texts, options.names), types: texts.list(), drafts: new Map(), holders: new Map(),
+    byName: { entity: new Map(), fact: new Map(), chrono: new Map(), edge: new Map() }, owned: new Set(), refusals: [], reifiers: texts.list(), skip: new Set(),
+    labelsWithData: options.labelsWithData ?? new Set(), storedEdge: texts.reading(label => (Object.hasOwn(storedEdges, label) ? storedEdges[label] : undefined)),
+    probeLabels: new Set(), handled: new Set(),
   };
-  const sources = new Set<string>(options.from);
+  const sources = new Set<SchemaSource>(options.from);
   if (sources.has('declared')) discoverDeclared(ctx);
   if (sources.has('shacl')) discoverShapes(ctx);
   finalizeTypes(ctx);
@@ -531,7 +522,7 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   const built = buildTypes(ctx);
   // The edge labels the file built, settled against the table of contradicting declarations: mapped or named, never handed on to be refused whole.
   settleLabelPairings(built, ledger, reservedEdgeNames());
-  ledger.sweep(ctx.owned, leftoverWhy);
+  ledger.sweep(ctx.owned, stmt => leftoverWhy(store.shortOf(stmt.predicate)));
   if (sources.has('declared')) nameTermsOutsideTheMapping(ledger);
 
   const stored = normalizedStored(options.stored);
@@ -543,7 +534,7 @@ export function schemaFromRdf(quads: Iterable<Quad>, options: SchemaFromRdfOptio
   else result = meetStored(options.mode, built, options.stored, ledger);
   const entries = ledger.entries();
   return {
-    typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: withSourceBaseHint(ctx.refusals, options.names), counts: entries.counts,
-    ...(ctx.probeLabels.size > 0 ? { probeLabels: [...ctx.probeLabels].sort(byName) } : {}),
+    typeSchemas: result.typeSchemas, taken: entries.taken, notTaken: entries.notTaken, changes: result.changes, refusals: withSourceBaseHint(texts, ctx.refusals, options.names), counts: entries.counts,
+    ...(ctx.probeLabels.size > 0 ? { probeLabels: Array.from(ctx.probeLabels, label => label.write()).sort(byName) } : {}),
   };
 }

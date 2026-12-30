@@ -21,6 +21,7 @@ import { RDF_IMPORT_ADDRESS_MAX } from '../../spaces/rdf-import-act.js';
 import {
   schemaRdfImportAct, SCHEMA_RDF_IMPORT_REFUSAL_CODES, SCHEMA_RDF_ENTRIES_NAMED_MAX, SCHEMA_RDF_FROM_DEFAULT, type SchemaRdfImportRefusal,
 } from '../../spaces/schema-rdf-import-act.js';
+import { ENTRY_VALUE_MAX } from '../../spaces/schema-rdf-entries.js';
 
 const FORBIDDEN = 403;
 
@@ -37,8 +38,8 @@ export const import_schema_rdfTool: ToolHandler = {
     + 'adds the types and properties that are absent; update also changes the stored values the file states. Nothing is deleted, and a type '
     + 'the file does not name is left as it is; only type schemas are built, never the space\'s purpose, validation mode, strict linkage or '
     + 'rules. Every statement is answered as taken (the field it set) or not taken (why), named up to '
-    + `${SCHEMA_RDF_ENTRIES_NAMED_MAX} of each and all counted. A file that contradicts itself, a name collision, an address clash or a `
-    + 'reference to a missing library entry refuses the whole file and writes nothing; run with dryRun first to see what it would build. '
+    + `${SCHEMA_RDF_ENTRIES_NAMED_MAX} of each and all counted; an entry leaves out a value of more than ${ENTRY_VALUE_MAX} characters and names its `
+    + 'field in leftOut (typeSchemas holds it whole). A file that contradicts itself, a name collision, an address clash or a reference to a missing library entry refuses the whole file and writes nothing; run with dryRun first to see what it would build. '
     + 'Same as POST /api/spaces/:id/schema-rdf.\n\n'
     + 'COST: needs `schema: write`, for a dry run too, and a file whose shapes give a type rules `schema: admin`. A space in a '
     + 'network is refused: there a schema change is the network\'s to vote on through schema_update, and the refusal '

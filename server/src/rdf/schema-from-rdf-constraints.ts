@@ -21,7 +21,7 @@
  *
  * Pure.
  */
-import { short, type NotTakenWhy, type Stmt } from './schema-from-rdf-store.js';
+import type { NotTakenWhy } from './schema-from-rdf-store.js';
 
 /** One constraint of SHACL Core (or a parameter of one) and what the reader does with it. */
 export type ConstraintRow =
@@ -68,9 +68,8 @@ export const SHACL_CONSTRAINTS: readonly ConstraintRow[] = Object.freeze([
   mapped('sh:in', ['enum'], 'the allowed values, every member a plain value'),
 ]);
 
-/** Why a statement of a shape or term the reader owns that no reader took is not taken. */
-export function leftoverWhy(stmt: Stmt): { why: NotTakenWhy; message: string } {
-  const predicate = short(stmt.quad.predicate.value);
+/** Why a statement of a shape or term the reader owns that no reader took is not taken, by its predicate as an entry names it (`sh:minCount`). */
+export function leftoverWhy(predicate: string): { why: NotTakenWhy; message: string } {
   const row = SHACL_CONSTRAINTS.find(r => r.constraint === predicate);
   if (row?.outcome === 'not-taken') return { why: row.why, message: row.reason };
   if (row?.outcome === 'mapped') return { why: 'no-field', message: `${predicate} is read where a type or property states it in a form a field holds, and is not stated so here` };

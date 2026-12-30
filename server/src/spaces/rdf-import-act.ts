@@ -73,7 +73,7 @@ import { rdfSpaceState, type RdfCaller } from '../rdf/rdf-space-state.js';
 import type { RdfFormat } from '../rdf/serialize.js';
 import { parseRdf } from '../rdf/parse.js';
 import {
-  RDF_UNSUPPORTED_ENCODING, RDF_UPLOAD_COOLDOWN, RDF_UPLOAD_STALLED, RDF_UPLOAD_TOO_SLOW, rdfDocumentRefusalOf, rdfFormatOf, refusal, type RdfDocumentRefusal,
+  NOTHING_IMPORTED, RDF_UNSUPPORTED_ENCODING, RDF_UPLOAD_COOLDOWN, RDF_UPLOAD_STALLED, RDF_UPLOAD_TOO_SLOW, rdfDocumentRefusalOf, rdfFormatOf, refusal, type RdfDocumentRefusal,
 } from '../rdf/rdf-document.js';
 import {
   RDF_IMPORT_GRAPH_BASES_MAX, RDF_IMPORT_GRAPH_BASE_MIN_CHARS, RDF_IMPORT_GRAPH_BASE_MAX_CHARS, RDF_IMPORT_INFER_SUPPORT_MAX, RdfImportParams, RdfImportStatusParams,
@@ -143,8 +143,6 @@ export const RDF_IMPORT_STORAGE_EXCEEDED = 'storage_exceeded';
 export const RDF_IMPORT_UPLOAD_STALLED = RDF_UPLOAD_STALLED;
 /** The code every space-act door answers an act the closed runner interrupted with (`api/admin-space-transfer.ts`). */
 export const RDF_IMPORT_SHUTTING_DOWN = 'shutting_down';
-/** What the import answers when it reads a file: the reader's words for what it did not do. */
-const NOTHING_IMPORTED = 'nothing was imported';
 
 /** Every code an import door or a status door answers: its own, the document reader's, the space state's, and the existence rule's. */
 export const RDF_IMPORT_REFUSAL_CODES: readonly string[] = Object.freeze([
@@ -174,6 +172,8 @@ interface RdfImportKnobs {
   window?: number;
   /** Replaces `SCHEMA_RDF_MAX_QUADS` as the bound of the schema groups an import with `schema` collects. */
   schemaMaxQuads?: number;
+  /** What the reading of those groups may cost, in place of `SCHEMA_RDF_MAX_READS` (never more than that). */
+  schemaMaxReads?: number;
   /** Replaces `SCHEMA_INFER_MAX_PREDICATES` as the most distinct predicates a file's records may use for a schema to be inferred (Q-755). */
   schemaInferMaxPredicates?: number;
   /**
@@ -806,8 +806,9 @@ async function readAndRun(
     // nothing and registers nothing.
     const built = schema
       ? await rdfImportSchemaStep().schemaAtDoor({
-        spaceId: input.spaceId, caller: input.caller, options, groups: sorted.groups, schema, dryRun, maxQuads: knobs.schemaMaxQuads, maxPredicates: knobs.schemaInferMaxPredicates,
-        maxClasses: knobs.schemaInferMaxClasses, maxPairs: knobs.schemaInferMaxPairs, subjects: sorted.subjects, memoryBytes: sorted.memoryBytes,
+        spaceId: input.spaceId, caller: input.caller, options, groups: sorted.groups, schema, dryRun, maxQuads: knobs.schemaMaxQuads, maxReads: knobs.schemaMaxReads,
+        maxPredicates: knobs.schemaInferMaxPredicates, maxClasses: knobs.schemaInferMaxClasses, maxPairs: knobs.schemaInferMaxPairs,
+        subjects: sorted.subjects, memoryBytes: sorted.memoryBytes,
       })
       : null;
     if (built?.kind === 'refused') return built;

@@ -17,7 +17,7 @@
  */
 import { KNOWLEDGE_TYPES, type KnowledgeType } from '@ythril-network/schema';
 import { sameValue } from './schema-from-rdf-drafts.js';
-import { INVERSE_NAME_TEXT, type Ledger, type Place } from './schema-from-rdf-store.js';
+import { type Ledger, type Place } from './schema-from-rdf-store.js';
 
 /** The type schemas of a space by kind, as `meta.typeSchemas` holds them. */
 export type TypeSchemasByKind = Record<KnowledgeType, Record<string, unknown>>;
@@ -109,7 +109,7 @@ function meetFields(a: Apply, target: Record<string, unknown>, fields: Array<{ p
       // A stored label whose inverse name the file states is kept as it is, so the pair's other side is held as no inverse name of it (R2-1): its
       // statements were named `inverse-name` while the claim was still to be taken, and they follow the claim to `kept-as-stored`.
       if (kind === 'edge' && field === 'inverseOf') {
-        a.ledger.renameNamed('inverse-name', INVERSE_NAME_TEXT(where.type), 'kept-as-stored', 'expand keeps the stored label as it is, so the other label of the pair is held as no inverse name of it, and no label of its own');
+        a.ledger.renameInverseNames(where.type, 'kept-as-stored','expand keeps the stored label as it is, so the other label of the pair is held as no inverse name of it, and no label of its own');
       }
     }
   }

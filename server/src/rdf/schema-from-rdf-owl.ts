@@ -19,16 +19,17 @@
  *
  * Pure.
  */
-import { MERGE_FNS, type KnowledgeType } from '@ythril-network/schema';
-import { byCodePoint, storedSideOfInversePair } from '@ythril-network/schema/internal';
-import type { Term } from './literals.js';
+import { MERGE_FNS } from '@ythril-network/schema';
+import { storedSideOfInversePair } from '@ythril-network/schema/internal';
 import {
-  INVERSE_NAME_TEXT, OWL, RDF, RDFS, XSD, YTHRIL, isIntegerDatatype, keyOf, literalValue, numberValue, plainText, renamedFromOf, RENAMED_FROM_UNREADABLE,
-  type Ledger, type NotTakenWhy, type Stmt,
+  DECLARING, hasObject, INVERSE_NAME_TEXT, objectIri, OWL, RDF, RDFS, RDF_TYPE, XSD, YTHRIL, plainText, RENAMED_FROM_UNREADABLE,
+  type Ledger, type Node, type NotTakenWhy, type Stmt, type Thing,
 } from './schema-from-rdf-store.js';
 import {
-  draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, nameKey, readCarries, readTerm, refuseWith, type PropDraft, type ReadContext, type TypeDraft,
+  draftOf, FIXED_LABEL_TEXT, isFixedLabelTerm, isLive, keepOwnAddress, nameByAddress, nameByLabels, propOf, readCarries, refuseWith,
+  type ClaimValue, type LiveType, type PropDraft, type ReadContext, type TermReading, type TypeDraft,
 } from './schema-from-rdf-drafts.js';
+import type { Items, Text, Texts } from './schema-from-rdf-texts.js';
 import { LABEL_HIERARCHY_TERMS, TYPE_RELATION_TERMS } from './schema-owl-shacl.js';
 
 /**
@@ -42,24 +43,33 @@ export const ALL_DISJOINT_PAIRS_MAX = 5_000;
 /** The fewest classes a disjointness is between, and the size of a pair: one class alone is disjoint with nothing. */
 const DISJOINT_PAIR_SIZE = 2;
 
-const CLASS_TYPES: readonly string[] = [OWL('Class'), RDFS('Class')];
+const DATA_PROPERTY_TYPES: readonly string[] = [OWL('DatatypeProperty'), RDF('Property')];
 const NUMBER_DATATYPES: readonly string[] = [XSD('decimal'), XSD('double'), XSD('float')];
 const DATE_DATATYPES: readonly string[] = [XSD('date'), XSD('dateTime'), XSD('dateTimeStamp')];
+const [LABEL, COMMENT, DOMAIN, RANGE, IS_DEFINED_BY] = [RDFS('label'), RDFS('comment'), RDFS('domain'), RDFS('range'), RDFS('isDefinedBy')] as const;
+const [OBJECT_PROPERTY, DATATYPE_PROPERTY, FUNCTIONAL_PROPERTY, INVERSE_OF] = [OWL('ObjectProperty'), OWL('DatatypeProperty'), OWL('FunctionalProperty'), OWL('inverseOf')] as const;
+const [ALL_DISJOINT_CLASSES, MEMBERS] = [OWL('AllDisjointClasses'), OWL('members')] as const;
+const [CARRIES, USUAL_UNIT, MERGE_FN, RENAMED_FROM] = [YTHRIL('carries'), YTHRIL('usualUnit'), YTHRIL('mergeFn'), YTHRIL('renamedFrom')] as const;
+const [XSD_STRING, XSD_BOOLEAN, RDFS_LITERAL] = [XSD('string'), XSD('boolean'), RDFS('Literal')] as const;
+/** What a type axiom says of an edge label beside that it is one: a mark of the label. */
+const LABEL_MARKS: ReadonlyArray<readonly [type: string, field: string]> = [
+  [FUNCTIONAL_PROPERTY, 'functional'], [OWL('InverseFunctionalProperty'), 'inverseFunctional'], [OWL('SymmetricProperty'), 'symmetric'], [OWL('TransitiveProperty'), 'transitive'],
+];
+/** Each type relation by the term the export writes it as (`TYPE_RELATION_TERMS`, Q-770). */
+const RELATIONS: ReadonlyArray<readonly [term: string, field: string]> = Object.entries(TYPE_RELATION_TERMS).map(([field, term]) => [term.value, field] as const);
+/** Each label hierarchy field by the term the export writes it as (`LABEL_HIERARCHY_TERMS`, Q-778). */
+const LABEL_RELATIONS: ReadonlyArray<readonly [term: string, field: string]> = Object.entries(LABEL_HIERARCHY_TERMS).map(([field, term]) => [term.value, field] as const);
+/** The field one of `terms` stands for, if `text` is one. */
+const fieldOf = (terms: ReadonlyArray<readonly [term: string, field: string]>, text: Text | undefined): string | undefined =>
+  (text === undefined ? undefined : terms.find(([term]) => text.is(term))?.[1]);
 
-const objectIri = (stmt: Stmt): string | null => (stmt.quad.object.kind === 'iri' ? stmt.quad.object.value : null);
+const NAME_UNREADABLE = 'a name is a plain text: a label with a language tag or a datatype is not read';
+const DESCRIPTION_UNREADABLE = 'a description is a plain text: a comment with a language tag or a datatype is not read';
+const OWN_STATEMENT = 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it';
 
-/** The labels of a term as name candidates of `draft`; a label that is no plain text is named. */
-function addLabels(ctx: ReadContext, draft: { nameBy: TypeDraft['nameBy'] }, iri: string): void {
-  for (const stmt of ctx.store.ofIri(iri, RDFS('label'))) {
-    const text = plainText(stmt.quad.object);
-    if (text === null) ctx.ledger.name(stmt, 'unreadable-value', 'a name is a plain text: a label with a language tag or a datatype is not read');
-    else draft.nameBy(text, 'label', 'declared', stmt);
-  }
-}
-
-/** Name every statement about `iri` that is not yet named: the term is none a schema holds. */
-function rejectTerm(ctx: ReadContext, iri: string, why: NotTakenWhy, message: string): void {
-  for (const stmt of ctx.store.ofIri(iri)) if (!ctx.ledger.isUsed(stmt)) ctx.ledger.name(stmt, why, message);
+/** Name every statement about `term` that is not yet named: the term is none a schema holds. */
+function rejectTerm(ctx: ReadContext, term: Node, why: NotTakenWhy, message: string): void {
+  for (const stmt of ctx.store.of(term).each()) if (!ctx.ledger.isUsed(stmt)) ctx.ledger.name(stmt, why, message);
 }
 
 /**
@@ -69,131 +79,129 @@ function rejectTerm(ctx: ReadContext, iri: string, why: NotTakenWhy, message: st
  */
 export function discoverDeclared(ctx: ReadContext): void {
   const { store } = ctx;
-  for (const subject of store.withType([OWL('Ontology')])) ctx.owned.add(keyOf(subject));
-  const both = store.withType([OWL('DatatypeProperty')]).filter(s => s.kind === 'iri' && store.isA(s.value, [OWL('ObjectProperty')]));
-  for (const subject of both) {
-    if (subject.kind !== 'iri') continue;
-    const [a] = store.ofIri(subject.value, RDF('type')).filter(s => objectIri(s) === OWL('DatatypeProperty'));
-    const [b] = store.ofIri(subject.value, RDF('type')).filter(s => objectIri(s) === OWL('ObjectProperty'));
-    ctx.owned.add(keyOf(subject));
-    ctx.skip.add(subject.value);
+  for (const subject of store.withType([OWL('Ontology')]).each()) ctx.owned.add(subject);
+  for (const subject of store.withType([OWL('DatatypeProperty')]).each()) {
+    if (subject.kind !== 'iri' || !store.isA(subject, 'label')) continue;
+    const types = store.of(subject, RDF_TYPE);
+    const [a, b] = [types.find(s => hasObject(s, DATATYPE_PROPERTY)), types.find(s => hasObject(s, OBJECT_PROPERTY))];
+    ctx.owned.add(subject);
+    ctx.skip.add(subject);
     if (a !== undefined && b !== undefined) refuseWith(ctx, 'contradiction', 'a property is declared both a datatype property and an object property', [a, b]);
   }
-  for (const subject of store.withType(CLASS_TYPES)) {
-    if (subject.kind !== 'iri' || ctx.skip.has(subject.value)) continue;
-    const iri = subject.value;
-    ctx.owned.add(keyOf(subject));
-    const read = readTerm(ctx, iri);
-    if (read.how === 'rejected') { rejectTerm(ctx, iri, read.why, read.message); continue; }
-    if (read.how === 'derived' && read.prop !== undefined) { rejectTerm(ctx, iri, 'unreadable-value', 'it is the address of a property, and a class is declared here'); continue; }
-    if (read.how === 'derived' && read.kind === 'file') { rejectTerm(ctx, iri, 'no-field', 'a file has no type: its properties are the only terms the export writes for one'); continue; }
-    if (read.how === 'derived' && read.kind === 'edge') { ctx.reifiers.push(iri); continue; }
-    const draft = draftOf(ctx, iri);
-    const classStmts = store.ofIri(iri, RDF('type')).filter(s => CLASS_TYPES.includes(objectIri(s) ?? ''));
-    draft.classStmts.push(...classStmts);
-    if (read.how === 'derived' && read.type !== null && classStmts[0] !== undefined) {
-      draft.kinds.push({ kind: read.kind as KnowledgeType, stmt: classStmts[0], source: 'declared' });
-      draft.nameBy(read.type, 'address', 'declared');
-    }
-    if (read.how === 'foreign' && classStmts[0] !== undefined) {
-      draft.claim('iri', iri, classStmts[0], 'declared');
-      if (read.stored !== undefined) { draft.kinds.push({ kind: read.stored.kind, stmt: classStmts[0], source: 'declared' }); draft.nameBy(read.stored.type, 'stored', 'declared'); }
-    }
-    addLabels(ctx, draft, iri);
+  for (const subject of store.withType(DECLARING.class).each()) {
+    if (subject.kind !== 'iri' || ctx.skip.has(subject)) continue;
+    ctx.owned.add(subject);
+    const read = ctx.readTerm(subject.text);
+    if (read.how === 'rejected') { rejectTerm(ctx, subject, read.why, read.message); continue; }
+    if (read.how === 'derived' && read.prop !== undefined) { rejectTerm(ctx, subject, 'unreadable-value', 'it is the address of a property, and a class is declared here'); continue; }
+    if (read.how === 'derived' && read.kind === 'file') { rejectTerm(ctx, subject, 'no-field', 'a file has no type: its properties are the only terms the export writes for one'); continue; }
+    if (read.how === 'derived' && read.kind === 'edge') { ctx.reifiers.add(subject); continue; }
+    const draft = draftOf(ctx, subject);
+    for (const stmt of store.of(subject, RDF_TYPE).each()) if (hasObject(stmt, DECLARING.class)) draft.classStmts.add(stmt);
+    const declared = draft.classStmts.first();
+    if (declared !== undefined) { nameByAddress(draft, read, declared, 'declared'); keepOwnAddress(draft, read, declared, 'declared'); }
+    nameByLabels(ctx, draft, store.of(subject, LABEL), 'declared', NAME_UNREADABLE);
   }
-  for (const subject of store.withType([OWL('ObjectProperty')])) {
-    if (subject.kind !== 'iri' || ctx.skip.has(subject.value)) continue;
-    const iri = subject.value;
-    ctx.owned.add(keyOf(subject));
-    const read = readTerm(ctx, iri);
-    if (read.how === 'rejected') { rejectTerm(ctx, iri, read.why, read.message); continue; }
-    if (read.how === 'derived' && read.prop !== undefined) { rejectTerm(ctx, iri, 'unreadable-value', 'it is the address of a property, and an edge label is declared here'); continue; }
-    if (isFixedLabelTerm(read, iri)) { rejectTerm(ctx, iri, 'no-field', FIXED_LABEL_TEXT); continue; }
-    const draft = draftOf(ctx, iri);
-    const typeStmt = store.ofIri(iri, RDF('type')).find(s => objectIri(s) === OWL('ObjectProperty'));
-    if (typeStmt === undefined) continue;
-    draft.labelStmts.push(typeStmt);
-    if (read.how === 'derived' && read.type !== null) {
-      draft.kinds.push({ kind: read.kind as KnowledgeType, stmt: typeStmt, source: 'declared' });
-      draft.nameBy(read.type, 'address', 'declared');
-    }
-    draft.kinds.push({ kind: 'edge', stmt: typeStmt, source: 'declared' });
-    if (read.how === 'foreign') {
-      draft.claim('iri', iri, typeStmt, 'declared');
-      if (read.stored !== undefined) { draft.kinds.push({ kind: read.stored.kind, stmt: typeStmt, source: 'declared' }); draft.nameBy(read.stored.type, 'stored', 'declared'); }
-    }
-    addLabels(ctx, draft, iri);
+  for (const subject of store.withType([OWL('ObjectProperty')]).each()) {
+    if (subject.kind !== 'iri' || ctx.skip.has(subject)) continue;
+    ctx.owned.add(subject);
+    const read = ctx.readTerm(subject.text);
+    if (read.how === 'rejected') { rejectTerm(ctx, subject, read.why, read.message); continue; }
+    if (read.how === 'derived' && read.prop !== undefined) { rejectTerm(ctx, subject, 'unreadable-value', 'it is the address of a property, and an edge label is declared here'); continue; }
+    if (isFixedLabelTerm(read, subject)) { rejectTerm(ctx, subject, 'no-field', FIXED_LABEL_TEXT); continue; }
+    const draft = draftOf(ctx, subject);
+    const declared = store.of(subject, RDF_TYPE).find(s => hasObject(s, OBJECT_PROPERTY));
+    if (declared === undefined) continue;
+    draft.labelStmts.add(declared);
+    nameByAddress(draft, read, declared, 'declared');
+    draft.kinds.add({ kind: 'edge', stmt: declared });
+    keepOwnAddress(draft, read, declared, 'declared');
+    nameByLabels(ctx, draft, store.of(subject, LABEL), 'declared', NAME_UNREADABLE);
   }
 }
 
 // -- ranges ------------------------------------------------------------------------------------------------------------------------------
 
-interface RangeRead { claims: Array<{ field: string; value: unknown }>; unread: Array<{ why: 'no-field' | 'looser-field' | 'unreadable-value'; message: string }> }
+/** What a part of a range claims, or why no field holds it. */
+interface RangeClaim { readonly field: string; readonly value: ClaimValue }
+interface Unread { readonly why: 'no-field' | 'looser-field' | 'unreadable-value'; readonly message: string }
 
-function datatypeClaim(iri: string): RangeRead {
-  if (iri === XSD('string')) return { claims: [{ field: 'type', value: 'string' }], unread: [] };
-  if (iri === XSD('boolean')) return { claims: [{ field: 'type', value: 'boolean' }], unread: [] };
-  if (NUMBER_DATATYPES.includes(iri)) return { claims: [{ field: 'type', value: 'number' }], unread: [] };
-  if (iri === RDFS('Literal')) return { claims: [], unread: [{ why: 'no-field', message: 'any literal: a property with no type takes one, and the date type this is written for is stated by the property\'s shape' }] };
-  if (isIntegerDatatype(iri)) return { claims: [], unread: [{ why: 'looser-field', message: 'whole numbers only: the type number also takes 1.5, so it would accept what this refuses' }] };
-  if (DATE_DATATYPES.includes(iri)) return { claims: [], unread: [{ why: 'looser-field', message: 'one date form: the type date takes all of them, so it would accept what this refuses' }] };
-  return { claims: [], unread: [{ why: 'no-field', message: 'a datatype no field holds' }] };
+/** What a range says, held until the whole of it is read. A range may name one part many times, and each time counts. */
+class RangeRead {
+  readonly claims: Items<RangeClaim>;
+  readonly unread: Items<Unread>;
+  constructor(readonly texts: Texts) { [this.claims, this.unread] = [texts.list(), texts.list()]; }
+
+  add(part: RangeClaim | Unread): void {
+    this.texts.keep();
+    if ('field' in part) this.claims.add(part); else this.unread.add(part);
+  }
 }
 
-function restrictionsRead(ctx: ReadContext, node: Term): RangeRead {
-  const out: RangeRead = { claims: [], unread: [] };
-  const members = ctx.store.list(node);
-  if (members === null) return { claims: [], unread: [{ why: 'unreadable-value', message: 'the restrictions are no list' }] };
-  for (const member of members) {
-    const facets = member.kind === 'blank' ? ctx.store.of(member) : [];
-    const facet = facets.length === 1 ? facets[0]! : undefined;
-    const predicate = facet?.quad.predicate.value;
-    const bound = facet === undefined ? null : numberValue(facet.quad.object);
-    if (predicate === XSD('minInclusive') && bound !== null) out.claims.push({ field: 'minimum', value: bound });
-    else if (predicate === XSD('maxInclusive') && bound !== null) out.claims.push({ field: 'maximum', value: bound });
-    else if (predicate === XSD('minExclusive') || predicate === XSD('maxExclusive')) out.unread.push({ why: 'looser-field', message: 'a bound the value must pass: a minimum or maximum accepts the bound itself' });
-    else out.unread.push({ why: 'no-field', message: 'a facet no field holds' });
+const NO_DATATYPE: Unread = { why: 'no-field', message: 'a datatype no field holds' };
+
+function readDatatype(ctx: ReadContext, datatype: Text): RangeClaim | Unread {
+  if (datatype.is(XSD_STRING)) return { field: 'type', value: 'string' };
+  if (datatype.is(XSD_BOOLEAN)) return { field: 'type', value: 'boolean' };
+  if (datatype.isOneOf(NUMBER_DATATYPES)) return { field: 'type', value: 'number' };
+  if (datatype.is(RDFS_LITERAL)) return { why: 'no-field', message: 'any literal: a property with no type takes one, and the date type this is written for is stated by the property\'s shape' };
+  if (ctx.store.literals.isInteger(datatype)) return { why: 'looser-field', message: 'whole numbers only: the type number also takes 1.5, so it would accept what this refuses' };
+  if (datatype.isOneOf(DATE_DATATYPES)) return { why: 'looser-field', message: 'one date form: the type date takes all of them, so it would accept what this refuses' };
+  return NO_DATATYPE;
+}
+
+const [MIN_INCLUSIVE, MAX_INCLUSIVE] = [XSD('minInclusive'), XSD('maxInclusive')] as const;
+const EXCLUSIVE_BOUNDS: readonly string[] = [XSD('minExclusive'), XSD('maxExclusive')];
+
+function readRestrictions(ctx: ReadContext, list: Thing, into: RangeRead): void {
+  const members = ctx.store.list(list);
+  if (members === null) { into.add({ why: 'unreadable-value', message: 'the restrictions are no list' }); return; }
+  for (const member of members.each()) {
+    const facets = member.kind === 'blank' ? ctx.store.of(member) : undefined;
+    const facet = facets?.size === 1 ? facets.first() : undefined;
+    const bound = facet === undefined ? null : ctx.store.literals.number(facet.object);
+    if (facet?.predicate.is(MIN_INCLUSIVE) === true && bound !== null) into.add({ field: 'minimum', value: bound });
+    else if (facet?.predicate.is(MAX_INCLUSIVE) === true && bound !== null) into.add({ field: 'maximum', value: bound });
+    else if (facet?.predicate.isOneOf(EXCLUSIVE_BOUNDS) === true) into.add({ why: 'looser-field', message: 'a bound the value must pass: a minimum or maximum accepts the bound itself' });
+    else into.add({ why: 'no-field', message: 'a facet no field holds' });
   }
-  return out;
 }
 
 /** The deepest a range may nest its parts: a range that holds itself is no range. */
 const RANGE_DEPTH_MAX = 16;
+const [ONE_OF, ON_DATATYPE, WITH_RESTRICTIONS, INTERSECTION_OF] = [OWL('oneOf'), OWL('onDatatype'), OWL('withRestrictions'), OWL('intersectionOf')] as const;
 
-function rangeOf(ctx: ReadContext, range: Term, depth = 0): RangeRead {
-  if (range.kind === 'iri') return datatypeClaim(range.value);
-  if (range.kind !== 'blank' || depth > RANGE_DEPTH_MAX) return { claims: [], unread: [{ why: 'no-field', message: 'a range no field holds' }] };
-  const out: RangeRead = { claims: [], unread: [] };
-  const merge = (part: RangeRead): void => { out.claims.push(...part.claims); out.unread.push(...part.unread); };
-  for (const stmt of ctx.store.of(range)) {
-    const predicate = stmt.quad.predicate.value;
-    if (predicate === RDF('type')) continue;
-    if (predicate === OWL('oneOf')) {
-      const members = ctx.store.list(stmt.quad.object);
-      const values = members === null ? null : members.map(literalValue);
-      if (values === null || values.some(v => v === null)) merge({ claims: [], unread: [{ why: 'unreadable-value', message: 'an enumeration with a member that is no plain value (or no list) is not read: a shorter list would refuse what the file allows' }] });
-      else merge({ claims: [{ field: 'enum', value: values }], unread: [] });
-    } else if (predicate === OWL('onDatatype')) {
-      const base = stmt.quad.object.kind === 'iri' ? stmt.quad.object.value : '';
-      merge(NUMBER_DATATYPES.includes(base) ? { claims: [{ field: 'type', value: 'number' }], unread: [] } : datatypeClaim(base));
-    } else if (predicate === OWL('withRestrictions')) {
-      merge(restrictionsRead(ctx, stmt.quad.object));
-    } else if (predicate === OWL('intersectionOf')) {
-      const parts = ctx.store.list(stmt.quad.object);
-      if (parts === null) merge({ claims: [], unread: [{ why: 'unreadable-value', message: 'the parts of the range are no list' }] });
-      else for (const part of parts) merge(rangeOf(ctx, part, depth + 1));
+/** Read what `range` says into `into`. */
+function rangeOf(ctx: ReadContext, range: Thing, into: RangeRead, depth = 0): void {
+  if (range.kind === 'iri') { into.add(readDatatype(ctx, range.text)); return; }
+  if (range.kind !== 'blank' || depth > RANGE_DEPTH_MAX) { into.add({ why: 'no-field', message: 'a range no field holds' }); return; }
+  for (const { predicate, object } of ctx.store.of(range).each()) {
+    if (predicate.is(RDF_TYPE)) continue;
+    if (predicate.is(ONE_OF)) {
+      const values = ctx.store.literals.values(ctx.store.list(object));
+      into.add(values === null
+        ? { why: 'unreadable-value', message: 'an enumeration with a member that is no plain value (or no list) is not read: a shorter list would refuse what the file allows' }
+        : { field: 'enum', value: values });
+    } else if (predicate.is(ON_DATATYPE)) {
+      into.add(object.kind === 'iri' ? readDatatype(ctx, object.text) : NO_DATATYPE);
+    } else if (predicate.is(WITH_RESTRICTIONS)) {
+      readRestrictions(ctx, object, into);
+    } else if (predicate.is(INTERSECTION_OF)) {
+      const parts = ctx.store.list(object);
+      if (parts === null) into.add({ why: 'unreadable-value', message: 'the parts of the range are no list' });
+      else for (const part of parts.each()) rangeOf(ctx, part, into, depth + 1);
     } else {
-      merge({ claims: [], unread: [{ why: 'no-field', message: 'a range no field holds (a union, a complement)' }] });
+      into.add({ why: 'no-field', message: 'a range no field holds (a union, a complement)' });
     }
   }
-  return out;
 }
 
-function readRange(ctx: ReadContext, stmt: Stmt, props: readonly PropDraft[]): void {
-  const read = rangeOf(ctx, stmt.quad.object);
-  for (const prop of props) for (const claim of read.claims) prop.claim(claim.field, claim.value, stmt, 'declared');
-  if (read.claims.length === 0 && read.unread.length === 0) ctx.ledger.name(stmt, 'no-field', 'a range no field holds');
-  for (const part of read.unread) ctx.ledger.name(stmt, part.why, part.message);
+function readRange(ctx: ReadContext, stmt: Stmt, props: Items<PropDraft>): void {
+  const read = new RangeRead(ctx.store.texts);
+  rangeOf(ctx, stmt.object, read);
+  for (const prop of props.each()) for (const { field, value } of read.claims.each()) prop.claim(field, value, stmt, 'declared');
+  if (read.claims.size === 0 && read.unread.size === 0) ctx.ledger.name(stmt, 'no-field', 'a range no field holds');
+  for (const { why, message } of read.unread.each()) ctx.ledger.name(stmt, why, message);
 }
 
 // -- reading -----------------------------------------------------------------------------------------------------------------------------
@@ -205,15 +213,15 @@ function readRange(ctx: ReadContext, stmt: Stmt, props: readonly PropDraft[]): v
  */
 function readInverse(ctx: ReadContext, draft: TypeDraft, stmt: Stmt): void {
   const other = objectIri(stmt);
-  const read = other === null ? undefined : readTerm(ctx, other);
+  const read = other === null ? undefined : ctx.readTerm(other.text);
   if (read?.how === 'derived' && read.kind === 'edge' && read.type !== null && read.prop === undefined) draft.claim('inverseOf', read.type, stmt, 'declared');
   else ctx.ledger.name(stmt, 'no-field', 'the other end of an inverse is read only as an edge label under the space\'s own vocabulary: any other term names no inverse name a schema holds');
 }
 
-/** A live edge label the file declares at `iri`, named and kinded, or undefined. */
-function labelDraftAt(ctx: ReadContext, iri: string | null): TypeDraft | undefined {
-  const draft = iri === null ? undefined : ctx.drafts.get(iri);
-  return draft !== undefined && !draft.broken && draft.kind === 'edge' && draft.name !== undefined ? draft : undefined;
+/** A live edge label the file declares at `term`, or undefined. */
+function labelDraftAt(ctx: ReadContext, term: Node | null): LiveType | undefined {
+  const draft = term === null ? undefined : ctx.drafts.get(term);
+  return isLive(draft) && draft.kind === 'edge' ? draft : undefined;
 }
 
 const INVERSE_TOO_LARGE_TEXT = 'the file\'s inverse pairs name more labels than the import probes for stored edges: the pair is left undecided, each property a label of its own';
@@ -227,7 +235,7 @@ const INVERSE_TOO_LARGE_TEXT = 'the file\'s inverse pairs name more labels than 
  */
 export function settleInversePairs(ctx: ReadContext): void {
   const decided = new Set<TypeDraft>();
-  for (const pair of inversePairsOf(ctx)) {
+  for (const pair of inversePairsOf(ctx).each()) {
     if (decided.has(pair.a) || decided.has(pair.b)) continue;
     const stored = settleStoredSide(ctx, pair);
     if (stored === undefined) continue;
@@ -237,23 +245,32 @@ export function settleInversePairs(ctx: ReadContext): void {
   }
 }
 
-/** One pair of edge labels the file states an `owl:inverseOf` between: `a` is the code-point-earlier address, `stmts` its statements. */
-interface InversePair { a: TypeDraft; b: TypeDraft; stmts: Stmt[] }
+/** One pair of edge labels the file states an `owl:inverseOf` between: `a` is the code-point-earlier address, `stmts` its statements, `first` the first. */
+interface InversePair { readonly a: LiveType; readonly b: LiveType; readonly first: Stmt; readonly stmts: Items<Stmt> }
 
 /** The file's `owl:inverseOf` statements between two labels it declares, grouped by the pair (either direction is one pair). */
-function inversePairsOf(ctx: ReadContext): InversePair[] {
-  const pairs = new Map<string, InversePair>();
-  for (const stmt of ctx.store.all) {
-    if (stmt.quad.predicate.value !== OWL('inverseOf') || stmt.quad.subject.kind !== 'iri') continue;
-    const s = labelDraftAt(ctx, stmt.quad.subject.value);
+function inversePairsOf(ctx: ReadContext): Items<InversePair> {
+  const { texts } = ctx.store;
+  const pairs = texts.list<InversePair>();
+  const byLabels = new Map<TypeDraft, Map<TypeDraft, InversePair>>();
+  for (const stmt of ctx.store.all.each()) {
+    if (!stmt.predicate.is(INVERSE_OF) || stmt.subject.kind !== 'iri') continue;
+    const s = labelDraftAt(ctx, stmt.subject);
     const o = labelDraftAt(ctx, objectIri(stmt));
     if (s === undefined || o === undefined || s === o) continue;
-    const [a, b] = byCodePoint(s.termIri, o.termIri) <= 0 ? [s, o] : [o, s];
-    const key = JSON.stringify([a.termIri, b.termIri]);
-    const pair = pairs.get(key);
-    if (pair === undefined) pairs.set(key, { a, b, stmts: [stmt] }); else pair.stmts.push(stmt);
+    const [a, b] = s.term.text.compareByCodePoint(o.term.text) <= 0 ? [s, o] : [o, s];
+    let others = byLabels.get(a);
+    if (others === undefined) { others = new Map(); byLabels.set(a, others); }
+    let pair = others.get(b);
+    if (pair === undefined) {
+      texts.keep();
+      pair = { a, b, first: stmt, stmts: texts.list() };
+      others.set(b, pair);
+      pairs.add(pair);
+    }
+    pair.stmts.add(stmt);
   }
-  return [...pairs.values()];
+  return pairs;
 }
 
 /**
@@ -262,95 +279,93 @@ function inversePairsOf(ctx: ReadContext): InversePair[] {
  * the pair's statements are then named and each property stays a label of its own. It settles, so it has two effects beside its answer: it names
  * the pair's statements `too-large` in that case, and it adds both labels to `probeLabels` when the data decides.
  */
-function settleStoredSide(ctx: ReadContext, { a, b, stmts }: InversePair): TypeDraft | undefined {
-  const storedInverse = (x: TypeDraft, y: TypeDraft): boolean => {
-    const def = Object.hasOwn(ctx.storedEdges, x.name!) ? ctx.storedEdges[x.name!] : undefined;
-    return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.name;
+function settleStoredSide(ctx: ReadContext, { a, b, first, stmts }: InversePair): LiveType | undefined {
+  const storedInverse = (x: LiveType, y: LiveType): boolean => {
+    const def = ctx.storedEdge(x.name);
+    return typeof def === 'object' && def !== null && (def as { inverseOf?: unknown }).inverseOf === y.place.type;
   };
-  const storedLabel = (x: TypeDraft): boolean => Object.hasOwn(ctx.storedEdges, x.name!);
+  const storedLabel = (x: LiveType): boolean => ctx.storedEdge(x.name) !== undefined;
   if (storedInverse(a, b)) return a;
   if (storedInverse(b, a)) return b;
   if (storedLabel(a) !== storedLabel(b)) return storedLabel(a) ? a : b;
   if (ctx.labelsWithData === 'too-large') {
-    for (const stmt of stmts) { ctx.handled.add(stmt.i); ctx.ledger.name(stmt, 'too-large', INVERSE_TOO_LARGE_TEXT); }
+    for (const stmt of stmts.each()) { ctx.handled.add(stmt); ctx.ledger.name(stmt, 'too-large', INVERSE_TOO_LARGE_TEXT); }
     return undefined;
   }
-  ctx.probeLabels.add(a.name!);
-  ctx.probeLabels.add(b.name!);
-  const first = stmts[0]!;
-  const subject = first.quad.subject.kind === 'iri' && first.quad.subject.value === a.termIri ? a : b;
-  const object = subject === a ? b : a;
-  const bothWays = stmts.some(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === object.termIri);
-  const side = (d: TypeDraft) => ({ iri: d.termIri, label: d.name! });
-  return storedSideOfInversePair({ subject: side(subject), object: side(object), bothWays }, ctx.labelsWithData).iri === subject.termIri ? subject : object;
+  ctx.probeLabels.add(a.name);
+  ctx.probeLabels.add(b.name);
+  const [subject, object] = first.subject === a.term ? [a, b] : [b, a];
+  const bothWays = stmts.some(s => s.subject === object.term);
+  // The two addresses are asked for their order alone, and `a` is the earlier one: a short text stands for each.
+  const side = (d: LiveType) => ({ iri: d === a ? 'a' : 'b', label: d.place.type });
+  const [one, other] = [side(subject), side(object)];
+  return storedSideOfInversePair({ subject: one, object: other, bothWays }, ctx.labelsWithData) === one ? subject : object;
 }
 
 /** Record the decision: the stored label holds the other as its inverse name, and the other is dropped, each of its statements named. */
-function recordInversePair(ctx: ReadContext, { a, b, stmts }: InversePair, stored: TypeDraft): void {
+function recordInversePair(ctx: ReadContext, { a, b, first, stmts }: InversePair, stored: LiveType): void {
   const dropped = stored === a ? b : a;
   // The stored label's own statement of the pair, else the one triple the file states (its subject is the dropped side: A13).
-  const claimed = stmts.find(s => s.quad.subject.kind === 'iri' && s.quad.subject.value === stored.termIri) ?? stmts[0]!;
-  stored.claim('inverseOf', dropped.name!, claimed, 'declared');
-  for (const stmt of stmts) ctx.handled.add(stmt.i);
-  dropInverseSide(ctx, dropped, stored.name!, claimed);
+  const claimed = stmts.find(s => s.subject === stored.term) ?? first;
+  stored.claim('inverseOf', dropped.name, claimed, 'declared');
+  for (const stmt of stmts.each()) ctx.handled.add(stmt);
+  dropInverseSide(ctx, dropped, stored.place.type, claimed);
 }
 
 /** The dropped side of a pair: no label of its own, its name and every other statement named `inverse-name`. */
-function dropInverseSide(ctx: ReadContext, dropped: TypeDraft, stored: string, claimed: Stmt): void {
+function dropInverseSide(ctx: ReadContext, dropped: LiveType, stored: string, claimed: Stmt): void {
   const { ledger } = ctx;
+  const { place, term } = dropped;
   dropped.broken = true;
   const message = INVERSE_NAME_TEXT(stored);
-  ledger.retire({ kind: 'edge', type: dropped.name! }, '(name)', 'inverse-name', message);
-  for (const stmt of ctx.store.ofIri(dropped.termIri)) {
+  ledger.retire(place, '(name)', 'inverse-name', message);
+  for (const stmt of ctx.store.of(term).each()) {
     if (stmt === claimed || ledger.isUsed(stmt)) continue;
-    ctx.handled.add(stmt.i);
+    ctx.handled.add(stmt);
     ledger.name(stmt, 'inverse-name', message);
   }
 }
 
 /** The class draft a member of an `owl:AllDisjointClasses` list names: a class the file declares, of a record kind, or undefined. */
-function classDraftAt(ctx: ReadContext, member: Term): TypeDraft | undefined {
-  if (member.kind !== 'iri' || !ctx.store.isA(member.value, CLASS_TYPES)) return undefined;
-  const draft = ctx.drafts.get(member.value);
-  return draft !== undefined && !draft.broken && draft.kind !== undefined && draft.kind !== 'edge' && draft.name !== undefined ? draft : undefined;
+function classDraftAt(ctx: ReadContext, member: Thing): LiveType | undefined {
+  if (member.kind !== 'iri') return undefined;
+  const draft = ctx.drafts.get(member);
+  return isLive(draft) && draft.kind !== 'edge' && ctx.store.isA(member, 'class') ? draft : undefined;
 }
 
-/** The `disjointWith` targets `draft` holds already, by field: its claims scanned once. */
-const disjointTargetsOf = (draft: TypeDraft): Set<string> => new Set(draft.claims.filter(c => c.field.startsWith('disjointWith.')).map(c => c.field));
-
-/** How many `disjointWith` targets `draft`, holding `held`, would have when it also took each of `later` (of its kind) as one: the targets it holds already, each once. */
-function targetsAfter(held: ReadonlySet<string>, draft: TypeDraft, later: readonly TypeDraft[]): number {
-  const targets = new Set(held);
-  for (const y of later) if (y.kind === draft.kind) targets.add(`disjointWith.${y.name!}`);
-  return targets.size;
+/** The `disjointWith` targets `draft` holds already: a look through its claims. */
+function disjointTargetsOf(draft: TypeDraft): Set<Text> {
+  const targets = new Set<Text>();
+  for (const { field, target } of draft.claims.each()) if (field === 'disjointWith' && target !== undefined) targets.add(target);
+  return targets;
 }
 
 /**
  * `owl:AllDisjointClasses` with `owl:members` (Q-776, F12, A8): the pairwise `owl:disjointWith` claims the axiom means (OWL 2 Mapping to RDF),
- * each on the member first in code-point order of its address, as `disjointWith.<other>`. A member that is no class the file declares (a foreign
+ * each on the member first in code-point order of its address, as a target of its `disjointWith`. A member that is no class the file declares (a foreign
  * class, a literal), a member listed twice and a list of fewer than two classes are named; a node of more than {@link ALL_DISJOINT_MEMBERS_MAX}
  * classes read (a foreign member or a repeat is not one), one whose pairs would pass {@link ALL_DISJOINT_PAIRS_MAX} for the file, or one that would give
  * a class more targets than a type relation lists together with the file's other `disjointWith` claims, is named `too-large` whole.
  */
 function readAllDisjointClasses(ctx: ReadContext): void {
-  const { ledger } = ctx;
+  const { ledger, store } = ctx;
   let pairsLeft = ALL_DISJOINT_PAIRS_MAX;
-  for (const node of ctx.store.withType([OWL('AllDisjointClasses')])) {
-    ctx.owned.add(keyOf(node));
-    const own = ctx.store.of(node).filter(s => !ledger.isUsed(s));
-    const typeStmts = own.filter(s => s.quad.predicate.value === RDF('type') && objectIri(s) === OWL('AllDisjointClasses'));
-    const memberStmts = own.filter(s => s.quad.predicate.value === OWL('members'));
+  for (const node of store.withType([OWL('AllDisjointClasses')]).each()) {
+    ctx.owned.add(node);
+    const own = store.of(node).where(s => !ledger.isUsed(s));
+    const typeStmts = own.where(s => s.predicate.is(RDF_TYPE) && hasObject(s, ALL_DISJOINT_CLASSES));
+    const memberStmts = own.where(s => s.predicate.is(MEMBERS));
     const nameAll = (why: NotTakenWhy, message: string): void => {
-      for (const s of [...typeStmts, ...memberStmts]) if (!ledger.isUsed(s)) ledger.name(s, why, message);
+      for (const stmts of [typeStmts, memberStmts]) for (const s of stmts.each()) if (!ledger.isUsed(s)) ledger.name(s, why, message);
     };
-    const members = memberStmts.length === 1 ? ctx.store.list(memberStmts[0]!.quad.object) : null;
-    if (members === null) { nameAll('unreadable-value', 'an AllDisjointClasses node names its classes in one list of owl:members'); continue; }
-    const membersStmt = memberStmts[0]!;
+    const membersStmt = memberStmts.size === 1 ? memberStmts.first() : undefined;
+    const members = membersStmt === undefined ? null : store.list(membersStmt.object);
+    if (membersStmt === undefined || members === null) { nameAll('unreadable-value', 'an AllDisjointClasses node names its classes in one list of owl:members'); continue; }
     // The cap counts the classes READ, not the entries of the list (R2-2): a foreign member or a repeat builds no target, so it makes a node no larger.
     // The members are named after the count, so a node past the cap is named whole (`too-large`) and no member of it is named another way first.
-    const read: TypeDraft[] = [];
+    const read: LiveType[] = [];
     const problems = new Map<NotTakenWhy, string>();
-    for (const member of members) {
+    for (const member of members.each()) {
       const draft = classDraftAt(ctx, member);
       if (draft === undefined) problems.set('no-owner', 'a member that is no class the file declares (a foreign class, a literal) names no type: the other members are read');
       else if (read.includes(draft)) problems.set('second-value', 'a class listed twice: a type is never disjoint with itself');
@@ -362,30 +377,33 @@ function readAllDisjointClasses(ctx: ReadContext): void {
     if (read.length < DISJOINT_PAIR_SIZE) { nameAll('no-field', 'an AllDisjointClasses node of fewer than two classes the file declares states no disjointness'); continue; }
     const pairs = (read.length * (read.length - 1)) / DISJOINT_PAIR_SIZE;
     if (pairs > pairsLeft) { nameAll('too-large', `the AllDisjointClasses nodes of one file make at most ${ALL_DISJOINT_PAIRS_MAX} pairs: this node is not read`); continue; }
-    read.sort((x, y) => byCodePoint(x.termIri, y.termIri));
+    read.sort((x, y) => x.term.text.compareByCodePoint(y.term.text));
     // The targets a class holds are counted over every node and every owl:disjointWith statement of the file together (V8): a node at the member
     // cap beside one statement on its first class would build a type the schema refuses, and the whole write would be refused by the type's name.
-    const held = new Map(read.map(x => [x, disjointTargetsOf(x)] as const));
-    if (read.some((x, i) => targetsAfter(held.get(x)!, x, read.slice(i + 1)) > ALL_DISJOINT_MEMBERS_MAX - 1)) {
+    const passesItsTargets = read.some((x, i) => {
+      const targets = disjointTargetsOf(x);
+      for (const y of read.slice(i + 1)) if (y.kind === x.kind) targets.add(y.name);
+      return targets.size > ALL_DISJOINT_MEMBERS_MAX - 1;
+    });
+    if (passesItsTargets) {
       nameAll('too-large', `an AllDisjointClasses node is not read when it gives a class more than ${ALL_DISJOINT_MEMBERS_MAX - 1} disjointWith targets together with the file's other statements: this one is not read`);
       continue;
     }
     pairsLeft -= pairs;
-    for (let i = 0; i < read.length; i++) {
-      for (let j = i + 1; j < read.length; j++) {
-        const [x, y] = [read[i]!, read[j]!];
-        if (x.kind === y.kind) x.claim(`disjointWith.${y.name!}`, y.name!, membersStmt, 'declared');
+    for (const [i, x] of read.entries()) {
+      for (const y of read.slice(i + 1)) {
+        if (x.kind === y.kind) x.claim('disjointWith', y.name, membersStmt, 'declared', y.name);
         else ledger.name(membersStmt, 'no-field', `classes of two kinds (${x.kind} and ${y.kind}) are disjoint by their kinds: no field holds it`);
       }
     }
-    for (const s of typeStmts) read[0]!.structural('(all-disjoint-classes)', s, 'declared');
+    for (const s of typeStmts.each()) read[0]?.structural('(all-disjoint-classes)', s, 'declared');
   }
 }
-
 /** The predicates the D-75 term set maps (b1), and the name and description a term holds: a statement of one is never "a term outside the set". */
-const B1_PREDICATES: ReadonlySet<string> = new Set([
+const B1_PREDICATES: readonly string[] = [
   RDFS('label'), RDFS('comment'), RDFS('subClassOf'), OWL('equivalentClass'), OWL('disjointWith'), OWL('inverseOf'), OWL('sameAs'), OWL('differentFrom'),
-]);
+];
+const [OWL_TERMS, RDFS_TERMS] = [OWL(''), RDFS('')] as const;
 
 /**
  * Name every OWL or RDFS statement of the file no reader answered for (Q-776: a term outside the D-75 term set is named not taken, never left
@@ -393,202 +411,192 @@ const B1_PREDICATES: ReadonlySet<string> = new Set([
  * is never named too.
  */
 export function nameTermsOutsideTheMapping(ledger: Ledger): void {
-  const isTerm = (iri: string): boolean => iri.startsWith(OWL('')) || iri.startsWith(RDFS(''));
-  for (const stmt of ledger.store.all) {
+  const isTerm = (address: Text): boolean => address.startsWith(OWL_TERMS) || address.startsWith(RDFS_TERMS);
+  for (const stmt of ledger.store.all.each()) {
     if (ledger.isUsed(stmt)) continue;
-    const { predicate, object } = stmt.quad;
+    const { predicate, object } = stmt;
     // A predicate of b1 (or a name or a description) about no term the reader takes is a statement about something else, an individual's:
     // it is no term outside the set, so it is not named with that text.
-    if (B1_PREDICATES.has(predicate.value)) continue;
-    if (!isTerm(predicate.value) && !(predicate.value === RDF('type') && object.kind === 'iri' && isTerm(object.value))) continue;
+    if (predicate.isOneOf(B1_PREDICATES)) continue;
+    if (!isTerm(predicate) && !(predicate.is(RDF_TYPE) && object.kind === 'iri' && isTerm(object.text))) continue;
     ledger.name(stmt, 'no-field', 'an OWL or RDFS term outside the terms a schema holds: no field holds it');
   }
 }
 
-/** Each type relation by the term the export writes it as (`TYPE_RELATION_TERMS`, Q-770). */
-const RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entries(TYPE_RELATION_TERMS).map(([field, term]) => [term.value, field]));
-
 /**
  * `rdfs:subClassOf`, `owl:equivalentClass` or `owl:disjointWith` of a class: the class the object's address gives under the space's own
- * vocabulary, of the same kind, is a target of the type's `field`, one claim per target (`<field>.<type>`, gathered into the list when the
- * definition is built). Any other object (a foreign class, an edge label, a restriction) names no type a schema holds, so it is named.
+ * vocabulary, of the same kind, is a target of the type's `field`, one claim per target (gathered into the list when the definition is built).
+ * Any other object (a foreign class, an edge label, a restriction) names no type a schema holds, so it is named.
  */
 function readRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: string): void {
   const other = objectIri(stmt);
-  const read = other === null ? undefined : readTerm(ctx, other);
+  const read = other === null ? undefined : ctx.readTerm(other.text);
   // A target the export gave an address of its own (the type's `iri`) is no derived name, but it is a class this same file declares, of the
   // same kind, under the name the file gives it: the relation is to that type.
   const declared = read?.how === 'foreign' && other !== null ? ctx.drafts.get(other) : undefined;
   if (read?.how === 'derived' && read.kind === draft.kind && read.type !== null && read.prop === undefined) {
-    draft.claim(`${field}.${read.type}`, read.type, stmt, 'declared');
-  } else if (declared !== undefined && !declared.broken && declared.kind === draft.kind && declared.name !== undefined) {
-    draft.claim(`${field}.${declared.name}`, declared.name, stmt, 'declared');
+    draft.claim(field, read.type, stmt, 'declared', read.type);
+  } else if (isLive(declared) && declared.kind === draft.kind) {
+    draft.claim(field, declared.name, stmt, 'declared', declared.name);
   } else {
     ctx.ledger.name(stmt, 'no-field', 'a type relation is read only to a class of the same kind under the space\'s own vocabulary: any other term names no type a schema holds');
   }
 }
 
-/** Each label hierarchy field by the term the export writes it as (`LABEL_HIERARCHY_TERMS`, Q-778). */
-const LABEL_RELATION_BY_PREDICATE: ReadonlyMap<string, string> = new Map(Object.entries(LABEL_HIERARCHY_TERMS).map(([field, term]) => [term.value, field]));
-
 /**
  * `rdfs:subPropertyOf` or `owl:equivalentProperty` of an edge label (Q-778, design h, A8): a target that is an edge label the file declares, or
  * one the space already holds, under the space's own vocabulary (or the file's own address for a label it declares) is a target of the label's
- * `field`, one claim per target (`<field>.<label>`). Any other target (no edge label of the file or the space, a datatype property, a foreign
+ * `field`, one claim per target. Any other target (no edge label of the file or the space, a datatype property, a foreign
  * term) names no label a schema holds, so this reader names it itself.
  */
 function readLabelRelation(ctx: ReadContext, draft: TypeDraft, stmt: Stmt, field: string): void {
   const other = objectIri(stmt);
-  const read = other === null ? undefined : readTerm(ctx, other);
-  const fileLabel = labelDraftAt(ctx, other);
+  const read = other === null ? undefined : ctx.readTerm(other.text);
   const derived = read?.how === 'derived' && read.kind === 'edge' && read.type !== null && read.prop === undefined ? read.type : undefined;
-  const target = fileLabel?.name ?? (derived !== undefined && (ctx.byName.has(nameKey('edge', derived)) || Object.hasOwn(ctx.storedEdges, derived)) ? derived : undefined);
-  if (target !== undefined) draft.claim(`${field}.${target}`, target, stmt, 'declared');
+  const target = labelDraftAt(ctx, other)?.name ?? (derived !== undefined && (ctx.byName.edge.has(derived) || ctx.storedEdge(derived) !== undefined) ? derived : undefined);
+  if (target !== undefined) draft.claim(field, target, stmt, 'declared', target);
   else ctx.ledger.name(stmt, 'no-field', 'a label hierarchy is read only between edge labels the file or the space declares: any other term names no label a schema holds');
 }
 
 /** The statements about a class or an edge label that read as claims: its comment, its one-only mark, its readings; the rest named. */
-function readTypeAxioms(ctx: ReadContext, draft: TypeDraft): void {
+function readTypeAxioms(ctx: ReadContext, draft: LiveType): void {
   const { ledger } = ctx;
   const label = draft.kind === 'edge';
-  for (const stmt of ctx.store.ofIri(draft.termIri)) {
-    if (ledger.isUsed(stmt) || ctx.handled.has(stmt.i)) continue;
-    const predicate = stmt.quad.predicate.value;
-    const object = objectIri(stmt);
-    if (predicate === RDF('type')) {
-      if (CLASS_TYPES.includes(object ?? '') && !label) draft.structural('(declaration)', stmt, 'declared');
-      else if (object === OWL('ObjectProperty') && label) draft.structural('(declaration)', stmt, 'declared');
-      else if (object === OWL('FunctionalProperty') && label) draft.claim('functional', true, stmt, 'declared');
-      else if (object === OWL('InverseFunctionalProperty') && label) draft.claim('inverseFunctional', true, stmt, 'declared');
-      else if (object === OWL('SymmetricProperty') && label) draft.claim('symmetric', true, stmt, 'declared');
-      else if (object === OWL('TransitiveProperty') && label) draft.claim('transitive', true, stmt, 'declared');
-    } else if (predicate === OWL('inverseOf') && label) {
+  for (const stmt of ctx.store.of(draft.term).each()) {
+    if (ledger.isUsed(stmt) || ctx.handled.has(stmt)) continue;
+    const { predicate } = stmt;
+    const relation = fieldOf(label ? LABEL_RELATIONS : RELATIONS, predicate);
+    if (predicate.is(RDF_TYPE)) {
+      const mark = label ? fieldOf(LABEL_MARKS, objectIri(stmt)?.text) : undefined;
+      if (hasObject(stmt, label ? OBJECT_PROPERTY : DECLARING.class)) draft.structural('(declaration)', stmt, 'declared');
+      else if (mark !== undefined) draft.claim(mark, true, stmt, 'declared');
+    } else if (predicate.is(INVERSE_OF) && label) {
       readInverse(ctx, draft, stmt);
-    } else if (label && LABEL_RELATION_BY_PREDICATE.has(predicate)) {
-      readLabelRelation(ctx, draft, stmt, LABEL_RELATION_BY_PREDICATE.get(predicate)!);
-    } else if (!label && RELATION_BY_PREDICATE.has(predicate)) {
-      readRelation(ctx, draft, stmt, RELATION_BY_PREDICATE.get(predicate)!);
-    } else if (predicate === RDFS('isDefinedBy')) {
-      ledger.name(stmt, 'export-description', 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it');
-    } else if (predicate === RDFS('comment')) {
-      const text = plainText(stmt.quad.object);
-      if (text === null) ledger.name(stmt, 'unreadable-value', 'a description is a plain text: a comment with a language tag or a datatype is not read');
+    } else if (relation !== undefined) {
+      if (label) readLabelRelation(ctx, draft, stmt, relation); else readRelation(ctx, draft, stmt, relation);
+    } else if (predicate.is(IS_DEFINED_BY)) {
+      ledger.name(stmt, 'export-description', OWN_STATEMENT);
+    } else if (predicate.is(COMMENT)) {
+      const text = plainText(stmt.object);
+      if (text === null) ledger.name(stmt, 'unreadable-value', DESCRIPTION_UNREADABLE);
       else draft.claim('description', text, stmt, 'declared');
-    } else if (label && (predicate === RDFS('domain') || predicate === RDFS('range'))) {
+    } else if (label && (predicate.is(DOMAIN) || predicate.is(RANGE))) {
       ledger.name(stmt, 'looser-field', 'the classes at the ends of an edge label: endpoints are checked only when the other end is an entity, so they would accept a fact where this refuses one');
     }
   }
 }
 
 /** A class that is an edge label's reifier: taken with its label when the file has the label, named when it has not. */
-function readReifier(ctx: ReadContext, iri: string): void {
+function readReifier(ctx: ReadContext, term: Node): void {
   const { ledger, store } = ctx;
-  const read = readTerm(ctx, iri);
-  const draft = read.how === 'derived' && read.type !== null ? ctx.byName.get(nameKey('edge', read.type)) : undefined;
-  for (const stmt of store.ofIri(iri)) {
+  const read = ctx.readTerm(term.text);
+  const draft = read.how === 'derived' && read.type !== null ? ctx.byName.edge.get(read.type) : undefined;
+  for (const stmt of store.of(term).each()) {
     if (ledger.isUsed(stmt)) continue;
-    const predicate = stmt.quad.predicate.value;
-    const object = objectIri(stmt);
+    const { predicate } = stmt;
     if (draft === undefined || draft.broken) {
-      if (predicate === RDF('type') || predicate === RDFS('isDefinedBy') || predicate === RDFS('label')) ledger.name(stmt, 'no-owner', 'the class of the reifiers of an edge label the file does not declare: the label is the type, and it is not built from this');
-    } else if (predicate === RDF('type') && CLASS_TYPES.includes(object ?? '')) draft.structural('(reifier)', stmt, 'declared');
-    else if (predicate === RDFS('isDefinedBy')) ledger.name(stmt, 'export-description', 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it');
-    else if (predicate === RDFS('label') && plainText(stmt.quad.object) === draft.name) draft.structural('(reifier)', stmt, 'declared');
+      if (predicate.is(RDF_TYPE) || predicate.is(IS_DEFINED_BY) || predicate.is(LABEL)) ledger.name(stmt, 'no-owner', 'the class of the reifiers of an edge label the file does not declare: the label is the type, and it is not built from this');
+    } else if (predicate.is(RDF_TYPE) && hasObject(stmt, DECLARING.class)) draft.structural('(reifier)', stmt, 'declared');
+    else if (predicate.is(IS_DEFINED_BY)) ledger.name(stmt, 'export-description', OWN_STATEMENT);
+    else if (predicate.is(LABEL) && plainText(stmt.object) === draft.name) draft.structural('(reifier)', stmt, 'declared');
   }
 }
 
+/** A type a datatype property belongs to, with the statement that says so. */
+interface Owner { readonly draft: TypeDraft; domain?: Stmt }
+
 /** The declared owners of a datatype property: the type its own address names, then the classes its domains name that the file declares. */
-function ownersOf(ctx: ReadContext, iri: string, derived: { kind: KnowledgeType | 'file'; type: string | null; prop?: string } | undefined): Array<{ draft: TypeDraft; domain?: Stmt }> {
-  const owners: Array<{ draft: TypeDraft; domain?: Stmt }> = [];
-  const own = derived?.prop !== undefined && derived.kind !== 'file' && derived.type !== null ? ctx.byName.get(nameKey(derived.kind, derived.type)) : undefined;
-  if (own !== undefined && !own.broken) owners.push({ draft: own });
-  for (const stmt of ctx.store.ofIri(iri, RDFS('domain'))) {
-    const object = stmt.quad.object;
+function ownersOf(ctx: ReadContext, term: Node, read: TermReading<Text>): Items<Owner> {
+  const owners = ctx.store.texts.list<Owner>();
+  const own = read.how === 'derived' && read.prop !== undefined && read.kind !== 'file' && read.type !== null ? ctx.byName[read.kind].get(read.type) : undefined;
+  if (own !== undefined && !own.broken) owners.add({ draft: own });
+  const held = new Set<TypeDraft>(own !== undefined && !own.broken ? [own] : []);
+  for (const stmt of ctx.store.of(term, DOMAIN).each()) {
+    const { object } = stmt;
     if (object.kind !== 'iri') { ctx.ledger.name(stmt, 'no-field', 'a domain that is no class (a union, a restriction) names no one type'); continue; }
-    const draft = ctx.drafts.get(object.value);
-    if (draft === undefined || draft.broken || draft.name === undefined || !ctx.store.isA(object.value, CLASS_TYPES)) {
+    const draft = ctx.drafts.get(object);
+    const first = own === undefined ? undefined : owners.first();
+    if (!isLive(draft) || !ctx.store.isA(object, 'class')) {
       ctx.ledger.name(stmt, 'no-owner', 'the file does not declare this class, so the property has no type to belong to');
-    } else if (owners.length > 0 && own !== undefined) {
-      const first = owners[0]!;
+    } else if (first !== undefined) {
       if (first.draft === draft) first.domain = stmt;
       else ctx.ledger.name(stmt, 'second-value', 'the property\'s own address names another type');
-    } else if (owners.some(o => o.draft === draft)) {
+    } else if (held.has(draft)) {
       ctx.ledger.name(stmt, 'second-value', 'the same domain twice');
-    } else owners.push({ draft, domain: stmt });
+    } else { held.add(draft); owners.add({ draft, domain: stmt }); }
   }
   return owners;
 }
 
-function readDataProperty(ctx: ReadContext, iri: string): void {
+function readDataProperty(ctx: ReadContext, term: Node): void {
   const { ledger, store } = ctx;
-  const read = readTerm(ctx, iri);
-  if (read.how === 'rejected') { rejectTerm(ctx, iri, read.why, read.message); return; }
+  const read = ctx.readTerm(term.text);
+  if (read.how === 'rejected') { rejectTerm(ctx, term, read.why, read.message); return; }
   if (read.how === 'derived' && (read.prop === undefined || read.kind === 'file')) {
-    rejectTerm(ctx, iri, 'no-field', read.kind === 'file' ? 'a file has no type schema: its properties are no property of one' : 'it is the address of a type, and a property is declared here');
+    rejectTerm(ctx, term, 'no-field', read.kind === 'file' ? 'a file has no type schema: its properties are no property of one' : 'it is the address of a type, and a property is declared here');
     return;
   }
-  const owners = ownersOf(ctx, iri, read.how === 'derived' ? read : undefined);
-  if (owners.length === 0) { rejectTerm(ctx, iri, 'no-owner', 'a property belongs to a type, and the file names none this one can be read to (no address of the space\'s, no declared domain)'); return; }
-  const props = owners.map(o => {
-    const prop = o.draft.prop(iri);
+  const owners = ownersOf(ctx, term, read);
+  if (owners.size === 0) { rejectTerm(ctx, term, 'no-owner', 'a property belongs to a type, and the file names none this one can be read to (no address of the space\'s, no declared domain)'); return; }
+  // Looked for once and not for each owner: the statements of a property hold a domain for every owner.
+  const declaration = read.how === 'foreign' ? store.of(term, RDF_TYPE).find(s => hasObject(s, DATA_PROPERTY_TYPES)) : undefined;
+  const labels = store.of(term, LABEL);
+  const props = store.texts.list<PropDraft>();
+  for (const owner of owners.each()) {
+    const prop = propOf(ctx, owner.draft, term);
     if (read.how === 'derived' && read.prop !== undefined) prop.nameBy(read.prop, 'address', 'declared');
-    if (read.how === 'foreign') {
-      const declaration = store.ofIri(iri, RDF('type')).find(s => objectIri(s) === OWL('DatatypeProperty') || objectIri(s) === RDF('Property'));
-      if (declaration !== undefined) prop.claim('iri', iri, declaration, 'declared');
-      if (read.stored?.prop !== undefined) prop.nameBy(read.stored.prop, 'stored', 'declared');
-    }
-    for (const stmt of store.ofIri(iri, RDFS('label'))) {
-      const text = plainText(stmt.quad.object);
-      if (text === null) ledger.name(stmt, 'unreadable-value', 'a name is a plain text: a label with a language tag or a datatype is not read');
-      else prop.nameBy(text, 'label', 'declared', stmt);
-    }
-    if (o.domain !== undefined) prop.structural('(owner)', o.domain, 'declared');
-    return prop;
-  });
-  const carries = store.ofIri(iri, YTHRIL('carries'));
-  readCarries(ctx, carries, store.ofIri(iri, YTHRIL('usualUnit')), props, 'declared');
+    if (declaration !== undefined) prop.claim('iri', term.text, declaration, 'declared');
+    if (read.how === 'foreign' && read.stored?.prop !== undefined) prop.nameBy(read.stored.prop, 'stored', 'declared');
+    nameByLabels(ctx, prop, labels, 'declared', NAME_UNREADABLE);
+    if (owner.domain !== undefined) prop.structural('(owner)', owner.domain, 'declared');
+    props.add(prop);
+  }
+  const carries = store.of(term, CARRIES);
+  readCarries(ctx, carries, store.of(term, USUAL_UNIT), props, 'declared');
   // A marked property's range is any literal (Q-1000): the kind its mark names says its type, whole mark or half.
-  const markKind = carries.length === 1 ? plainText(carries[0]!.quad.object) : null;
-  const typeOfMark = markKind === 'languages' ? 'string' : markKind === 'quantity' ? 'number' : undefined;
-  for (const stmt of store.ofIri(iri)) {
+  const marked = carries.size === 1 ? carries.first() : undefined;
+  const markKind = marked === undefined ? null : plainText(marked.object);
+  const typeOfMark = markKind?.is('languages') === true ? 'string' : markKind?.is('quantity') === true ? 'number' : undefined;
+  for (const stmt of store.of(term).each()) {
     if (ledger.isUsed(stmt)) continue;
-    const predicate = stmt.quad.predicate.value;
-    const object = objectIri(stmt);
-    if (predicate === RDF('type')) {
-      if (object === OWL('DatatypeProperty') || object === RDF('Property')) for (const p of props) p.structural('(declaration)', stmt, 'declared');
-      else if (object === OWL('FunctionalProperty')) for (const p of props) p.structural('(every property)', stmt, 'declared');
-    } else if (predicate === RDFS('isDefinedBy')) {
-      ledger.name(stmt, 'export-description', 'which ontology a term belongs to is the export\'s own statement about itself: no field holds it');
-    } else if (predicate === RDFS('comment')) {
-      const text = plainText(stmt.quad.object);
-      if (text === null) ledger.name(stmt, 'unreadable-value', 'a description is a plain text: a comment with a language tag or a datatype is not read');
-      else for (const p of props) p.claim('description', text, stmt, 'declared');
-    } else if (predicate === RDFS('range') && typeOfMark !== undefined && object === RDFS('Literal')) {
-      for (const p of props) p.claim('type', typeOfMark, stmt, 'declared');
-    } else if (predicate === RDFS('range')) {
+    const { predicate, object } = stmt;
+    if (predicate.is(RDF_TYPE)) {
+      if (hasObject(stmt, DATA_PROPERTY_TYPES)) for (const p of props.each()) p.structural('(declaration)', stmt, 'declared');
+      else if (hasObject(stmt, FUNCTIONAL_PROPERTY)) for (const p of props.each()) p.structural('(every property)', stmt, 'declared');
+    } else if (predicate.is(IS_DEFINED_BY)) {
+      ledger.name(stmt, 'export-description', OWN_STATEMENT);
+    } else if (predicate.is(COMMENT)) {
+      const text = plainText(object);
+      if (text === null) ledger.name(stmt, 'unreadable-value', DESCRIPTION_UNREADABLE);
+      else for (const p of props.each()) p.claim('description', text, stmt, 'declared');
+    } else if (predicate.is(RANGE) && typeOfMark !== undefined && hasObject(stmt, RDFS_LITERAL)) {
+      for (const p of props.each()) p.claim('type', typeOfMark, stmt, 'declared');
+    } else if (predicate.is(RANGE)) {
       readRange(ctx, stmt, props);
-    } else if (predicate === YTHRIL('mergeFn')) {
-      const text = plainText(stmt.quad.object);
-      if (text !== null && (MERGE_FNS as readonly string[]).includes(text)) for (const p of props) p.claim('mergeFn', text, stmt, 'declared');
+    } else if (predicate.is(MERGE_FN)) {
+      const text = plainText(object);
+      if (text?.isOneOf(MERGE_FNS) === true) for (const p of props.each()) p.claim('mergeFn', text, stmt, 'declared');
       else ledger.name(stmt, 'unreadable-value', 'a merge function is one of the names the schema knows');
-    } else if (predicate === YTHRIL('renamedFrom')) {
-      const names = renamedFromOf(stmt.quad.object);
-      if (names !== null) for (const p of props) p.claim('renamedFrom', names, stmt, 'declared');
+    } else if (predicate.is(RENAMED_FROM)) {
+      const earlier = store.literals.earlierNames(object);
+      if (earlier !== null) for (const p of props.each()) p.claim('renamedFrom', earlier, stmt, 'declared');
       else ledger.name(stmt, 'unreadable-value', RENAMED_FROM_UNREADABLE);
     }
   }
 }
 
+const ABOUT_THE_EXPORT: readonly string[] = [RDF_TYPE, OWL('versionIRI'), OWL('versionInfo')];
+const ABOUT_THE_SPACE: readonly string[] = [COMMENT, YTHRIL('validationMode'), YTHRIL('strictLinkage'), YTHRIL('rule')];
+
 /** The ontology node: the export's description of itself, and the space's own fields, which this reader leaves to the space. */
 function readOntology(ctx: ReadContext): void {
   const { ledger, store } = ctx;
-  for (const subject of store.withType([OWL('Ontology')])) {
-    for (const stmt of store.of(subject)) {
+  for (const subject of store.withType([OWL('Ontology')]).each()) {
+    for (const stmt of store.of(subject).each()) {
       if (ledger.isUsed(stmt)) continue;
-      const predicate = stmt.quad.predicate.value;
-      if (predicate === RDF('type') || predicate === OWL('versionIRI') || predicate === OWL('versionInfo')) {
+      if (stmt.predicate.isOneOf(ABOUT_THE_EXPORT)) {
         ledger.name(stmt, 'export-description', 'the ontology and its version are the export\'s own statement about itself: no field holds them');
-      } else if (predicate === RDFS('comment') || predicate === YTHRIL('validationMode') || predicate === YTHRIL('strictLinkage') || predicate === YTHRIL('rule')) {
+      } else if (stmt.predicate.isOneOf(ABOUT_THE_SPACE)) {
         ledger.name(stmt, 'space-level', 'a field of the space, not of a type: this reader answers type schemas only, and the space\'s own door sets it');
       }
     }
@@ -597,33 +605,32 @@ function readOntology(ctx: ReadContext): void {
 
 /** Read the declarations: the types' own axioms, the reifier classes, the datatype properties, the ontology. Types must be named and kinded first. */
 export function readDeclared(ctx: ReadContext): void {
-  for (const draft of ctx.drafts.values()) {
-    if (!draft.broken && draft.kind !== undefined && draft.name !== undefined) readTypeAxioms(ctx, draft);
-  }
-  for (const iri of ctx.reifiers) readReifier(ctx, iri);
+  for (const draft of ctx.types.each()) if (isLive(draft)) readTypeAxioms(ctx, draft);
+  for (const term of ctx.reifiers.each()) readReifier(ctx, term);
   readAllDisjointClasses(ctx);
-  const seen = new Set<string>();
+  const seen = new Set<Node>();
   const declared = ctx.store.withType([OWL('DatatypeProperty')]);
-  for (const subject of ctx.store.withType([RDF('Property')])) {
-    if (subject.kind !== 'iri' || ctx.store.isA(subject.value, [OWL('DatatypeProperty'), OWL('ObjectProperty')])) continue;
-    ctx.owned.add(keyOf(subject));
-    if (holdsPlainValues(ctx, subject.value)) declared.push(subject);
-    else rejectTerm(ctx, subject.value, 'no-field', 'a property of no declared kind: its range does not say whether it holds a plain value or a record');
+  for (const subject of ctx.store.withType([RDF('Property')]).each()) {
+    if (subject.kind !== 'iri' || ctx.store.isA(subject, 'property', 'label')) continue;
+    ctx.owned.add(subject);
+    if (holdsPlainValues(ctx, subject)) declared.add(subject);
+    else rejectTerm(ctx, subject, 'no-field', 'a property of no declared kind: its range does not say whether it holds a plain value or a record');
   }
-  for (const subject of declared) {
-    if (subject.kind !== 'iri' || seen.has(subject.value) || ctx.skip.has(subject.value)) continue;
-    seen.add(subject.value);
-    ctx.owned.add(keyOf(subject));
-    readDataProperty(ctx, subject.value);
+  for (const subject of declared.each()) {
+    if (subject.kind !== 'iri' || seen.has(subject) || ctx.skip.has(subject)) continue;
+    seen.add(subject);
+    ctx.owned.add(subject);
+    readDataProperty(ctx, subject);
   }
   readOntology(ctx);
 }
 
+const XSD_TERMS = XSD('');
+
 /** Does an RDFS property's range say it holds plain values: a datatype of XML Schema, `rdfs:Literal`, or a datatype expression? */
-function holdsPlainValues(ctx: ReadContext, iri: string): boolean {
-  return ctx.store.ofIri(iri, RDFS('range')).some(s => {
-    const range = s.quad.object;
-    if (range.kind === 'blank') return ctx.store.of(range, RDF('type')).some(t => t.quad.object.kind === 'iri' && t.quad.object.value === RDFS('Datatype'));
-    return range.kind === 'iri' && (range.value === RDFS('Literal') || range.value.startsWith(XSD('')));
+function holdsPlainValues(ctx: ReadContext, term: Node): boolean {
+  return ctx.store.of(term, RANGE).some(({ object: range }) => {
+    if (range.kind === 'blank') return ctx.store.isA(range, 'datatype');
+    return range.kind === 'iri' && (range.text.is(RDFS_LITERAL) || range.text.startsWith(XSD_TERMS));
   });
 }

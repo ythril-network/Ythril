@@ -22,7 +22,7 @@ import type { RdfFormat } from './serialize.js';
 import { reasonOutcome, type ImportMode, type ImportReasonCode } from './import-reasons.js';
 import type { Quad, Term } from './literals.js';
 import type { OpKind, ReasonEntry } from './quads-to-ops.js';
-import type { SchemaChange } from './schema-from-rdf-modes.js';
+import type { NamedChange } from '../spaces/schema-rdf-entries.js';
 import type { InferredBlock } from './schema-from-data.js';
 
 /** How many terms an inference took: types, properties and edge labels, counted whole (the audit row's `schemaInferred`). */
@@ -148,8 +148,8 @@ export interface RdfImportSchemaReport {
   notice: Record<string, unknown>;
   /** The sources the schema was read from (Q-755): `declared`, `shacl`, `data`. */
   from?: string[];
-  /** The changes the step makes, each with the `source` it was read from (named up to a bound, counted whole). */
-  changes?: SchemaChange[];
+  /** The changes the step makes, each with the `source` it was read from (named up to a bound, counted whole; a long value is left out and named). */
+  changes?: NamedChange[];
   changesCount?: number;
   /** With `data` in `from`: what the inference took, with its support and confidence, and what it named and did not infer. */
   inferred?: InferredBlock;
