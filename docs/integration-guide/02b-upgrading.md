@@ -28,6 +28,7 @@ Named volumes persist across upgrades. The server applies any pending MongoDB in
 - An entry keeps its version, its author and its times of writing. Only the text of a date changes, and a time that was stored with an offset can
   show another written day afterwards. The former texts are in a backup alone, so take one before the upgrade.
 - A date without one clear meaning stays as it was written. `filter` with `unclearDates: true` finds these entries; correct them when it suits you.
+- An [open version](04-brain-api.md#forks-list-them-and-keep-one-side) of an entry keeps its text, and gets the standard form when you keep it.
 - Until a space's stored dates were read, after this start and after each later one, its sync doors answer `503 positions_building`, which a member
   reads as "wait". Its own reads and writes go on.
 - **While a member still runs 6.x**, an entry whose date was put into the standard form can show an [open version](04-brain-api.md#forks-list-them-and-keep-one-side)

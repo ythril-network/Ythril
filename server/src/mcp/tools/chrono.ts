@@ -298,10 +298,10 @@ export const update_chronoTool: ToolHandler = {
               description: 'Replaces the stored start. ' + CHRONO_DATE_FORMS + ' With no `endsAt` it is the DUE MOMENT, so '
                 + 'moving it forward is what un-overdues an entry that has gone late — the status is derived '
                 + 'from this, not stored.\n\n'
-                + 'AND A FILTER ON `status: overdue` RETURNS BOTH KINDS: entries the clock made overdue, and '
-                + 'entries somebody STORED as overdue. `overdue` is a legal value to write, so the two are '
-                + 'mixed in any result. A caller who read only "derived from the clock" would not expect the '
-                + 'second kind, and would treat a marked entry as a clock artefact it could fix by moving the '
+                + 'AND A FILTER ON `status: overdue` WITH `deriveStatus: true` RETURNS BOTH KINDS: entries the clock '
+                + 'made overdue, and entries somebody STORED as overdue (without it, only these). `overdue` is a '
+                + 'legal value to write, so the two are mixed in that result. A caller who read only "derived from '
+                + 'the clock" would not expect the second kind, and would treat a marked entry as a clock artefact it could fix by moving the '
                 + 'date. The note belongs with `filter`, which is '
                 + 'generic and has no business describing chrono semantics.',
             },

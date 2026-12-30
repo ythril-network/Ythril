@@ -13,8 +13,9 @@
  *   read past the entry already ({@link turnWrittenDates}). An open version keeps its text until somebody keeps it, and becomes an ordinary entry then:
  *   written onto its record (`fork-keep.ts`), or as the record itself where that one is gone (`forks.ts`, {@link turnedDatesOf}).
  *
- * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`.
+ * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`, and what a row says is `sync/authored-content.ts`, a leaf too.
  */
+import { authoredContentHash, type AuthoredContent } from '../sync/authored-content.js';
 import { clearDate, unclearDateError } from '../util/clear-date.js';
 import { RequestRefusal } from '../util/errors.js';
 import { DATE_PATHS, dateAt } from './chrono-date-filter.js';
@@ -68,6 +69,13 @@ export function turnedDatesOf<T extends object>(entry: T): Partial<T> {
   const fields = new Set(Object.keys(turned).map(path => path.split('.')[0]!));
   return Object.fromEntries(Object.entries(read).filter(([field]) => fields.has(field))) as Partial<T>;
 }
+
+/**
+ * What `row` of `family` says, the dates of a chrono entry in the standard form: for asking whether two rows say the same when one of them may hold a
+ * text from before 7.0. Never for the id of an open version, which is made from the text as it was sent.
+ */
+export const contentOf = (family: string, row: Readonly<Record<string, unknown>>): AuthoredContent =>
+  authoredContentHash(family, family === 'chrono' ? turnDates(row).entry : row);
 
 /** `fields` as a door that writes one entry stores them; throws the refusal of the first date that is not clear. */
 export function statedDates<T extends object>(fields: T): T {
