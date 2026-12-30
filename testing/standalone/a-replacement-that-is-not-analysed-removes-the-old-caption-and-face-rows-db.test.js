@@ -18,14 +18,16 @@
  *     the delete.
  *  3. Nothing the runs of the old bytes wrote on the record stays (an error, a number of passages, the class): it is about a file that is
  *     gone. The record says `skipped`, and the class where the door knows it.
- *  4. The SAME bytes sent again are no replacement. All that was made of them stays, also when this time nobody says what they are and the
- *     name does not either; only a caller who asks for plain text gets plain text.
+ *  4. The SAME bytes sent again are no replacement. All that was made of them stays, or goes on being made, also when it was made only in
+ *     part and when this time nobody says what they are and the name does not either; only a caller who asks for `text` by that word gets
+ *     plain text. A removal that failed is the exception: it is made up for.
  *
  * ## Seen red
  *
  * On abe1bde3b the two causes about pictures left `<path>#media-chunk0` and `<path>#face-chunk0` in place, and the pending job of the old
  * bytes stayed claimable. On d8729b6b6 the same held for a file stored as plain text, every cause left the number of passages of the old
- * bytes on the record, and a picture sent again without its type read `skipped`.
+ * bytes on the record, and a picture sent again without its type read `skipped`. On b9160bbb4 a picture that read `partial` lost its rows when
+ * it was sent again without its type, and so did a document sent again with a format there is not.
  *
  * Run: node --test testing/standalone/a-replacement-that-is-not-analysed-removes-the-old-caption-and-face-rows-db.test.js
  * (requires a prior `npm run build:server`, and a reachable mongod)
@@ -33,8 +35,9 @@
 import { describe, it, before, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mongoSkipReason } from './_mongo-harness.mjs';
+import { SETTLED_STATUSES } from './_dispatch-door.mjs';
 import { openReplacedBytesDoor } from './_replaced-bytes-door.mjs';
-import { processingFields } from './_processing-state-writes.mjs';
+import { injectStoreFault } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -49,7 +52,7 @@ const NEW = 'the bytes of the file that replaced it, which are skipped';
 let d;
 const spaceConfig = () => d.loader.getConfig().spaces.find(s => s.id === SPACE);
 
-/** Each way a replacement is not analysed: the file, the class its record then names, the arrangement and its undoing, and what the door is told. */
+/** Each way a replacement is not analysed: the file, the class its record then names, the arrangement and its undoing, and what the door is told of the old bytes and of the new. */
 const CAUSES = {
   'over maxFileSizeBytes': { file: PICTURE, mediaType: 'image', arrange: () => d.capMediaBytes(10), undo: () => d.capMediaBytes(null) },
   'the image class off for the space': { file: PICTURE, mediaType: 'image',
@@ -58,7 +61,10 @@ const CAUSES = {
     arrange: () => { spaceConfig().documentExtraction = 'off'; }, undo: () => { delete spaceConfig().documentExtraction; } },
   'a document stored as plain text': { file: LETTER, told: { inputFormat: 'text' } },
   'a picture stored as plain text': { file: PICTURE, told: { inputFormat: 'text' } },
+  'a picture replaced by a file nobody says the kind of': { file: UNNAMED, first: { type: 'image/avif' } },
 };
+/** The states in which something was made of a file, or is being made: not `failed`, where a removal may be owed, and not `skipped`. */
+const HOLDS_SOMETHING = SETTLED_STATUSES.filter(status => !['failed', 'skipped'].includes(status));
 
 describe('a replacement that is not analysed removes the old caption and face rows (real MongoDB)', { skip }, () => {
   let cause;
@@ -67,34 +73,13 @@ describe('a replacement that is not analysed removes the old caption and face ro
   beforeEach(async () => { await d.reset(); });
   afterEach(() => { cause?.undo?.(); cause = undefined; });
 
-  /** What is stored of a file: what its record says of its processing, its job, and the rows made from it. */
-  async function stored(file) {
-    const { row, job } = await d.stateOf(file);
-    const says = Object.fromEntries(processingFields().filter(field => field in row).map(field => [field, row[field]]));
-    return { says, job, made: await d.derivedIds(file) };
-  }
-
-  /** The old bytes sent and analysed: a caption row and a face row stored, and on the record `complete` with every other field a run can write. */
-  async function analysed(file, told) {
-    await d.put(file, OLD, told);
-    const said = Object.fromEntries(processingFields().map(field => [field, `${field} of the bytes before these`]));
-    await d.files().updateOne({ _id: file }, { $set: { ...said, embeddingStatus: 'complete' } });
-    // Claimable now, as it would be once its settle delay is over: only a revocation by the replacement can keep it from a worker.
-    const { matchedCount } = await d.jobs().updateOne({ _id: file }, { $set: { claimableAfter: null } });
-    assert.equal(matchedCount, 1, 'fixture check: the old bytes have a job');
-    const ids = await d.seedDerived(file);
-    const before = await stored(file);
-    assert.deepEqual(before.made, [...ids].sort(), 'fixture check: the old rows are stored');
-    return before;
-  }
-
   /** The old bytes analysed, then replaced by bytes that are skipped. */
   async function replaceBy(name) {
     cause = CAUSES[name];
-    await analysed(cause.file);
+    await d.analysed(cause.file, OLD, cause.first);
     cause.arrange?.();
     await d.put(cause.file, NEW, cause.told);
-    return await stored(cause.file);
+    return await d.stored(cause.file);
   }
 
   for (const [name, { mediaType }] of Object.entries(CAUSES)) {
@@ -119,16 +104,40 @@ describe('a replacement that is not analysed removes the old caption and face ro
   }
 
   for (const arrival of [false, true]) {
-    it(`a picture sent again unchanged by a ${arrival ? 'peer' : 'person'} who does not say that it is one keeps all that was made of it`, async () => {
-      const before = await analysed(UNNAMED, { type: 'image/avif' });
-      await d.put(UNNAMED, OLD, { arrival });
-      assert.deepEqual(await stored(UNNAMED), before, 'bytes that did not change lost what was made of them');
+    for (const status of HOLDS_SOMETHING) {
+      it(`a picture that reads ${status}, sent again unchanged by a ${arrival ? 'peer' : 'person'} who does not say that it is one, keeps all that was made of it`, async () => {
+        await d.analysed(UNNAMED, OLD, { type: 'image/avif' });
+        await d.settle(UNNAMED, status);
+        const before = await d.stored(UNNAMED);
+        await d.put(UNNAMED, OLD, { arrival });
+        assert.deepEqual(await d.stored(UNNAMED), before, 'bytes that did not change lost what was made of them, and nothing makes it again');
+      });
+    }
+  }
+
+  for (const inputFormat of ['markdown', '']) {
+    it(`a document sent again unchanged with a format there is not (${JSON.stringify(inputFormat)}) keeps all that was made of it`, async () => {
+      const before = await d.analysed(LETTER, OLD);
+      await d.put(LETTER, OLD, { inputFormat });
+      assert.deepEqual(await d.stored(LETTER), before, 'nobody asked for plain text, and the document lost what was made of it');
     });
   }
 
+  it('rows that could not be removed are removed when the same bytes are sent again', async () => {
+    await d.analysed(UNNAMED, OLD, { type: 'image/avif' });
+    const removal = await injectStoreFault(Object.getPrototypeOf(d.jobs()), ['deleteMany'], d.jobs().collectionName);
+    try { await d.put(UNNAMED, NEW, { lenient: true }); } finally { removal.restore(); }
+    assert.ok(removal.fired() > 0, 'fixture check: no removal was refused');
+    const { says, made } = await d.stored(UNNAMED);
+    assert.equal(says.embeddingStatus, 'failed', 'the record does not say that the old rows are still there');
+    assert.notDeepEqual(made, [], 'fixture check: the old rows are still there');
+    await d.put(UNNAMED, NEW);
+    assert.deepEqual(await d.stored(UNNAMED), { says: { embeddingStatus: 'skipped' }, job: null, made: [] }, 'the rows of the replaced bytes stay for good');
+  });
+
   it('a document sent again unchanged, to be stored as plain text, is stored as that', async () => {
-    await analysed(LETTER);
+    await d.analysed(LETTER, OLD);
     await d.put(LETTER, OLD, { inputFormat: 'text' });
-    assert.deepEqual(await stored(LETTER), { says: { embeddingStatus: 'skipped' }, job: null, made: [] }, 'the caller asked for plain text, and the document is still analysed');
+    assert.deepEqual(await d.stored(LETTER), { says: { embeddingStatus: 'skipped' }, job: null, made: [] }, 'the caller asked for plain text, and the document is still analysed');
   });
 });

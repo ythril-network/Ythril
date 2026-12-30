@@ -72,10 +72,15 @@ queued to re-embed from what remains; the new run then writes a new description 
 stays, and the same bytes written again keep everything. On a peer's copy the arriving bytes remove that instance's own
 excerpt and vector the same way, and the description changes by the publisher's write, which replicates.
 
+What the record said of the old bytes' processing goes in that write too: `embeddingStatus`, `mediaJobError`, `mediaType`,
+`chunkCount`, `convertedFileId`, `conversionError`. An upload that ends right after it, for example when the server stops,
+leaves a record that says nothing of its processing. **Send the file again**: it is processed as the first time.
+
 The old caption, faces and passages stop matching when the new run starts, and the new run clears them before it calls
 any model. When the new bytes are **not analysed** (over `MAX_FILE_SIZE_BYTES`, or that class of analysis is `off` for the
-space, or documents are off) they are removed at once, in the same write, and the record reads `"skipped"`: a picture
-is never found by the caption of the one it replaced. Face labels go with the face rows (see
+space, or documents are off, or they are stored as plain text) they are removed at once, in the same write, and the record
+reads `"skipped"`: a picture is never found by the caption of the one it replaced. The same bytes sent again without their
+type, or with an `inputFormat` that does not exist, keep what was made of them, also after a `"partial"` run. Face labels go with the face rows (see
 [Face recognition](05c-face-recognition.md#a-label-the-face-already-had)).
 
 A write that cannot queue the new analysis does not fail the upload, and does not leave the record `"pending"`: the record

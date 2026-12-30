@@ -97,6 +97,8 @@ async function declineReplacement(spaceId: string, id: string, row: FileProcessi
 
 /** The statuses under which identical bytes are left exactly as they are: the work is done, or is under way. */
 const SETTLED = new Set<string>(['complete', 'pending', 'processing']);
+/** The same for bytes that are not going to be processed: what a run made only in part stays too, because no run would make it again. */
+const SETTLED_WHERE_NOTHING_RUNS = new Set<string>([...SETTLED, 'partial']);
 
 /**
  * Do these bytes need no processing because the same bytes already have it?
@@ -109,10 +111,13 @@ const SETTLED = new Set<string>(['complete', 'pending', 'processing']);
  *     partly (`failed`, `skipped`, `partial`) is retried: those are exactly the states a retry exists for.
  *
  * Getting this wrong in the other direction is invisible: a file silently never processed, discovered only when someone
- * searches for it and it is not there. So the rule refuses to guess, and one function holds it for EVERY branch of the dispatcher.
+ * searches for it and it is not there. So the rule refuses to guess, and one function holds it for EVERY branch of the dispatcher. The branch
+ * that processes nothing says `settled` itself ({@link SETTLED_WHERE_NOTHING_RUNS}).
  */
-function settledAndIdentical(prior: PriorProcessing | null | undefined, sha256: string | undefined): prior is PriorProcessing {
-  return sameKnownHash(sha256, prior?.sha256) && SETTLED.has(prior?.embeddingStatus ?? '');
+function settledAndIdentical(
+  prior: PriorProcessing | null | undefined, sha256: string | undefined, settled: ReadonlySet<string> = SETTLED,
+): prior is PriorProcessing {
+  return sameKnownHash(sha256, prior?.sha256) && settled.has(prior?.embeddingStatus ?? '');
 }
 
 export interface DispatchInput {
@@ -262,9 +267,9 @@ export async function dispatchFileProcessing(
   // run on a class that processes" and cannot tell a file nothing will ever process from one whose processing never ran;
   // an unstamped row would be offered to it for ever (bundle-48, P9). The ANSWER is unchanged (no status for plain text: the
   // write responses and the tools have never carried one for it); the row says it.
-  // The rule of the two branches above for the same bytes sent again, when nobody named a format: this time neither the name nor the type says
-  // what they are, and that is no reason to take away what was made of them. A caller who names plain text gets it.
-  if ((input.inputFormat ?? 'auto') === 'auto' && settledAndIdentical(input.prior, input.sha256)) return { resolvedFormat };
+  // The rule of the two branches above for the same bytes sent again: this time neither the name nor the type says what they are, or the caller
+  // named a format there is not, and neither is a reason to take away what was made of them. Only the word `text` asks for plain text.
+  if (input.inputFormat !== 'text' && settledAndIdentical(input.prior, input.sha256, SETTLED_WHERE_NOTHING_RUNS)) return { resolvedFormat };
   await declineReplacement(spaceId, normId, { embeddingStatus: 'skipped' }, input.prior);
   return { resolvedFormat };
 }
