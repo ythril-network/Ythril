@@ -1476,11 +1476,11 @@ for (const status of SYNC_CYCLE_STATUSES) syncCyclesTotal.labels({ network: '', 
  * How a member's turn ended, one closed list (bundle-39 D1, v4 S3): the classifier in `sync/cycle-outcome.ts` reads it as its `MEMBER_OUTCOMES` and
  * writes one of them per member per turn, on both sync doors. Declared here, not there, because this module is imported by it and imports nothing back.
  */
-export const SYNC_MEMBER_OUTCOMES = ['success', 'catching-up', 'records-refused', 'not-carried', 'peer-too-old', 'local-fault', 'interrupted', 'failed'] as const;
+export const SYNC_MEMBER_OUTCOMES = ['success', 'catching-up', 'held-for-room', 'records-refused', 'not-carried', 'peer-too-old', 'local-fault', 'interrupted', 'failed'] as const;
 
 export const syncMemberOutcomesTotal = new Counter({
   name: 'ythril_sync_member_outcomes_total',
-  help: 'Member turns of sync cycles by outcome (success, catching-up, records-refused, not-carried, peer-too-old, local-fault, interrupted, failed), on every sync door',
+  help: 'Member turns of sync cycles by outcome (success, catching-up, held-for-room, records-refused, not-carried, peer-too-old, local-fault, interrupted, failed), on every sync door',
   labelNames: ['outcome'] as const,
   registers: [register],
 });

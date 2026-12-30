@@ -23,6 +23,8 @@
  *     one stated difference (a chrono type outside the vocabulary is dropped on push only). A page that sets copies of chrono entries aside, brings open
  *     versions of them or replaces one at its version waits for its turn first and is planned in it (`sync/repeated-versions.ts`); one that waits too
  *     long has written nothing.
+ *     Then **room** is asked for once, for all the page brings (Q-982): a page that a storage limit has no room for stores nothing. That is after the turn,
+ *     so it is asked for the plan that is written, and a refusal ends the turn too.
  *  3. **Write** the winners through `writeArrivals`. A winner whose write fails (a unique-index duplicate, a store
  *     refusal) is replaced by the version the page accepted before it, so the outcome stays the sequential one. A
  *     winner the write found DIVERGED from a same-seq copy stored meanwhile is planned again and forks (`Q-232`).
@@ -62,8 +64,14 @@ import { getAllowedChronoTypes } from '../spaces/schema-validation.js';
 import { getConfig } from '../config/loader.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { versionsForRows } from '../util/version-stamp.js';
+import { SAY_ONCE_WINDOW_MS, warnOnce } from '../util/warn-once.js';
 import { withinWriteBound } from '../db/write-bound.js';
 import { TOMBSTONE_TYPE_OF } from '../config/types.js';
+import { QuotaError } from '../quota/quota.js';
+import { arrivalsGrowth, type ArrivedRecord } from '../quota/record-growth.js';
+import type { Growth, RoomHold } from '../quota/room-ledger.js';
+import { holdRoom } from '../quota/space-room.js';
+import { noteRoom } from './waits-for-room.js';
 import type { LinkageCheck } from './linkage-check.js';
 import { writeArrivals, warnArrivalsNotStored, convergeFileStamps, type ArrivalOutcome, type ArrivalRefusal } from './arrivals.js';
 import { writeResolvedElsewhere } from './resolved-elsewhere.js';
@@ -137,11 +145,56 @@ export interface AcceptOptions {
   linkage: LinkageCheck;
 }
 
-/** The families this accept plans, by their wire key: every replicated family. */
+/** A page as it arrives: what each family brings, by its wire key. */
+type ArrivingPage = Partial<Record<PayloadKey, readonly unknown[]>>;
 
-/** Accept one page — see the module docblock. Throws when the page could not be written; never for one document. */
-export async function acceptArrivingPage(
-  spaceId: string, page: Partial<Record<PayloadKey, readonly unknown[]>>, opts: AcceptOptions,
+const saidNoRoom = warnOnce<string>({ every: SAY_ONCE_WINDOW_MS });
+
+/**
+ * Accept one page — see the module docblock. Throws when the page could not be written; never for one document. A page the space or this instance has no
+ * room for throws the `QuotaError` with nothing of it stored, and its sender offers it again (Q-982).
+ */
+export async function acceptArrivingPage(spaceId: string, page: ArrivingPage, opts: AcceptOptions): Promise<Record<PayloadKey, AcceptedFamily>> {
+  let room: RoomHold | undefined;
+  try {
+    const accepted = await acceptPage(spaceId, page, opts, async (growth) => { room = await holdRoom(spaceId, growth, { arriving: true }); });
+    notePushedPage(spaceId, page, opts, false);
+    return accepted;
+  } catch (err) {
+    if (err instanceof QuotaError) notePushedPage(spaceId, page, opts, true, err);
+    throw err;
+  } finally {
+    room?.end();
+  }
+}
+
+/** Remember, and say once per window, that what a member sent waits for room here, or that it no longer does. A pull says it for a family as a whole. */
+function notePushedPage(spaceId: string, page: ArrivingPage, { door, deliveredBy }: AcceptOptions, waits: boolean, why?: QuotaError): void {
+  if (door !== 'push' || deliveredBy === undefined) return;
+  const sent = REPLICATED_FAMILIES.map(f => f.payloadKey).filter(key => (page[key]?.length ?? 0) > 0);
+  for (const what of sent) noteRoom({ spaceId, memberId: deliveredBy, side: 'here', what }, waits);
+  if (why) {
+    saidNoRoom(`${spaceId}\u0000${deliveredBy}`, () => log.warn(`sync push from ${peerText(deliveredBy)}: space '${peerText(spaceId)}': ${peerList(sent, ', ')} not taken `
+      + `because of a storage limit; the member offers them again. ${peerText(why.message)}`));
+  }
+}
+
+/** What the page brings, as the storage limits count it: the newest accepted copy of each record, the copies that swap in, and the forks. */
+async function pageGrowth(
+  spaceId: string, families: readonly ReplicatedFamily[], planOf: (family: ReplicatedFamily) => Promise<{ plan: ArrivalPlan<Arrived> }>,
+): Promise<Growth> {
+  const arrived: ArrivedRecord[] = [];
+  for (const family of families) {
+    const { accepts, swaps, fileSwaps, forks } = (await planOf(family)).plan;
+    const docs = [...[...accepts.values()].map(versions => versions.at(-1)!), ...swaps, ...fileSwaps, ...forks].map(a => a.doc);
+    arrived.push(...docs.map(doc => ({ collection: family.collection, kind: RECORD_TYPE_OF[family.collection], doc })));
+  }
+  return arrivalsGrowth(spaceId, arrived);
+}
+
+/** The body of {@link acceptArrivingPage}. `askRoom` is asked once, after the page is planned and before the first write of it. */
+async function acceptPage(
+  spaceId: string, page: ArrivingPage, opts: AcceptOptions, askRoom: (growth: () => Promise<Growth>) => Promise<void>,
 ): Promise<Record<PayloadKey, AcceptedFamily>> {
   return withinWriteBound(() => inTurnOfVersions(spaceId, async takeTurn => {
     // A space that owes its positions stores nothing and answers `positions_building` (held, to a sender): asked before any element is read.
@@ -238,6 +291,8 @@ export async function acceptArrivingPage(
           throw new EdgeIdentityBuilding(spaceId);
         }
       }
+      // Room for the whole page or for none of it. Its plans are read ahead only where a limit is set; the loop below takes them as they are.
+      await askRoom(() => pageGrowth(spaceId, REPLICATED_FAMILIES.filter(f => sound[f.payloadKey].length > 0), f => planOf(f.payloadKey, f.collection)));
       for (const { payloadKey: key, collection } of REPLICATED_FAMILIES) {
         const items = sound[key];
         if (items.length === 0) continue;

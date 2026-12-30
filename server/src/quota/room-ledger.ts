@@ -10,7 +10,8 @@
  *
  * - **Many writers that each fit alone and pass the limit together.** Between two measurements every promise counts beside the figure.
  * - **A refusal by an old figure.** Somebody deletes to make room and is refused all the same. So a refusal rests on a measurement that began after
- *   the question. A pass does not need one: the kept figure with the promises is never below what is stored.
+ *   the question. A pass does not need one: the kept figure with the promises is never below what is stored. What arrives from another member is the
+ *   exception (`arriving`): it is offered again by itself, so the kept figure turns it away at once and is renewed for the next time.
  * - **A store that is measured to death.** All who wait at one moment share one measurement; the figure behind a pass is renewed after
  *   {@link RENEW_AFTER_MS} at the earliest and never sooner than {@link REST_PER_MEASURED} times what the last one took.
  * - **An outage made of a missing figure.** A measurement that fails, or that a question has waited {@link ROOM_WAIT_MS} for, refuses nobody. While one
@@ -49,8 +50,8 @@ export interface RoomShort { readonly limit: RoomLimit; readonly wouldTake: numb
 export type RoomAnswer = { readonly held: RoomHold; readonly short?: undefined } | { readonly short: RoomShort; readonly held?: undefined };
 
 export interface AskOptions {
-  /** The caller cannot wait: the kept figure decides, and without one the operation passes. The next question finds a newer figure. */
-  readonly arriving?: boolean;
+  /** It comes again by itself when it is refused: the kept figure decides, however old, and only a first one is waited for. */
+  readonly arriving?: boolean | undefined;
   /** Free what can be freed; true when something was. Asked once, before a refusal. */
   readonly makeRoom?: (() => Promise<boolean>) | undefined;
 }
@@ -125,11 +126,15 @@ export class RoomLedger<F extends Amount = Amount> {
   /** May an operation that adds `growth` run under `limits`? With `held`, its room is promised until the caller ends it. */
   async ask(growth: Growth, limits: readonly RoomLimit[], { arriving = false, makeRoom }: AskOptions = {}): Promise<RoomAnswer> {
     let asked = whole(growth);
-    if (arriving) return this.askAtOnce(asked, limits);
     if (this.fits(asked, limits)) return this.passed(asked);
     if (growth.replaced) {
       asked = minus(asked, whole(await growth.replaced()));
       if (this.fits(asked, limits)) return this.passed(asked);
+    }
+    const turnedAway = arriving && this.current ? this.shortOf(asked, limits) : undefined;
+    if (turnedAway) {
+      void this.begunFromNow();
+      return { short: turnedAway };
     }
     let until = this.now() + ROOM_WAIT_MS;
     let again = 0;
@@ -150,13 +155,6 @@ export class RoomLedger<F extends Amount = Amount> {
       }
       return { short };
     }
-  }
-
-  private askAtOnce(asked: Amount, limits: readonly RoomLimit[]): RoomAnswer {
-    const short = this.kept ? this.shortOf(asked, limits) : undefined;
-    // Whoever is turned away comes back, and a first question leaves a figure for the one after it.
-    if (short || !this.current) void this.begunFromNow(); else this.renewWhenDue();
-    return short ? { short } : { held: this.hold(asked) };
   }
 
   private passed(asked: Amount): RoomAnswer {

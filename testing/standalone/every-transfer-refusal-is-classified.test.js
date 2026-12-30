@@ -155,6 +155,13 @@ describe('a peer that holds one family is classified, and does not end the space
     assert.equal(await transferRefusal(answer(503, { error: 'x', code: errors.POSITIONS_BUILDING })), 'held', 'the space-wide hold is unchanged');
   });
 
+  it('transferRefusal reads 507 storage_exceeded as no-room (Q-982), and a 507 that is not ours as a failure', async () => {
+    const { transferRefusal } = await import('../../server/dist/sync/held-answer.js');
+    assert.equal(await transferRefusal(answer(507, { error: 'x', code: 'storage_exceeded', storageExceeded: true, limit: 'space' })), 'no-room');
+    assert.equal(await transferRefusal(answer(507, '<html>Insufficient Storage</html>')), 'failed', 'a proxy\'s disk is not the member\'s limit');
+    assert.equal(await transferRefusal(answer(500, { error: 'x', code: 'storage_exceeded' })), 'failed');
+  });
+
   it('TransferRefusal names family-held, and the push of a family does not hand it to the turn', () => {
     const answerSrc = readFileSync(`${REPO_ROOT}/${HELD_ANSWER}`, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
     const union = answerSrc.match(/export type TransferRefusal\s*=([^;]*);/);

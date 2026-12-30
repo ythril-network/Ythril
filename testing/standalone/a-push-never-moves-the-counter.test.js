@@ -44,6 +44,7 @@ const TAKES_A_RECEIVED_SEQ = /\.seq\b|seq:\s*z\.|Incoming\w+Doc|isSeqImplausible
 const ARRIVAL_WRITERS = [
   ['server/src/sync/arrivals.ts', 'writeArrivals'],
   ['server/src/sync/accept-page.ts', 'acceptArrivingPage'],
+  ['server/src/sync/accept-page.ts', 'acceptPage'],   // its body, run once there is room for the page (Q-982)
   ['server/src/sync/tombstone-apply.ts', 'applyPeerTombstones'],
 ];
 

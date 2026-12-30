@@ -354,11 +354,3 @@ export async function listFilesRecursive(spaceId: string, dirPath: string): Prom
   await walk(absDir);
   return out;
 }
-
-export interface QuotaCheckResult {
-  /** true = proceed with write; false = reject with 507 */
-  allowed: boolean;
-  /** true = within hard limit but past soft limit — caller should include storageWarning */
-  softWarning: boolean;
-}
-

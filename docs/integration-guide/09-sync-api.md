@@ -87,6 +87,7 @@ member and network, `{ "networkId", "instanceId", "label", "outcome", "reason" }
 |---|---|---|
 | `success` | every transfer finished | "every transfer with the peer completed" |
 | `catching-up` | a transfer stopped at its page bound; the mark advanced and the next cycle goes on | "the peer answered; a transfer reached the cycle's page bound and continues next cycle" |
+| `held-for-room` | a storage limit is reached here or at the peer: what does not fit waits and is offered again every cycle, and `held` names the space and the side that is full ([no room](#no-room-for-what-arrives)) | "the peer answered; some data waits for room, because a storage limit is reached here or at the peer" |
 | `records-refused` | the peer answered; it refused some records (counted, never a reason to stop) | "the peer answered and refused some records by its own rules" |
 | `not-carried` | the peer declined a space it does not carry or has not accepted yet; its other spaces synced, and `declined` names the space | "the peer answered; it does not carry every space of the network, or has not accepted one yet" |
 | `peer-too-old` | the peer answers in the pre-6.0 shape or is below this instance's version floor: nothing was exchanged and no failure was counted against it | "the peer runs a version this one cannot sync with" |
@@ -318,6 +319,21 @@ A space that is still **building its positions** (it carries rows without one, o
 On a pub/sub network, a subscriber that has left a space receives `423` with `code: "space_declined"` once for it. The publisher then stops sending that space to the subscriber until the subscriber announces it again (after a restart it asks once more), and such a space is listed as `declined` in the sync history, not as held.
 
 On every network type, a member that does not carry a space of the network answers the same `423` with a `reason`: `not-carried` (the member does not have the space), or `waiting` (it was announced there and the member's operator has not accepted it yet). Only that space is left out; the member's other spaces sync, the cycle is `partial`, and the space is asked for again once a day. Treat a `reason` you do not know as declined. The rules are in the [sync protocol](../sync-protocol.md#a-declined-space).
+
+### No room for what arrives
+
+What a peer sends is held to the receiver's [storage limits](17-quotas-pagination-oidc.md#storage-quotas), the space's own `maxGiB` and the
+instance's. A push route or a peer's upload that has no room answers `507` with `code: "storage_exceeded"` and `limit`, and has stored nothing of the
+page or file. A peer's token is not told how much is stored or allowed, so `usedGiB` and `limitGiB` are left out.
+
+- **It waits; it is no failure.** Keep your watermark and send the page again on your next cycle. No member failure is counted, and the member's turn
+  reads `held-for-room`. `held` lists the space with the side that is full: "no room here: the space or this instance is at its storage limit" or
+  "the member has no room: it is at its storage limit", and `families` names what waits (`files` for the bytes of files).
+- **Deletions still arrive**, so a deletion on one side makes room on the other. Other spaces and other families of the space go on.
+- **What makes nothing bigger is taken**, also by a full space: a page of records it holds already, a shorter text, a smaller file.
+- **Files:** a pull asks before it fetches a body, on the size the manifest declares. After a refused push, only files of at most half that size are
+  offered to the peer in the same cycle, so one large file keeps no small ones back.
+- **Raising the limit, or deleting something, is all it takes**: the next cycle delivers what waited.
 
 ### Common Query Parameters
 
@@ -721,7 +737,7 @@ answer is lost is read back while the hold is still held. On the serving instanc
   document is queued for conversion, an image, audio or video file for its media pipeline, anything it does not analyse
   is marked `skipped`), and **nothing is announced**: no `file.created` webhook and no live-view event, as for a synced
   record. A changed version replaces the previous version's passages. A peer's metadata in the upload body (`description`, `tags`, `properties`, or `ttlDays` in the query) is refused `400` before anything is staged: it arrives by metadata sync.
-  A pull checks the space quota **before** it fetches a body (on the size the manifest declares), and a pull whose record
+  A pull asks for [room](#no-room-for-what-arrives) **before** it fetches a body (on the size the manifest declares), and a pull whose record
   write fails removes the bytes it wrote (it keeps them when the database did not answer) and redoes the file next cycle;
   a file already held with no row is taken back and delivered again, and one whose row names other bytes than the disk's
   or that never went through processing is brought up to date, a few per space per cycle.
@@ -770,6 +786,9 @@ nothing has written to it, and re-reads only a collection that was written; the 
 every call (unchanged bytes are not re-hashed). A call with no write and no file change in between returns the
 stored root as it was, so `computedAt` is when THIS root was computed — not necessarily now. A kept root is the
 root a full recompute gives, by construction.
+
+**`heldForRoom: true` says that something a peer sent waits here for [room](#no-room-for-what-arrives)**; the key is absent otherwise. The two roots then
+differ although nothing is lost, so a difference is not reported as `MERKLE_DIVERGENCE` while either side has something waiting.
 
 What is excluded follows one rule, worth knowing if you are comparing roots yourself: **a field that is hashed
 must replicate, as it is.** The local-only fields are out: `embedding`, `embeddingModel`, `embeddingConfiguration` and `matchedText` are

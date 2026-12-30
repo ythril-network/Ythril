@@ -11,6 +11,9 @@
  * root, a timeout, a store error computing our own root: each is `'unknown'`, never `'mismatch'` and never `'match'`. Read
  * as a mismatch it would arm a repair for a space where nobody disagrees; read as a match it would clear one that is owed.
  *
+ * **A full space read as a loss (Q-982).** What waits for room, on either side, makes the roots differ, and nothing is lost: it is sent again. So a
+ * difference is `'unknown'` while something waits here or with this member, or while the member says of itself that it does (`heldForRoom`).
+ *
  * Non-fatal and never throws: the check does not block the sync or modify data.
  */
 import { boundedJson } from '../util/bounded-read.js';
@@ -18,6 +21,10 @@ import { log, peerText } from '../util/log.js';
 import { peerSafeFetch } from './peer-fetch.js';
 import { transferRefusal, turnSignal, type ExchangeTurn } from './held-answer.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
+import { warnOnce } from '../util/warn-once.js';
+import { waitsHere, waitsWith } from './waits-for-room.js';
+
+const saidWaits = warnOnce<string>();
 
 /** What one check concluded: the roots are equal, they differ, or the check could not tell. */
 export type MerkleComparison = 'match' | 'mismatch' | 'unknown';
@@ -78,7 +85,7 @@ export async function checkMerkleWithPeer(
       return 'unknown';
     }
 
-    const peerResult = await boundedJson<{ root?: string; leafCount?: number }>(peerResp, 'sync peer');
+    const peerResult = await boundedJson<{ root?: string; leafCount?: number; heldForRoom?: unknown }>(peerResp, 'sync peer');
     const peerRoot = peerResult.root;
 
     if (!peerRoot) {
@@ -86,6 +93,13 @@ export async function checkMerkleWithPeer(
       return 'unknown';
     }
 
+    const waits = `${spaceId}\u0000${member.instanceId}`;
+    if (localResult.root !== peerRoot && (peerResult.heldForRoom === true || waitsHere(spaceId) || waitsWith(spaceId, member.instanceId))) {
+      saidWaits(waits, () => log.info(`Merkle check for space '${peerText(spaceId)}' with peer '${peerText(member.label)}': the two sides differ while data waits `
+        + 'for room, because one of them is at a storage limit; compared again once it has room'));
+      return 'unknown';
+    }
+    saidWaits.forget(waits);
     if (localResult.root !== peerRoot) {
       await reportDivergence({
         spaceId, peerLabel: member.label, peerInstanceId: member.instanceId, networkLabel: net.label,

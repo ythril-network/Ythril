@@ -31,3 +31,8 @@ export function quotaAnswer(err: unknown): { status: typeof NO_ROOM_STATUS; body
   const { message, area, usedGiB, limitGiB } = err;
   return { status: NO_ROOM_STATUS, body: { error: message, code: NO_ROOM_CODE, storageExceeded: true, limit: area, usedGiB, limitGiB } };
 }
+
+/** The same for a member that sends its records or files: it learns that they wait, and not how much this instance holds. */
+export function quotaBodyForMember({ area }: QuotaError): Omit<NoRoomBody, 'usedGiB' | 'limitGiB'> {
+  return { error: 'There is no room for this here: a storage limit is reached. Offer it again later.', code: NO_ROOM_CODE, storageExceeded: true, limit: area };
+}

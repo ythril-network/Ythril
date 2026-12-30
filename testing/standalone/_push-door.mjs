@@ -259,6 +259,8 @@ async function assemblePushDoor({ suite, spaces, monitorCommands, mongo, tmpDir,
     await new Promise((resolve, reject) => resolveNetworkSpaceAlias(req, {}, (e) => (e ? reject(e) : resolve())));
     const localSpace = req.query.spaceId;
     const res = {
+      // As Express sets it: a sender asks there whose request it answers.
+      req,
       code: 200, body: undefined, sent: false, counterAtResponse: undefined, headers: {},
       status(c) { this.code = c; return this; },
       // A door that answers a retryable 503 says when to retry (`Retry-After`, bundle-30).

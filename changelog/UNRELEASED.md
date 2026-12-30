@@ -32,6 +32,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | No 200-type limit per kind: a schema that grows at the storage hard limit is refused `507`, one over 10 MiB `413`; a single-type write over the rule limits `400` | Keep a schema within the limits |
 | A space's `maxGiB` is enforced: a save that would pass it is refused `507`. It counts files, records with their vectors and unfinished uploads; until now it was only shown | Raise or remove a limit that is near what the space holds |
 | The instance's hard storage limits hold for every save, no longer only for facts, batches, uploads and schemas | Look at the storage figures in `GET /api/spaces` before the upgrade, and raise a limit that is near |
+| Sync is held to the storage limits: while something has no room, on either side, the cycle reads `partial`, the member `held-for-room`, and `sync.cycle.completed` stays out | Raise the limit or delete something; what waited then arrives by itself |
 | A stored schema over a new limit for its rules goes on working, but a save that carries all its types, as the settings page sends it, is refused. A member that gets such a schema keeps the one it has | Shorten the counts in the patterns that the refusal names, or hold fewer rules |
 | The audit row of a call a guard refused names the token it refused; it was empty | None; read `tokenId` on `403` and `429` rows |
 | An edit other writes outran three times answers `409 write_race_lost`, not `404`; so does an upload (it was `500`), the file unchanged | Retry it |
@@ -215,6 +216,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Storage limits:** saves that run at the same moment no longer pass a hard limit together, and a save right after a delete is judged by what is stored then.
 - **Storage limits:** an upload in parts is refused at its first part when the whole file has no room. Parts of an upload that nobody went on with for an hour are removed when a save in the space needs their room.
 - **Storage limits:** an ingest that has no room for its text is refused before a model is called, and an RDF import before its first record is written.
+- **Storage limits:** what a network member sends is held to them too. What has no room waits and is offered again every cycle: nothing is lost, deletions still arrive and no member counts as failing. The space is listed as `held` with the side that is full.
 - **Data quality:** the duplicate and contradiction lists answer `403` for a named `space` the token cannot read; their summaries, a contradiction's `fields` and a metadata conflict's `current` and `losing` show only with read on knowledge or files.
 - **Data quality:** a body the review routes refuse names its field first (`ids: ids must be a non-empty array`); an id over 1024 characters is `400`, was `404`, and a `rename` over the peer path length is refused.
 - **Data quality:** the duplicate and contradiction lists refuse a `skip` above 10000 with `400`; a list that goes on past it ends at a page saying `capped: true`, with no `nextSkip`. Over MCP a `limit` above 500 is refused, not lowered.

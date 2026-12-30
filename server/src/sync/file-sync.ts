@@ -21,7 +21,9 @@ import { heldRowsFor, repairReasonOf } from '../files/disk-against-rows.js';
 import { toDocId } from '../util/paths.js';
 import { recordArrivedBytes, countFileArrival } from '../files/bytes-arrived.js';
 import { removeUnrecordedBytes } from '../files/unrecorded-bytes.js';
-import { checkQuota, QuotaError, REPEATED_CHECK_USAGE_WINDOW_MS } from '../quota/quota.js';
+import { fileGrowth } from '../files/file-growth.js';
+import type { RoomHold } from '../quota/room-ledger.js';
+import { holdRoom } from '../quota/space-room.js';
 import { reportSpaceFailure, reportSpaceRecovered } from '../util/space-failure.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import {
@@ -51,6 +53,8 @@ import { isActRefusal } from '../spaces/space-write-gate.js';
 import { adoptAllLegacyRows } from '../files/legacy-file-keys.js';
 import { peerUnreadableOf, UnreadablePaths } from '../files/unreadable-paths.js';
 import { FileLegAccumulator } from './file-legs.js';
+import { FilesWithoutRoom } from './files-without-room.js';
+import type { RoomSide } from './waits-for-room.js';
 
 /**
  * The most files whose held bytes are looked at for a repair, per space per sync cycle: a row that names another hash than the
@@ -69,9 +73,8 @@ export const MAX_FILE_REPAIRS_PER_CYCLE = 25;
 /** The one answer that says a peer took a page of deletions. Not every success: a proxy can answer 202 or 204 for a page the peer never took. */
 const PAGE_TAKEN = 200;
 
-/** The names a failure of the pull's record, quota, repair and body-verification steps is reported under: once per space and path per window. */
+/** The names a failure of the pull's record, repair and body-verification steps is reported under: once per space and path per window. */
 const RECORD_STEP = declareStep('File pull record');
-const QUOTA_STEP = declareStep('File pull quota');
 const REPAIR_STEP = declareStep('File pull repair');
 const BODY_STEP = declareStep('File pull body');
 const OUTSIDE_STEP = declareStep('File manifest entry outside the space');
@@ -84,8 +87,8 @@ const DELETION_STEP = declareStep('File deletion pull');
 export { repairReasonOf };
 
 /**
- * Say, once per window per space and path, that a pulled file was not recorded or could not be fetched (a quota refusal, a failed
- * record write), through the shared reporter — never a line of the pull's own, which would say the same fact every cycle for as
+ * Say, once per window per space and path, that a pulled file was not recorded or could not be fetched (a failed record write, a wrong
+ * body), through the shared reporter — never a line of the pull's own, which would say the same fact every cycle for as
  * long as it lasts (`util/space-failure.ts`). The reporter counts every call, says the line once, and bounds the memory the
  * peer's paths could otherwise grow. A store that is not answering is the step's stop line, not this space's.
  *
@@ -213,6 +216,8 @@ export interface FileSyncResult {
   stoppedEarly: string[];
   /** The failure of this instance's own database that ended the leg: no fault of the member's, so whoever counts the cycle has to say whose it is. */
   storeFailure?: unknown;
+  /** Does a file wait for room, on this side or at the member (Q-982)? Neither is a failure. */
+  noRoom: Record<RoomSide, boolean>;
 }
 
 export async function syncFiles(
@@ -236,6 +241,8 @@ export async function syncFiles(
   // Whether this leg is evidence for the absent-bytes sweep (Q-337, `sync/file-legs.ts`): every way the pull below leaves a file undone feeds it,
   // and it records the leg at the end only when nothing did.
   const leg = new FileLegAccumulator(spaceId, member.instanceId);
+  const withoutRoom = new FilesWithoutRoom(spaceId, member);
+  const soFar = (): FileSyncResult => ({ pulledFiles, pushedFiles, pulledPaths, stoppedEarly, noRoom: withoutRoom.sides() });
   if (!doPull) leg.refused('not_pulled');
   try {
     // ── 1. Apply peer's file tombstones (deletions) first ─────────────────
@@ -344,8 +351,8 @@ export async function syncFiles(
     // ── 2. Fetch peer manifest and download new/changed files ─────────────
     // Only fetch the peer manifest if we need to pull or push (manifest comparison
     // drives both directions). When neither direction needs manifest, skip entirely.
-    if (!doPull && !doPush) return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
-    if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly }; }
+    if (!doPull && !doPush) return soFar();
+    if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); return soFar(); }
     // A deletion comes before the files. A member that holds one without the file's hash cannot refuse the bytes, and applies a deletion it holds no second
     // time: given the deleted file, it would keep it.
     const waiting = JSON.stringify([spaceId, member.instanceId]);
@@ -354,7 +361,7 @@ export async function syncFiles(
       stoppedEarly.push('files left out until the file deletions are exchanged');
       filesWaitSaid(waiting, () => log.warn(`Space '${peerText(spaceId)}': no files are exchanged with ${peerText(member.label)} `
         + 'until its file deletions can be; tried again next cycle.'));
-      return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
+      return soFar();
     }
     filesWaitSaid.forget(waiting);
     const manifestInit = opts();
@@ -366,7 +373,7 @@ export async function syncFiles(
       turn?.refusedBy(verdict);
       if (verdict === 'failed') { stoppedEarly.push('file list'); log.warn(`File manifest from ${peerText(member.label)}: ${resp.status}`); }
       leg.refused('manifest_refused');
-      return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
+      return soFar();
     }
     const manifestReadAt = Date.now();
     const peerAnswer = await boundedJson<{ manifest: { path: string; sha256: string; size: number; modifiedAt: string }[]; unreadable?: unknown; unreadableTruncated?: unknown; spaceId?: string } | null>(resp, 'sync peer')
@@ -400,8 +407,6 @@ export async function syncFiles(
     await adoptAllLegacyRows(spaceId);
     const held = await heldRowsFor(spaceId, { peerId: member.instanceId, baseKey: syncBasePath(member.instanceId) });
     const bases = { get: await agreedVersions(spaceId, member.instanceId, manifest, path => held.get(path)?.syncBase?.[member.instanceId]) };
-    // Bytes this cycle has written, for the quota question of the next fetch: a cached measurement does not see them yet.
-    let pulledBytes = 0;
     let repairs = 0;
 
     // A peer's entry is a spelling of a path until it is resolved (Q-404): every lookup below — the local manifest, the sync
@@ -461,9 +466,10 @@ export async function syncFiles(
       : { shadowed: new Set<string>(), undecided: new Set<string>() };
     const notRepairedNow = new Set([...repairVerdicts.shadowed, ...repairVerdicts.undecided, ...unapplied.paths]);
 
+    let cameToAll = true;
     for (const { remote, key } of arriving) {
       // Between files: an act registered on the space stops the turn here, and the file in flight was cut by its signal.
-      if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); break; }
+      if (turn && !turn.mayContinue()) { leg.refused('turn_stopped'); cameToAll = false; break; }
       if (isInstanceLocalFile(key)) continue; // a peer's conflict copy or retired per-type schema file is the peer's own
       // A path this instance could not look at is neither fetched, written nor saved as a conflict copy: to this side it is not absent.
       if (unreadableHere(key)) { leg.refused('unreadable_here'); if (leftAlone++ === 0) firstLeftAlone = key; continue; }
@@ -508,6 +514,7 @@ export async function syncFiles(
       }
       if (notNow.has(key)) { leg.refused('not_now'); continue; }
 
+      let room: RoomHold | undefined;
       try {
         // `size`: of the copy that lies here. The one in the list is the peer's word.
         const showListed = (copy: HeldCopy, size: number): Promise<void> =>
@@ -523,19 +530,12 @@ export async function syncFiles(
         // and a change the peer alone made would land as a conflict copy beside the one file, on every cycle.
         const resolveTarget = async (): Promise<string> => (local ? (await heldFileAt(spaceId, local.diskPath)).abs : await resolveSafePathChecked(spaceId, key));
         const abs = await resolveTarget();
-        // The space quota, asked BEFORE the body is fetched, on the size the manifest declares: a pull used to fetch and write
-        // whatever the space held. The measurement may be a few seconds old, so the bytes this call has already written are added.
-        // A refusal is not a delivery: no base is written, and the file is asked for again once there is room.
-        try {
-          await checkQuota('files', pulledBytes + remote.size, { maxAgeMs: REPEATED_CHECK_USAGE_WINDOW_MS });
-        } catch (err) {
-          if (!(err instanceof QuotaError)) throw err;
-          leg.refused('quota');
-          countFileArrival('pull', 'quota');
-          sayPullFailure(QUOTA_STEP, spaceId, key, err);
-          continue;
-        }
-        reportSpaceRecovered(QUOTA_STEP, spaceId, key);
+        // Room for the file, asked BEFORE the body is fetched, on the size the manifest declares (a size that is none asks for nothing: the body
+        // is checked against it), and held until the file is stored. A copy that lands beside ours replaces nothing. A refusal is not a delivery:
+        // no base is written, and the file is asked for again next cycle.
+        const landsAt = !local || action === 'replace' ? key : conflictCopyPath(key, member.label, new Date());
+        room = await holdRoom(spaceId, fileGrowth(spaceId, landsAt, Math.max(0, Number(remote.size) || 0)), { arriving: true }).catch(withoutRoom.here);
+        if (!room) { leg.refused('quota'); countFileArrival('pull', 'quota'); continue; }
         /*
          * Whole-file body, so it gets the TRANSFER budget — and until now it did not, whatever this
          * comment said.
@@ -605,7 +605,6 @@ export async function syncFiles(
           const committed = toOriginal
             && await commitStaged(abs, staged, { stillValid: async () => (await resolveTarget()) === abs && await diskStillHolds(abs, local) });
           if (committed) {
-            pulledBytes += staged.size;
             try {
               // An ARRIVAL, not an upload: size and hash only, and no seq stamp that would outrank the peer's metadata (Q-143) —
               // and the file is DISPATCHED by this instance's own rules, as an upload to the door is (Q-260).
@@ -650,7 +649,6 @@ export async function syncFiles(
             const conflictRelPath = conflictCopyPath(key, member.label, new Date());
             const absConflictPath = await resolveSafePathChecked(spaceId, conflictRelPath);
             await commitStaged(absConflictPath, staged);
-            pulledBytes += staged.size;
             pulledFiles++;
             // The conflict record the UI surfaces, written by the one recorder the push door uses too (`file-agreement.ts`).
             // With the network of this cycle and the copy's own size and hash, so the record names where it came from and what it holds.
@@ -664,8 +662,11 @@ export async function syncFiles(
         leg.refused('pull_failed');
         // Once per window per path, counted every time (the shared reporter), not a line per entry per cycle.
         sayPullFailure(ENTRY_STEP, spaceId, key, err);
+      } finally {
+        room?.end();
       }
     }
+    if (doPull) withoutRoom.ended('here', cameToAll);
 
     // Said ONCE per window for the peer's files left alone above, with the count (the shared reporter keeps one line per window).
     if (leftAlone > 0) reportSpaceFailure(UNLOOKED_HERE_STEP, spaceId, new Error(`a file of the peer lies at a path this instance cannot look at, first '${peerText(firstLeftAlone ?? '')}'`), { unit: member.label ?? member.instanceId, count: leftAlone, when: 'when the path can be looked at' });
@@ -676,8 +677,9 @@ export async function syncFiles(
     // raise as a conflict; with no agreement recorded yet, the newer file wins as before.
     if (doPush) {
     const peerManifestMap = new Map(manifest.map(e => [toDocId(e.path), e]));
+    let offeredAll = true;
     for (const [localPath, localEntry] of oursMap) {
-      if (turn && !turn.mayContinue()) break;
+      if (turn && !turn.mayContinue()) { offeredAll = false; break; }
       // Taken from this peer a moment ago: `localEntry` predates that write, so pushing it would undo it (Q-66).
       if (pulledPaths.includes(localPath) || isInstanceLocalFile(localPath)) continue;
       // A path the peer could not look at is not one it lacks: its upload door would refuse the push, and a list it cut may hide more of them, so
@@ -692,6 +694,7 @@ export async function syncFiles(
       const told = wasToldTombstoned(member.instanceId, spaceId, localPath, offer);
       const refused = wasRefusedUpload(member.instanceId, spaceId, localPath, offer);
       if (decideFilePush(localEntry, listed, bases.get(localPath), told || refused) === 'skip') continue;
+      if (!withoutRoom.offers(localEntry.size)) continue;
       try {
         // The bytes are read where the manifest found them (the on-disk spelling), never at the NFC key the loop is keyed by.
         const absPath = (await heldFileAt(spaceId, localEntry.diskPath)).abs;
@@ -733,6 +736,8 @@ export async function syncFiles(
         } else if (outcome.kind === 'delivered') {
           pushedFiles++;
           await recordSyncBase(spaceId, localPath, member.instanceId, localEntry.sha256);
+        } else if (outcome.kind === 'no-room') {
+          withoutRoom.there(localEntry.size);
         } else {
           log.warn(`Push file '${peerText(localPath)}' to ${peerText(member.label)}: HTTP ${outcome.status}${outcome.error !== undefined ? `: ${peerText(outcome.error)}` : ''}`);
           // A refusal of the BYTES is remembered: the same bytes of the same path would be refused again, after the whole file had been sent.
@@ -743,15 +748,16 @@ export async function syncFiles(
         log.warn(`Push file '${peerText(localPath)}' to ${peerText(member.label)}: ${peerText(err)}`);
       }
     }
+    withoutRoom.ended('there', offeredAll);
     } // end doPush
   } catch (err) {
     leg.refused('failed');
-    if (isStoreSide(err)) return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly, storeFailure: err };
+    if (isStoreSide(err)) return { ...soFar(), storeFailure: err };
     log.warn(`syncFiles for ${peerText(member.label)} space ${peerText(spaceId)}: ${peerText(err)}`);
   } finally {
     leg.end();
   }
-  return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly };
+  return soFar();
 }
 
 /**

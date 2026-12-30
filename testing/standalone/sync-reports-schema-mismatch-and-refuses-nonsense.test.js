@@ -241,7 +241,7 @@ ${stmt}`,
     const parse = bodyOf(shape, 'admitArrivals');
     assert.ok(parse.includes('schema.safeParse(offered)'), 'the per-document parse moved — re-anchor this case');
     assert.doesNotMatch(parse, /\blog\.\w+\(/, 'a rejected document is logged one line at a time again');
-    const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptArrivingPage');
+    const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptPage');
     assert.match(accept, /admitArrivals\(key, docs\)/, 'the page accept no longer validates through the one step');
     assert.match(accept, /warnArrivalsNotStored\(where, spaceId, key, 'refused', refused\.map\(/,
       'the rejected documents are not reported at all');
@@ -275,7 +275,7 @@ ${stmt}`,
      * refuses on push only; `push-and-pull-decide-alike-db` holds the difference as a row. It is read with each plan: a page
      * can wait before it is planned a second time, and the space can have other types by then (Q-631).
      */
-    const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptArrivingPage');
+    const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptPage');
     assert.match(accept, /door === 'push' \? getAllowedChronoTypes\(/, 'the page accept does not read this space\'s chrono vocabulary on push');
     assert.match(accept, /kind === 'chrono' \? \{ allowedTypes: allowedTypes\(\) \} : \{\}/,
       'the vocabulary is not handed to the planner, so the rule applies on neither push path');

@@ -40,6 +40,8 @@ with the refused write. An MCP tool answers the same fields in the `structuredCo
   called, and an upload in chunks at its first chunk for the whole file.
 - **A write that makes nothing bigger is never refused**, however full the space is: a delete, a merge, a shorter text, a smaller file. After a
   delete the next write is judged by a new measurement, so the room is there at once.
+- **What a network brings waits when there is no room for it.** Nothing is lost and no member counts as failing: it is offered again on every sync cycle,
+  and deletions still arrive ([Sync API](09-sync-api.md#no-room-for-what-arrives)).
 - **Four operations end whatever the space holds**, because half of one is worse than a space over its limit: the restore of a backup, an
   administrator's import of a space, an RDF import that goes on after a restart, and the conversion of stored records after a schema change. The
   next write is judged with what they stored.

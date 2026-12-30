@@ -704,7 +704,7 @@ reads `refused` as an unknown word after a rollback). A client treats a status w
 not-success. A member counts as not completed when any of its transfers was refused or cut short (a `403`, a
 failed batch, no peer token) or when this instance's own database failed while it landed the peer's page (the
 peer is not counted as failing then), and `errors` names the member, the space, the direction and the transfers
-that stopped. A cycle stopped by shutdown is written `partial` with the error "stopped for shutdown". A space listed as `held` (a wipe or deletion of it is being applied here) or `declined` is reported as such and is not a failure. `errors` is present
+that stopped. A cycle stopped by shutdown is written `partial` with the error "stopped for shutdown". A space listed as `held` (its `reason` says why: a wipe or deletion of it is being applied, or [a storage limit has no room](09-sync-api.md#no-room-for-what-arrives) for what arrives) or `declined` is reported as such and is not a failure. `errors` is present
 only when something failed.
 
 **`declined` names the spaces members do not exchange**, `[{ "spaceId", "members", "reasons" }]`: `members` are instance

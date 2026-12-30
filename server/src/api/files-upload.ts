@@ -31,7 +31,8 @@ import {
 import { StoredFileUnreadable } from '../files/stored-bytes.js';
 import { StreamVerificationError } from '../util/sha256-tap.js';
 import { assertDestinationReachable, isPathBlocked } from '../files/destination.js';
-import { storageWarning } from '../quota/quota.js';
+import { QuotaError, storageWarning } from '../quota/quota.js';
+import { notePushedFile } from '../sync/waits-for-room.js';
 import type { RoomHold } from '../quota/room-ledger.js';
 import { withHeldRoom, withRoom } from '../quota/space-room.js';
 import { fileGrowth } from '../files/file-growth.js';
@@ -329,6 +330,7 @@ export function registerUploadRoute(router: Router): void {
               });
             // Both sides now hold these bytes: the agreed version, so the peer's next change replaces it instead of conflicting.
             if (arrivedFrom) await recordSyncBase(targetSpace, fileKeyOf(targetSpace, filePath).key, arrivedFrom.instanceId, sha256);
+            if (arrivedFrom) notePushedFile(targetSpace, arrivedFrom.instanceId, range.total, false);
             const isDocFormat = resolvedFmt !== 'text' && !isMediaFormat(resolvedFmt);
             const chunkedStatusCode = (chunkedEmbeddingStatus === 'pending' && isDocFormat) ? 202 : 201;
             const chunkedResponse: Record<string, unknown> = { path: filePath, sha256 };
@@ -355,6 +357,7 @@ export function registerUploadRoute(router: Router): void {
           }
           // A peer admitted before an act registered on the space meets the hold's 423, never the closure's 409 (X2).
           if (refusePeerWrite(res, err, req.authToken)) return;
+          if (arrivedFrom && err instanceof QuotaError) notePushedFile(targetSpace, arrivedFrom.instanceId, range.total, true);
           sendCaughtFailure(res, `Chunked upload error for space ${targetSpace}, path ${filePath}`, err, { error: 'Chunked upload failed' });
         } finally {
           room?.end();
@@ -441,6 +444,7 @@ export function registerUploadRoute(router: Router): void {
         sha256 = stored.sha256;
         // Both sides now hold these bytes: the agreed version, so the peer's next change replaces it instead of conflicting.
         if (arrivedFrom) await recordSyncBase(targetSpace, fileKeyOf(targetSpace, filePath).key, arrivedFrom.instanceId, sha256);
+        if (arrivedFrom) notePushedFile(targetSpace, arrivedFrom.instanceId, decoded!.length, false);
         const embeddingStatusForResponse = stored.embeddingStatus;
         const resolvedFormat = stored.resolvedFormat;
 
@@ -460,6 +464,8 @@ export function registerUploadRoute(router: Router): void {
           return;
         }
         if (refusePeerWrite(res, err, req.authToken)) return;
+        // A member sends the bytes themselves as the body.
+        if (arrivedFrom && err instanceof QuotaError) notePushedFile(targetSpace, arrivedFrom.instanceId, Buffer.isBuffer(req.body) ? req.body.length : 0, true);
         sendCaughtFailure(res, `writeFile error for space ${targetSpace}, path ${filePath}`, err, { error: 'Failed to write file' });
       }
     },

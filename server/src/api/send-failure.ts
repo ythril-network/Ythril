@@ -31,6 +31,8 @@ import type { FileActAnswer } from '../files/act-answers.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { writeRefusalAnswer } from '../brain/write-validation.js';
+import { peerBoundTo } from '../auth/peer-bound.js';
+import { quotaBodyForMember } from '../quota/quota-answer.js';
 import { QuotaError } from '../quota/quota.js';
 import { RecordVersionAtCeiling } from '../brain/write-precondition.js';
 import { PositionClockUnusable, PositionsSeedUnavailable, PositionsBuilding, EdgeIdentityBuilding, edgeIdentityBuildingBody, RecordWriteRaceLost, readNotReadyAnswer } from '../util/errors.js';
@@ -126,10 +128,12 @@ export function sendCaughtFailure(res: express.Response, where: string, err: unk
   const stamp = writeRefusalAnswer(err, 'update');
   // And an edit, a file's included (the upload doors and the file-meta PATCH), that missed the row's version on every attempt: the 409 `write_race_lost`
   // the record routes and MCP answer (bundle-378, Q-976), never the 500 below.
-  // And a write there is no room for (Q-982): the 507 of every other door, which a file's upload meets here.
+  // And a write there is no room for (Q-982): the 507 of every other door, which a file's upload meets here, and what a member sends, whose answer
+  // gives no figures.
   if (stamp && (err instanceof RecordVersionAtCeiling || err instanceof PositionClockUnusable || err instanceof PositionsSeedUnavailable || err instanceof RecordWriteRaceLost
     || err instanceof QuotaError)) {
-    res.status(stamp.status).json(stamp.body);
+    const toAMember = err instanceof QuotaError && peerBoundTo(res.req.authToken) !== undefined;
+    res.status(stamp.status).json(toAMember ? quotaBodyForMember(err) : stamp.body);
     return;
   }
   const store = storeFailureAnswer(err, where);

@@ -22,6 +22,7 @@
 import { POSITIONS_BUILDING, EDGE_IDENTITY_BUILDING } from '../util/errors.js';
 import { shutdownSignal } from '../lifecycle.js';
 import type { DeclineReason } from '../config/types-networks.js';
+import { NO_ROOM_CODE, NO_ROOM_STATUS } from '../quota/quota-answer.js';
 
 /**
  * Why a member declines a space it did not leave, as it says it on the wire: this network does not carry the space there (or lists it with no
@@ -36,10 +37,11 @@ export interface ReasonedDecline { readonly verdict: 'declined'; readonly reason
 /**
  * What a refused transfer means to its sender. `held` and `declined` end the space's exchange with this member for the cycle
  * and move no failure counter; a decline with a reason is handed on whole, so the turn that records it cannot lose the reason. `family-held` (Q-624: `edge_identity_building`) holds ONE family of the space: the turn and every other family go on, the
- * family's transfer stops at its held position (`stopTransfer(..., 'held')`), and no failure is counted. Named for the refusal, not as a "Verdict": the arrival planner's verdicts (`upsert-plan.ts`)
+ * family's transfer stops at its held position (`stopTransfer(..., 'held')`), and no failure is counted. `no-room` (Q-982: `507 storage_exceeded`) is the
+ * same for what the member's storage limit has no room for: one family or one file waits, and everything else goes on. Named for the refusal, not as a "Verdict": the arrival planner's verdicts (`upsert-plan.ts`)
  * are what a receiver did with a record, and the push-pull parity gate derives its rows from every `*Verdict` type.
  */
-export type TransferRefusal = 'held' | 'family-held' | 'declined' | 'failed' | ReasonedDecline;
+export type TransferRefusal = 'held' | 'family-held' | 'no-room' | 'declined' | 'failed' | ReasonedDecline;
 
 /**
  * One space's exchange with one member, as the transfer modules see it: the unit in flight takes `signal`, the loops ask
@@ -66,8 +68,8 @@ export const SPACE_NOT_CARRIED_ANSWERS: Readonly<Record<(typeof DECLINE_REASONS)
 };
 
 /**
- * The codes a peer answers a refused space with (`423`, or `503` for a space that is only temporarily not ready), and what each means to the
- * sender. `positions_building` is HELD, not failed (bundle-81, design rev 8 §6, decision 6): the peer is building the positions of that space,
+ * The codes a peer answers a refused space with (`423`, `503` for a space that is only temporarily not ready, `507` for one without room), and what each
+ * means to the sender. `positions_building` is HELD, not failed (bundle-81, design rev 8 §6, decision 6): the peer is building the positions of that space,
  * it moves no mark and counts no member failure, and the same cycle runs again next time. `edge_identity_building` is `'family-held'` (Q-624): the peer
  * is rebuilding the edge identity index of that space, so only the edges family waits. Every OTHER `503` stays `'failed'`.
  */
@@ -76,17 +78,20 @@ const VERDICT_OF_CODE: Readonly<Record<string, TransferRefusal>> = {
   [SPACE_DECLINED_ANSWER.code]: 'declined',
   [POSITIONS_BUILDING]: 'held',
   [EDGE_IDENTITY_BUILDING]: 'family-held',
+  [NO_ROOM_CODE]: 'no-room',
 };
 
+/** The statuses whose body is read for a code of the table above. */
+const STATUSES_WITH_A_CODE: readonly number[] = [423, 503, NO_ROOM_STATUS];
+
 /**
- * `'held'` for a `423` whose body says `space_held` (or a `423`/`503` that says `positions_building`), `'family-held'` for a `503` that says `edge_identity_building`, `'declined'` for `space_declined`,
- * otherwise `'failed'`. The body's `code` is read on a `503` as well as a `423`, but only a code in the table above changes the verdict:
+ * `'held'` for a `423` whose body says `space_held` (or a `423`/`503` that says `positions_building`), `'family-held'` for a `503` that says `edge_identity_building`, `'no-room'` for a `507` that says
+ * `storage_exceeded`, `'declined'` for `space_declined`, otherwise `'failed'`. The body's `code` is read on a `503` and a `507` as well as a `423`, but only a code in the table above changes the verdict:
  * a `503` with no code, or an unknown one, is the failure it always was. Never throws: a body that cannot be read is a failed transfer,
  * as any other non-2xx.
  */
 export function transferRefusal(resp: Pick<Response, 'status' | 'clone'>): Promise<TransferRefusal> {
-  if (resp.status !== 423 && resp.status !== 503) return Promise.resolve('failed');
-  return readVerdict(resp);
+  return STATUSES_WITH_A_CODE.includes(resp.status) ? readVerdict(resp) : Promise.resolve('failed');
 }
 
 /**

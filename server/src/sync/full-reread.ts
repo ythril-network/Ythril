@@ -28,6 +28,7 @@ import { getConfig, saveConfig } from '../config/loader.js';
 import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import { foldRepairMark, readMemberSpaceMark, setMemberSpaceMark } from './member-space-mark.js';
 import { mayExchangeNow } from './space-exchange-set.js';
+import { waitsWith } from './waits-for-room.js';
 
 export type FullRereadState = 'owed' | 'catching';
 // (`NetworkMember.fullRereadState` is typed `Record<string, string>` like every per-space map; what it may hold is this.)
@@ -81,11 +82,12 @@ export function fullRereadStateOf(networkId: string, memberId: string, spaceId: 
  * Which turn of one member's exchange may BEGIN a re-read: one space at a time. Built when the member's exchange starts (it is open when none of the member's spaces is
  * `'catching'`) and handed each space's turn in order: {@link RereadSlot.phaseOf} answers `'continue'` for a space already catching, `'begin'` for the first owed one
  * while the slot is open, and nothing otherwise. A turn that actually begins calls {@link RereadSlot.begun}, which closes it for the rest of the exchange.
+ * A space whose pages wait for room (Q-982) goes on when it has some, and keeps no other space from beginning meanwhile.
  */
 export class RereadSlot {
   private open: boolean;
   constructor(private readonly networkId: string, private readonly member: Pick<NetworkMember, 'instanceId' | 'fullRereadState'>) {
-    this.open = !Object.values(member.fullRereadState ?? {}).includes('catching');
+    this.open = !Object.entries(member.fullRereadState ?? {}).some(([spaceId, state]) => state === 'catching' && !waitsWith(spaceId, member.instanceId));
   }
   phaseOf(spaceId: string): 'begin' | 'continue' | undefined {
     const state = fullRereadStateOf(this.networkId, this.member.instanceId, spaceId);

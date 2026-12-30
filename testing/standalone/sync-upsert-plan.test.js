@@ -158,8 +158,9 @@ describe('every door plans by this accept, and the writer applies it only at the
     const { readFileSync } = await import('node:fs');
     const { stripComments } = await import('./_strip-comments.mjs');
     const { bodyOf } = await import('./_structural-window.mjs');
-    const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptArrivingPage');
-    assert.match(accept, /planArrivals\(docs, \{/, 'the page accept no longer plans with planArrivals');
+    const acceptModule = stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8'));
+    assert.match(bodyOf(acceptModule, 'acceptArrivingPage'), /await acceptPage\(/, 'the page accept no longer goes through its one body');
+    assert.match(bodyOf(acceptModule, 'acceptPage'), /planArrivals\(docs, \{/, 'the page accept no longer plans with planArrivals');
     // Re-anchored for bundle-52: the pull's page hand-over is `pullFamily` (`sync/pull-family.ts`), out of `pullFromPeer`.
     const pull = bodyOf(stripComments(readFileSync('server/src/sync/pull-family.ts', 'utf8')), 'pullFamily');
     assert.match(pull, /acceptArrivingPage\([^)]*door: 'pull'/s, 'the pull no longer hands its pages to the page accept');

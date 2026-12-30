@@ -19,6 +19,8 @@
  *   not asked for every cycle. Neither adds to `incomplete`, so neither moves the member's failure counter, and neither
  *   writes a watermark past where it stopped. One decline IS a failure: `not-carried` from a member that announces a space
  *   this network does not know, since it carries the space under a name of its own (Q-1123, F2).
+ * - **What there is no room for waits** (Q-982). A page or a file that a storage limit has no room for, here or at the member, is no failure and no
+ *   success: it is listed beside the held spaces with the side that is full, its mark stays, and deletions and every other space go on.
  * - **An answer nobody can read fails one space.** A body that is no JSON or over the size limit ends that space's turn; the member's
  *   later spaces go on, and the cycle counts one failure (Q-1124). Any other fault of the member ends the member's turn.
  * - **No mark for a space nobody asked about.** Each watermark write sits under `mayExchangeNow`: a space removed (the
@@ -29,7 +31,8 @@ import type { NetworkConfig, NetworkMember } from '../config/types.js';
 import type { SyncCounts, SyncSchemaRecording } from './history.js';
 import { mergeSummaries, NOTHING_RECORDED, type RecordedSummary } from './arrival-recording.js';
 import { log, peerList, peerText } from '../util/log.js';
-import { resolveWatermark, type TransferOutcome } from './watermark.js';
+import { resolveWatermark, type TransferOutcome, type WatermarkResolution } from './watermark.js';
+import type { RoomSide } from './waits-for-room.js';
 import { pullFamily, type PullResult } from './pull-family.js';
 import { pushFamily } from './push-family.js';
 import { pushTombstones } from './tombstone-transfer.js';
@@ -64,7 +67,7 @@ import { unknownAnnounced, type GossipResult } from './announced-unknown.js';
 import type { SpaceTransfer } from './space-transfer-fence.js';
 
 /** Why a space was not exchanged with a member this cycle: the hold's reason, or the member's own refusal. */
-export type HeldSpace = { spaceId: string; reason: string; /** The families of the space that are held, when the hold is theirs and not the space's (`edge_identity_building`: `['edges']`). */ families?: string[] };
+export type HeldSpace = { spaceId: string; reason: string; /** The families of the space that are held, when the hold is theirs and not the space's (`edge_identity_building`: `['edges']`; no room: those that wait, and `files`). */ families?: string[] };
 
 /** What one member's exchange of a network's spaces moved, and what it did not move and why. */
 export interface MemberExchange {
@@ -73,6 +76,8 @@ export interface MemberExchange {
   incomplete: string[];
   /** A pull that stopped at the cycle's page cap, one entry per space: PARTIAL, not a failure — the member is catching up. */
   capped: string[];
+  /** What waits for room, one entry per space and side: PARTIAL, not a failure. The space is in `held` too, with the side as its reason. */
+  waitsForRoom: string[];
   refused: string[];
   recorded: SyncSchemaRecording[];
   held: HeldSpace[];
@@ -93,7 +98,7 @@ export interface MemberExchange {
 
 /** A member exchange that moved nothing yet. */
 export const emptyExchange = (): MemberExchange => ({
-  pulled: zeroCounts(), pushed: zeroCounts(), incomplete: [], capped: [], refused: [], recorded: [], held: [], declined: [],
+  pulled: zeroCounts(), pushed: zeroCounts(), incomplete: [], capped: [], waitsForRoom: [], refused: [], recorded: [], held: [], declined: [],
   localFaults: [], interrupted: [], peerAnswered: false, storeDown: false,
 });
 
@@ -103,6 +108,11 @@ const HELD_BY_THE_MEMBER = 'held by the member';
 const POSITIONS_BUILDING_REASON = 'positions building';
 /** The reason a family held (by this instance as a receiver, or by the peer that answered `edge_identity_building`) is listed under, beside the family's name. */
 const FAMILY_HELD_REASON = 'edge identity rebuilding';
+/** The reason a space is listed under when a storage limit has no room for what it brings, by the side that is full. */
+const NO_ROOM_REASON: Readonly<Record<RoomSide, string>> = {
+  here: 'no room here: the space or this instance is at its storage limit',
+  there: 'the member has no room: it is at its storage limit',
+};
 
 /** One turn: the fence's transfer, plus the first hold or decline a peer answered during it. */
 class SpaceTurn implements ExchangeTurn {
@@ -114,9 +124,9 @@ class SpaceTurn implements ExchangeTurn {
   constructor(private readonly transfer: SpaceTransfer) {}
   get signal(): AbortSignal { return this.transfer.signal; }
   mayContinue(): boolean { return this.refusal === null && this.transfer.mayContinue(); }
-  // A `family-held` answer holds ONE family and is decided by the family's own transfer (`stopTransfer(..., 'held')`); it never ends the turn.
+  // A `family-held` or `no-room` answer holds ONE family or file and is decided by that transfer (`stopTransfer(..., 'held' | 'room')`); it never ends the turn.
   refusedBy(verdict: TransferRefusal): void {
-    if (verdict === 'failed' || verdict === 'family-held' || this.refusal !== null) return;
+    if (verdict === 'failed' || verdict === 'family-held' || verdict === 'no-room' || this.refusal !== null) return;
     if (typeof verdict === 'string') { this.refusal = verdict; return; }
     this.refusal = verdict.verdict;
     this.declineReason = verdict.reason;
@@ -247,14 +257,22 @@ export async function exchangeSpacesWithMember(
     out.localFaults.push(...turn.localFaults); out.interrupted.push(...turn.interrupted);
     out.peerAnswered ||= turn.peerAnswered; out.storeDown ||= turn.storeDown;
     if (turn.unreadable) unreadable.push(spaceId);
-    heardFromIt ||= turn.doorAnswered || turn.peerAnswered || turn.refused.length > 0 || turn.declined !== undefined || turn.held === HELD_BY_THE_MEMBER;
+    // A member that says it has no room answered, and carries the space.
+    const full = turn.noRoom.there.length > 0;
+    heardFromIt ||= turn.doorAnswered || turn.peerAnswered || turn.refused.length > 0 || turn.declined !== undefined || turn.held === HELD_BY_THE_MEMBER || full;
     // A stored decline ends its turn in ONE of three ways: stored anew, lifted, or listed; a turn that failed unanswered says so by itself. It is lifted
     // when a door of the space answered. A hold of the member's is such an answer: its door asks the decline first, so one that holds carries the space.
-    const answered = turn.doorAnswered || turn.held === HELD_BY_THE_MEMBER || turn.heldFamilies.length > 0;
+    const answered = turn.doorAnswered || turn.held === HELD_BY_THE_MEMBER || turn.heldFamilies.length > 0 || full;
     const stands = stored !== null && !turn.declined && !answered;
     if (turn.held && !(stands && stored.reason)) out.held.push({ spaceId, reason: turn.held });
     // A hold that is ONE family's (the edges family while an edge identity index is rebuilt) is listed with the family's name, beside the other held spaces.
     if (turn.heldFamilies.length > 0) out.held.push({ spaceId, reason: `${turn.heldFamilies.join(', ')} held: ${FAMILY_HELD_REASON}`, families: turn.heldFamilies });
+    for (const side of ['here', 'there'] as const) {
+      const families = turn.noRoom[side];
+      if (families.length === 0) continue;
+      out.held.push({ spaceId, reason: NO_ROOM_REASON[side], families });
+      out.waitsForRoom.push(`space '${spaceId}' (${families.join(', ')}): ${NO_ROOM_REASON[side]}`);
+    }
     if (turn.declined) {
       if (listDecline(out, turn.declined, unknown)) recordDecline(liveNet, member, turn.declined);
       else forgetMarksOf(liveNet, member, spaceId);
@@ -271,11 +289,16 @@ export async function exchangeSpacesWithMember(
 }
 
 /** `doorAnswered`: an answer of a door of the space was read whole, the evidence that the member carries it. A turn that ran clean may have asked nothing. */
-type Turn = Omit<MemberExchange, 'held' | 'declined'> & { held?: string; declined?: DeclinedSpace; heldFamilies: string[]; doorAnswered: boolean; /** An answer ended the turn that nobody could read (`answerIsUnreadable`). */ unreadable: boolean };
+type Turn = Omit<MemberExchange, 'held' | 'declined' | 'waitsForRoom'> & {
+  held?: string; declined?: DeclinedSpace; heldFamilies: string[]; doorAnswered: boolean;
+  /** What waits for room, by the side that is full: families of records, and `files` for their bytes. */
+  noRoom: Record<RoomSide, string[]>;
+  /** An answer ended the turn that nobody could read (`answerIsUnreadable`). */ unreadable: boolean;
+};
 
 /** Did the space's turn end with nothing refused, stopped or held, so that no other entry of the cycle speaks of it? */
 function ranClean(turn: Turn): boolean {
-  return !turn.held && !turn.unreadable && [turn.incomplete, turn.refused, turn.localFaults, turn.interrupted, turn.heldFamilies].every(l => l.length === 0);
+  return !turn.held && !turn.unreadable && [turn.incomplete, turn.refused, turn.localFaults, turn.interrupted, turn.heldFamilies, turn.noRoom.here, turn.noRoom.there].every(l => l.length === 0);
 }
 
 /** The decline `member` stands with for `spaceId` NOW: a sync beside this cycle can have stored one since the cycle read the network. */
@@ -310,8 +333,8 @@ async function exchangeSpaceWithMember(
   net: NetworkConfig, member: NetworkMember, spaceId: string, remoteSpaceId: string,
   headers: Record<string, string>, fetchOpts: () => RequestInit, batchFetchOpts: () => RequestInit, slot: RereadSlot,
 ): Promise<Turn> {
-  const { held: _held, declined: _declined, ...empty } = emptyExchange();
-  const out: Turn = { ...empty, heldFamilies: [], doorAnswered: false, unreadable: false };
+  const { held: _held, declined: _declined, waitsForRoom: _waits, ...empty } = emptyExchange();
+  const out: Turn = { ...empty, heldFamilies: [], noRoom: { here: [], there: [] }, doorAnswered: false, unreadable: false };
   // Skip spaces that don't exist in local config — prevents orphan data and collection access for space ids that were
   // registered on the network but never created locally.
   if (!configuredSpaces().some(s => s.id === spaceId)) {
@@ -372,8 +395,9 @@ async function exchangeSpaceWithMember(
     if ((shouldPull || shouldPush) && turn.mayContinue() && !isShuttingDown()) {
       const fc = await syncFiles(member, spaceId, remoteSpaceId, net.id, headers, fetchOpts, shouldPull, shouldPush, turn);
       out.pulled.files += fc.pulledFiles; out.pushed.files += fc.pushedFiles;
-      const stops = { stoppedEarly: fc.stoppedEarly, capped: [], held: [], local: [], closing: [] };
+      const stops = { ...noStops(), stoppedEarly: fc.stoppedEarly };
       legOutcome(out, spaceId, 'files', stops, '');
+      for (const side of ['here', 'there'] as const) if (fc.noRoom[side]) out.noRoom[side].push('files');
       if (fc.storeFailure !== undefined) throw fc.storeFailure;   // after its counts, and to the one place that says whose failure a throw is
     }
     // Merkle integrity check (opt-in: network.merkle === true); its verdict arms or clears the file-row re-read.
@@ -400,15 +424,20 @@ async function exchangeSpaceWithMember(
   out.doorAnswered = turn.doorAnswered;
   if (out.pulled.files + out.pushed.files > 0 || Object.values(out.pulled).some(n => n > 0) || Object.values(out.pushed).some(n => n > 0)) out.peerAnswered = true;
   if (reread !== undefined && !building && turn.refusal === null && !turn.cut && pullEnded && pushEnded && !out.unreadable && out.localFaults.length === 0) endFullReread(net.id, member.instanceId, spaceId);
-  if (building) return { ...out, incomplete: [], capped: [], heldFamilies: [], held: POSITIONS_BUILDING_REASON };
-  if (turn.refusal === 'declined') return { ...out, incomplete: [], capped: [], heldFamilies: [], declined: { spaceId, ...(turn.declineReason ? { reason: turn.declineReason } : {}) } };
-  if (turn.refusal === 'held') return { ...out, incomplete: [], capped: [], heldFamilies: [], held: HELD_BY_THE_MEMBER };
-  if (turn.cut) return { ...out, incomplete: [], capped: [], heldFamilies: [], held: 'act owed here' };
+  // A turn that was held or declined as a whole has that one reason; what its legs came to before is not told beside it.
+  const whole = { ...out, incomplete: [], capped: [], heldFamilies: [], noRoom: { here: [], there: [] } };
+  if (building) return { ...whole, held: POSITIONS_BUILDING_REASON };
+  if (turn.refusal === 'declined') return { ...whole, declined: { spaceId, ...(turn.declineReason ? { reason: turn.declineReason } : {}) } };
+  if (turn.refusal === 'held') return { ...whole, held: HELD_BY_THE_MEMBER };
+  if (turn.cut) return { ...whole, held: 'act owed here' };
   return out;
 }
 
 /** What one leg (pull, push or files) of a turn reports beside its counts: each stop kind into its own list of the turn (bundle-39 D1, D5). */
-type LegStops = { stoppedEarly: string[]; capped: string[]; held: string[]; local: string[]; closing: string[]; storeDown?: boolean };
+type LegStops = { stoppedEarly: string[]; capped: string[]; held: string[]; room: string[]; local: string[]; closing: string[]; storeDown?: boolean };
+const noStops = (): LegStops => ({ stoppedEarly: [], capped: [], held: [], room: [], local: [], closing: [] });
+/** The stops of one direction as its leg reports them, without the faults, which each leg words itself. */
+const stopsOf = ({ capped, held, room, local, closing, storeDown }: WatermarkResolution): Omit<LegStops, 'stoppedEarly'> => ({ capped, held, room, local, closing, storeDown });
 
 /** File one leg's stops into the turn: errors into `incomplete`, caps into `capped`, pages this instance could not land into `localFaults`, shutdown into `interrupted`. */
 function legOutcome(out: Turn, spaceId: string, leg: 'receive' | 'push' | 'files', pc: LegStops, cappedWhy: string): void {
@@ -421,10 +450,11 @@ function legOutcome(out: Turn, spaceId: string, leg: 'receive' | 'push' | 'files
   }
   if (pc.closing.length > 0 && !out.interrupted.includes(spaceId)) out.interrupted.push(spaceId);
   for (const label of pc.held) if (!out.heldFamilies.includes(label)) out.heldFamilies.push(label);
+  out.noRoom[leg === 'push' ? 'there' : 'here'].push(...pc.room);
 }
 
 /** A leg ran to the end: no stop of any kind. */
-const legEnded = (pc: LegStops): boolean => [pc.stoppedEarly, pc.capped, pc.held, pc.local, pc.closing].every(l => l.length === 0);
+const legEnded = (pc: LegStops): boolean => [pc.stoppedEarly, pc.capped, pc.held, pc.room, pc.local, pc.closing].every(l => l.length === 0);
 
 // ── Pull (ingest from peer) ─────────────────────────────────────────────────
 
@@ -503,7 +533,7 @@ async function pullFromPeer(
   const recorded = REPLICATED_FAMILIES.reduce((sum, f) => mergeSummaries(sum, pulled[f.payloadKey]?.recorded), NOTHING_RECORDED);
   const counts = countsOf(pulled, r => r.count);
   // A turn the act or the peer stopped moves no mark: the families it did not finish place the ceiling, and the turn is held.
-  if (!turn.mayContinue()) return { counts, recorded, stoppedEarly: ['stopped by a hold'], capped: [], held: [], local: [], closing: [] };
+  if (!turn.mayContinue()) return { ...noStops(), counts, recorded, stoppedEarly: ['stopped by a hold'] };
 
   /*
    * ONE MARK, SEVEN TRANSFERS — the tombstones and the six families, in one stream. `resolveWatermark` takes the MINIMUM of what every transfer is
@@ -529,7 +559,7 @@ async function pullFromPeer(
       saveConfigSoon(freshCfg);
     }
   }
-  return { counts, recorded, stoppedEarly, capped: resolution.capped, held: resolution.held, local: resolution.local, closing: resolution.closing, storeDown: resolution.storeDown };
+  return { counts, recorded, stoppedEarly, ...stopsOf(resolution) };
 }
 
 // ── Push (upload our changes to peer) ──────────────────────────────────────
@@ -567,7 +597,7 @@ async function pushToPeer(
     });
   }
   const counts = countsOf(pushed, r => r.pushed);
-  if (!turn.mayContinue()) return { counts, stoppedEarly: ['stopped by a hold'], capped: [], held: [], refused: [], local: [], closing: [] };
+  if (!turn.mayContinue()) return { ...noStops(), counts, refused: [], stoppedEarly: ['stopped by a hold'] };
 
   // Same rule as the pull, same function and the same list: the mark is derived from the transfers (`sync/watermark.ts`), tombstones among them.
   const resolution = resolveWatermark({
@@ -595,8 +625,5 @@ async function pushToPeer(
       }
     }
   }
-  return {
-    counts, stoppedEarly: resolution.errored.map(label => `${label} stopped early`), capped: resolution.capped, held: resolution.held, refused,
-    local: resolution.local, closing: resolution.closing, storeDown: resolution.storeDown,
-  };
+  return { counts, refused, stoppedEarly: resolution.errored.map(label => `${label} stopped early`), ...stopsOf(resolution) };
 }

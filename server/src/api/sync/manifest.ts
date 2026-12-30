@@ -8,6 +8,7 @@ import { syncRateLimit } from '../../rate-limit/middleware.js';
 import { requireAuth } from '../../auth/middleware.js';
 import { buildFileManifest } from '../../files/manifest.js';
 import { isInstanceLocalFile } from '../../sync/file-conflict.js';
+import { waitsHere } from '../../sync/waits-for-room.js';
 import { computeMerkleRoot } from '../../brain/merkle.js';
 import { refusePeerSpace, refuseSyncRung } from './_shared.js';
 import { sendCaughtFailure } from '../send-failure.js';
@@ -65,7 +66,8 @@ syncManifestRouter.get('/manifest', syncRateLimit, requireAuth, async (req, res)
  * `merkle: true` — after data sync the engine compares roots across peers and
  * emits a MERKLE_DIVERGENCE warning if they disagree.
  *
- * Response: { spaceId, networkId, root, leafCount, computedAt }
+ * Response: { spaceId, networkId, root, leafCount, computedAt }, with `heldForRoom: true` while something a member offered waits here for room (Q-982):
+ * the roots then differ, and nothing is lost.
  */
 syncManifestRouter.get('/merkle', syncRateLimit, requireAuth, async (req, res) => {
   try {
@@ -76,7 +78,7 @@ syncManifestRouter.get('/merkle', syncRateLimit, requireAuth, async (req, res) =
     if (refuseSyncRung(res, spaceId, ['knowledge', 'files'], req.authToken)) return;
 
     const result = await computeMerkleRoot(spaceId);
-    res.json({ ...result, networkId: networkId ?? null });
+    res.json({ ...result, networkId: networkId ?? null, ...(waitsHere(spaceId) ? { heldForRoom: true } : {}) });
   } catch (err) {
     sendCaughtFailure(res, `sync GET merkle`, err);
   }

@@ -22,6 +22,8 @@
  *  - **not-carried**: the peer declined a space because it does not carry it, or has not accepted it yet (Q-1123). It answered and every other space
  *    moved, so it is no failure; but a space never reaches it, so it is no success either: a cycle with one is `partial`. A space the peer LEFT
  *    (declined with no reason) is over, and leaves the turn a success.
+ *  - **held-for-room**: a storage limit, here or at the peer, has no room for a page or a file, which waits for the next cycle (Q-982). Deletions and
+ *    every other space moved, so it is no failure; a cycle with one is `partial`.
  *  - **peer-too-old**: the peer answered in the 5.x shape (`PeerPagesBySeq`, `sync/wire-answer.ts`) or is below the version floor (`PeerBelowFloor`):
  *    its turn ended before any data moved, no mark was written, no failure is counted, and the member shows "Version too old".
  *  - **local-fault**: THIS instance failed (a page it could not land, its store failing at the turn, no token stored for the peer). Not the peer's
@@ -61,7 +63,7 @@ export type MemberOutcome = typeof MEMBER_OUTCOMES[number];
  * answer", the failure counter's reset, the reparent notice and the conversion run's first sync: a word added to one of them alone would, for
  * example, count a member as synced and never reset its counter.
  */
-const ANSWERED_OUTCOMES: readonly string[] = ['success', 'catching-up', 'records-refused', 'not-carried'] satisfies MemberOutcome[];
+const ANSWERED_OUTCOMES: readonly string[] = ['success', 'catching-up', 'held-for-room', 'records-refused', 'not-carried'] satisfies MemberOutcome[];
 
 /** Did the peer answer, by its outcome? */
 export function memberAnswered(outcome: string): boolean { return ANSWERED_OUTCOMES.includes(outcome); }
@@ -79,6 +81,7 @@ export interface MemberResult {
 export const REASONS = {
   'success': 'every transfer with the peer completed',
   'catching-up': 'the peer answered; a transfer reached the cycle\'s page bound and continues next cycle',
+  'held-for-room': 'the peer answered; some data waits for room, because a storage limit is reached here or at the peer',
   'records-refused': 'the peer answered and refused some records by its own rules',
   'not-carried': 'the peer answered; it does not carry every space of the network, or has not accepted one yet',
   'peer-too-old': 'the peer runs a version this one cannot sync with',
@@ -106,7 +109,7 @@ export interface SyncVerdict {
  *  3. no member answered ({@link memberAnswered}) and every member `peer-too-old` -> refused, 200;
  *  4. no member answered and every member that is not `peer-too-old` is `local-fault` -> failed, 503 `sync_store_failed`;
  *  5. no member answered -> failed, 502 `sync_failed`;
- *  6. otherwise -> partial, 200 (catching-up alone is partial: decision 33; so is not-carried alone: Q-1123).
+ *  6. otherwise -> partial, 200 (catching-up alone is partial: decision 33; so is not-carried alone: Q-1123; so is held-for-room alone).
  *
  * Pure: it reads the members and changes nothing. `ok` is true for `success` and for nothing else.
  */
@@ -140,7 +143,7 @@ const isExchange = (x: unknown): x is MemberExchange =>
 
 /**
  * A member's outcome from what its turn returned or threw, by one precedence: interrupted > failed > local-fault > peer-too-old > records-refused >
- * not-carried > catching-up > success (v6 S13). A thrown `PeerPagesBySeq` / `PeerBelowFloor` is `peer-too-old`; a throw while shutdown is under way is `interrupted`;
+ * not-carried > held-for-room > catching-up > success (v6 S13). A thrown `PeerPagesBySeq` / `PeerBelowFloor` is `peer-too-old`; a throw while shutdown is under way is `interrupted`;
  * this instance's store failing (`isStoreSide`) is `local-fault`; any other throw is `failed`.
  */
 export function classifyMemberTurn(ended: MemberExchange | unknown): MemberOutcome {
@@ -150,6 +153,7 @@ export function classifyMemberTurn(ended: MemberExchange | unknown): MemberOutco
     if ((ended.localFaults ?? []).length > 0) return 'local-fault';
     if (ended.refused.length > 0) return 'records-refused';
     if ((ended.declined ?? []).some(d => d.reason)) return 'not-carried';
+    if ((ended.waitsForRoom ?? []).length > 0) return 'held-for-room';
     if (ended.capped.length > 0) return 'catching-up';
     return 'success';
   }
@@ -252,8 +256,9 @@ export class CycleOutcome {
     } else if (outcome === 'local-fault' && storeIsNotAnswering(thrown)) { this.storeDown = true; reason = REASONS['store-down']; }
     const where = `${label} (${member.instanceId})`;
     switch (outcome) {
-      case 'success': case 'catching-up': case 'records-refused': case 'not-carried':
+      case 'success': case 'catching-up': case 'held-for-room': case 'records-refused': case 'not-carried':
         this.synced++;
+        if (exchange!.waitsForRoom.length > 0) this.errorMessages.push(`${label}: data waits for room: ${exchange!.waitsForRoom.join('; ')}`);
         if (exchange!.refused.length > 0) this.errorMessages.push(`${label} refused records: ${exchange!.refused.join('; ')}`);
         if (exchange!.capped.length > 0) this.errorMessages.push(`${label} is catching up: ${exchange!.capped.join('; ')}`);
         break;

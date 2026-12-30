@@ -20,7 +20,7 @@
  * ## What it reports
  *
  * `deliveredThrough` is what the pager says: the peer's own position this transfer is COMPLETE through (a stop inside a run of equal
- * positions reports the position before it), and `stoppedBy` says whether a stop was the cycle's cap, a hold (the edges family while this instance rebuilds its edge identity index), a page that could not land here, shutdown or a fault. A record carries no position
+ * positions reports the position before it), and `stoppedBy` says whether a stop was the cycle's cap, a hold (the edges family while this instance rebuilds its edge identity index), a page there is no room for, one that could not land here, shutdown or a fault. A record carries no position
  * on the wire, so nothing here derives one from a record; there is no author guard either — the mark is the peer's position in ITS stream
  * and a relayed record is as much a part of it as an authored one.
  */
@@ -33,7 +33,9 @@ import { stopTransfer, truncationWarn, type TransferOutcome } from './watermark.
 import { boundedJson } from '../util/bounded-read.js';
 import { log, peerText } from '../util/log.js';
 import { PositionsBuilding, EdgeIdentityBuilding } from '../util/errors.js';
+import { QuotaError } from '../quota/quota.js';
 import { landingStop } from './arrival-stop.js';
+import { noteTransfer } from './waits-for-room.js';
 import type { LinkageCheck } from './linkage-check.js';
 import type { ReplicatedFamily } from './replicated-families.js';
 import type { NetworkMember, FactDoc } from '../config/types.js';
@@ -107,6 +109,12 @@ export async function pullFamily(o: {
           stopTransfer(outcome, () => {}, reason, 'held');   // said once, by the pager's own stop for the reason handed back
           return reason;
         }
+        // No room for the page (Q-982): the family waits with its mark, and deletions and the other spaces go on.
+        if (err instanceof QuotaError) {
+          const reason = `no room here for the ${key} page, because of a storage limit. ${err.message}`;
+          stopTransfer(outcome, () => {}, reason, 'room');   // said once, as above
+          return reason;
+        }
         // Anything else thrown while landing a page the peer delivered is this instance's (bundle-39 D1): the transfer stops as `'local'`, never the peer's
         // failure, and the page is fetched again next cycle.
         return landingStop(outcome, err, spaceId);
@@ -125,6 +133,7 @@ export async function pullFamily(o: {
     // A transfer that stopped has more to give, so it caps the mark AND keeps making progress next cycle.
     stopped: (why, heldAt) => log.warn(peerText(truncationWarn(`Pull ${key} from`, member.label ?? '', spaceId, why, heldAt))),
   });
+  noteTransfer({ spaceId, memberId: member.instanceId, side: 'here', what: key }, outcome);
   return { count, converged, refused, recorded, ...(behind ? { behind } : {}), ...outcome };
 }
 
