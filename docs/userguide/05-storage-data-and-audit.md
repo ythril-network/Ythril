@@ -872,7 +872,8 @@ counts those removals (`keysRemoved`).
 > ids kept on the record itself. Since 5.0 it is a small record of its own, and the starts of 5.x and 6.x turned the
 > old lists into such records. 7.0 no longer does, and **it does not start while a space still holds connections in
 > the old lists**: serving that space would lose them. The last line in the server log names the space, the reason
-> and what to do, and no record of the space is changed.
+> and what to do, and no connection is converted or removed. 4.x can no longer read data that was started on 7.0: go
+> on over 6.5, or restore the backup you made before the upgrade.
 >
 > The way out is that start on 6.5, or `npm run links:convert`, from source: it converts each space on its own, names
 > each one that failed on the error output with its reason and **exits with a failure status**, so a deploy step that

@@ -85,25 +85,37 @@ or filter the `links` collection directly.
 **Since 7.0 no start converts the 4.x lists, and the server does not start over a space that still holds links in them.** The starts of 5.x and
 6.x converted them, so an instance that ran on one of them has nothing to do, unless the log there named a space it could not convert.
 
-A start asks each space that is not marked as converted whether a record still holds a link in a list. One that holds none is marked. Over one
-that holds a link the start ends with exit code 1 before the server takes a request. No record of the space is changed, and **the last line in
-the log** (`FATAL`) names every such space, the reason and what to do:
+A start first finishes the deletions and renames that were interrupted. Then it asks every space whether a record still holds a link in a list. A
+space that is not marked as converted and holds none is marked. Over one that holds a link the start ends with exit code 1 before the server takes
+a request. No link is converted or removed, and **the last line in the log** (`FATAL`) names every such space, the reason and what to do. It names
+the start on 6.5 only when nothing else is left to do, because that start loses links in every other case. So do what the line says, start 7.0
+again and read the next line:
 
 | The last line names | What to do |
 | --- | --- |
 | Links in lists from before 5.0 | Start this data on the latest 6.5 release until its log says `Link conversion: <space> converted`, then start 7.0 again; or run `npm run links:convert` from a source checkout of this version |
 | Facts with links under the collection name from before 5.0 (`<space>_memories` beside `<space>_facts`) | [Merge the two](#facts-in-two-collections), then start 7.0 again |
-| A space that is not marked as converted and that the database could not read | Repair what the database reports and start again; the next start asks again |
-| A rename of such a space that is not finished | Restore the backup from before the rename. Do not start the data on 6.5: it would mark the space without asking |
-| A space that the settings file still calls converted, because the file could not be written | Make `config.json` writable first and start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
+| A space that the database could not read | Repair what the database reports, then start 7.0 again; the next start asks again |
+| A rename that is not finished | [Settle which data belongs to which id](06-spaces-api.md#a-rename-that-could-not-be-finished), then start 7.0 again. Do not start the data on 6.5 before that: it goes on with such a rename or forgets it |
+| A space that 6.5 would take for converted, because the settings file could not be written | Make `config.json` writable, then start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
 
-A start asks a marked space as well: when a record lists a link that has no link record, was not removed and names a record that exists, nothing is
-cleared, the space loses its mark, and the start ends over it as over any other. A marked space that cannot be read does not end the start; the
-log names it, and the next start asks it again. Neither does a space that is being deleted. **A personal view is never asked, marked or
-reported:** it is not a space and holds no records of its own, and a link read through it is answered by its members.
+- **A space that is marked as converted** is asked as well. When a record lists a link that has no link record, was not removed and names a record
+  that exists, nothing is cleared, the space loses its mark, and the start ends over it as over any other.
+- **A marked space that cannot be read, and an unfinished rename without such a list,** do not end the start by themselves. The last line names them
+  when another space has to go to 6.5.
+- **A space whose deletion is registered and not yet done** ends the start as any other. The start on 6.5 deletes it, or, when its log says that the
+  conversion failed, one more start of 6.5 converts it.
+- **`general` is asked also when `config.json` does not list it.** When it holds such a list, the start adds it there without the mark, so that 6.5
+  converts it.
+- **Data of 4.x that was started on 7.0 directly** can no longer be read by 4.x: the start gives its collections of facts their name of today before
+  it asks. Go on over 6.5, or restore the backup you made before the upgrade.
+- **A personal view** is never asked, marked or reported: it is not a space and holds no records of its own, and a link read through it is answered
+  by its members.
 
-**No space is created over such lists.** A space that left `config.json` leaves its collections in the database. When one of them holds a link in
-a list, a new space with that id is refused with `409`, the reason and the way out, and nothing is changed.
+**No space is created over such lists, and none is renamed onto them.** A space that left `config.json` leaves its collections in the database. When
+one of them holds a link in a list, a new space with that id, a join that brings one and a rename to that id are refused with `409`, the reason and
+the way out, and nothing of that id is changed. [First setup](11-setup-api.md#complete-setup-json) is refused the same way over a database whose
+space `general` holds such a list.
 
 **A space without the mark that is added to `config.json` while the server runs is refused rather than answered**, until the next start asks it. A
 walk along its links, a search that expands along them and the check for what still points at an entity return an error naming the space and the

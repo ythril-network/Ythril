@@ -412,7 +412,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Spaces:** MCP `space_stats` answers `embedQueue` (`pending`, `processing`, `failed`: records not searchable yet) as REST stats does; the doors that count a space's records read one function and answer one number.
 - **Spaces:** `update_space` refused for a face width the space's stored descriptors rule out answers 409 and `Error: <sentence>` on MCP and `POST /api/update_space`, as `PATCH /api/spaces/:id` does.
 - **Spaces:** a refused rename leaves the space whole; of a create and a rename to one id, the second gets `409`.
-- **Spaces:** a new space is refused with `409` when the database still holds collections of that id with links from before 5.0, and nothing is changed. The new space took them over, and the links were lost.
+- **Spaces:** a new space, and a rename to an id, is refused with `409` when the database still holds collections of that id with links from before 5.0, and nothing is changed. The space took them over, and the links were lost.
 - **Spaces:** a reorder that names an id twice is refused `400` `space_id_repeated`; it listed the space twice before.
 - **Spaces:** the spaces list no longer answers 200 over a failed store once its usage cache is stale; it walks the files alone.
 - **Spaces:** with storage limits set, `GET /api/spaces` (each overview load) no longer reads every file twice; the storage total and the per-space figures come from one reading, kept 30 s.
@@ -423,6 +423,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Spaces:** renaming a space no longer logs a warning about damaged records that it had just moved itself.
 - **Networks:** a space that one member does not carry, or has not accepted yet, no longer fails that member's whole sync: its other spaces sync, its failure count stays at 0, and the cycle is `partial`. The sync history, the sync answers, `network_peers` and the network page name the space and why.
 - **Networks:** files of a space that a subscriber left in one network arrive again through another network that carries it, once that subscriber runs this version.
+- **Networks:** a join that cannot create a space, because its id cannot be used, answers `409` with the reason. It answered `500` and named the server log.
 - **Networks:** a network that is created with a sync schedule runs on it at once. Before, the schedule began with the next start of the server, or when it was set again.
 - **Data quality:** the link-violation list pages across spaces without dropping or repeating a row, and a contradiction dismissed in a space where its id is resolved reaches the space where it is open.
 - **Housekeeping:** a space set aside after a slow answer is checked again after its pause, even while it builds its positions; before, nothing did until a restart.
@@ -437,6 +438,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Embeddings:** an embed job's fate is decided by the failure's class and its HTTP status, not by words in an embedder's error body; statuses 408, 429, 502 to 504, 520 to 524, 529 and 530 wait.
 - **Embeddings:** a reindex whose embed fails keeps a record's stored vector while its job is tried again and the text is unchanged, and drops it on the last try, a 413 or a changed text.
 - **Embeddings:** a reindex under a wrong key or model name no longer empties a space's search by meaning: a vector made under the embedding settings in force (model, width, prefix scheme) is kept through its job's last try. Vectors stored before this release are dropped there, as before.
+- **Startup:** first setup is refused with `409` over a database whose space `general` holds links from before 5.0, and with `503` when the database does not answer; nothing is written. It answered `201` and left the instance without that space.
 - **Startup:** a `config.json` that is there but empty, null, not JSON or unreadable stops the start, naming the file, not opening first-run setup; the status door reports the boot's answer.
 - **Startup:** an unreadable `secrets.json`, `schema-library.json` or `schema-catalogs.json` stops the start by name, not loading empty; the at-rest migration refuses an unreadable state file.
 - **Config:** a hand edit to `config.json` that meets a server write or a reload is merged and reloaded, no longer lost; a value both changed keeps the server's, with a warning. A half-saved file is kept as `config.json.unmerged-<time>`.

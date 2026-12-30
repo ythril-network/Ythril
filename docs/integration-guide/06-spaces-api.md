@@ -224,6 +224,7 @@ The rename atomically:
 | `400`  | Invalid `newId` format, or trying to rename a built-in space (e.g. `general`) |
 | `404`  | Source space does not exist |
 | `409`  | `newId` already exists |
+| `409`  | The database still holds collections of `newId` with [links from before 5.0](04g-links-api.md#data-from-before-50). Nothing is moved; the sentence names the way out |
 | `409`  | The space, or `newId`, is one of the two a held rename names: an earlier rename was interrupted after part of the data had moved, and before it could finish its new id was given to another space or its old space left the config. `DELETE /api/spaces/:id` and both wipe doors refuse both spaces the same way, and the wipe doors refuse either space while an interrupted rename between them is not over. The sentence names the two; an admin sorts out which data belongs to which space and then removes that rename's entry from `pendingSpaceOp` in `config.json` (an entry under its `behind` is another operation and takes its place). Taking either space out of the config does not end it. Until then neither space syncs with a peer, and whoever may read `newId` can see what had moved into it; a change made in `newId` meanwhile, a delete or a file move included, can reach what had moved too, so settle it before anyone works there. Every other space can be renamed, deleted and wiped meanwhile |
 | `409`  | The rename had failed part-way, and an admin ended it since by removing its entry from `pendingSpaceOp` in `config.json`. Nothing is renamed by this answer: the space keeps its old id, and what had moved stays under `newId`. To finish the rename instead, an admin puts the entry back (`{ "type": "rename", "spaceId": "<old id>", "newId": "<new id>", "startedAt": "<ISO time>" }`) and the rename is repeated |
 | `409`  | `code: "space_name_in_use"` — another space already syncs under `newId` in one of this instance's networks; nothing is moved. Pick another name |
@@ -239,6 +240,20 @@ automatically on restart"*. Now the next rename or delete on the instance finish
 proceeds; it is refused only when finishing it fails again, and the `500` then says *"resuming it just now did not
 complete: …"* followed by the reason. A space being deleted or renamed away also stops taking file writes at once, so the
 media worker cannot keep writing under a tree the delete is removing.
+
+#### A rename that could not be finished
+
+A start finishes an interrupted rename before it does anything else. Two things keep it from that: the new id was given to another space or the old
+space left the config after part of the data had moved, or one collection holds records under both ids. While a record under one of the two ids
+[holds a link from before 5.0](04g-links-api.md#data-from-before-50), the start ends, and its last line names both ids and the reason. To settle it:
+
+1. Stop the server and copy the database (`mongodump`), the files directory and `config.json`.
+2. Look at the collections `<old id>_*` and `<new id>_*` and at the two directories under `/data/files`, and put what belongs to one space under one
+   id. A collection moves whole in `mongosh` with `db.getCollection("<from>").renameCollection("<to>")` while none stands under the other name.
+3. When no collection holds records under both ids any more, and the new id belongs to no other space, leave the rename's entry in
+   `pendingSpaceOp`: the next start finishes it. In every other case remove that entry from `config.json`. An entry under its `behind` is another
+   operation and takes its place.
+4. Start the server again.
 
 ---
 

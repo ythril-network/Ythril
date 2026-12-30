@@ -454,4 +454,8 @@ Only one setup completes. An instance that is already configured answers `404` (
 setup is still running answers `409` (`Setup is already running; wait for it to finish`); neither writes anything. A label that is missing or too
 long is `400`.
 
+Setup first asks the database whether it already holds a space `general` with [links from before 5.0](04g-links-api.md#data-from-before-50). If it
+does, the answer is `409` with the reason, and nothing is written: put the `config.json` that belongs to this database in its place and start again,
+or use an empty database. When the database does not answer, setup is a `503` that can be repeated, and nothing is written either.
+
 ---
