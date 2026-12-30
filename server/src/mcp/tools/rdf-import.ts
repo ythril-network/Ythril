@@ -62,10 +62,11 @@ export const import_rdfTool: ToolHandler = {
   description: 'Import an RDF document into a space: Turtle, TriG, N-Quads or JSON-LD, sent inline. ALL OR NOTHING: the whole file is read, '
     + 'translated and checked against the space\'s schema before anything is written; one statement the space refuses (in a strict space, a '
     + 'value its schema refuses; in every mode, a statement with no Ythril form) refuses the whole file, and the answer names each reason with '
-    + `its statements (the first ${RDF_IMPORT_REASONS_NAMED_MAX}, the rest counted). In a warn or off space the reasons that mode records are `
-    + 'answered and the import lands. Records stated under this space\'s own addresses are updated in place and nothing is taken away; every '
-    + 'other subject becomes a NEW record with an id this instance mints and keeps the subject\'s address as a source address (sourceAddresses, '
-    + 'at most 8; the record states it back as owl:sameAs), so importing the same foreign file again converges onto the records it made '
+    + `its statements (at most ${RDF_IMPORT_REASONS_NAMED_MAX}, one that refuses before one that is only recorded; the rest counted). `
+    + 'In a warn or off space the reasons that mode records are answered and the import lands. Records stated under this space\'s own '
+    + 'addresses are updated in place and nothing is taken away; every other subject becomes a NEW record with an id this instance mints '
+    + 'and keeps the subject\'s address as a source address (sourceAddresses, at most 8; '
+    + 'the record states it back as owl:sameAs), so importing the same foreign file again converges onto the records it made '
     + '(run it with dryRun first to see the counts). An address another record already holds is not given to a second one: the reason '
     + 'source-address-held-by-another, source-address-held-twice or source-address-claimed-twice refuses a strict import, and a warn or off '
     + 'import keeps the subject without that address. An owl:sameAs whose object is the address of another record (under the space\'s base, or '

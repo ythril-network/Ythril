@@ -22,6 +22,8 @@
  *   source's lost race: a record read at two seqs ({@link SparqlUpdateChanges.lostRace}).
  * - **A removal of what the Update itself made.** A statement an earlier part inserted and a later part deletes is taken back, and counted
  *   as removed only when the space holds it ({@link ChangeSetStore.fold}).
+ * - **A date one part removed and the next still finds.** The parts may spell one date differently, so each enters the change set in the
+ *   standard form (`dateInStandardForm`, `sparql-update-dates.ts`).
  *
  * Comunica evaluates a DELETE/INSERT's WHERE once: the bindings are cloned to both templates (`ActorQueryOperationUpdateDeleteInsert`), and
  * the DELETE is handed to the destination before the INSERT.
@@ -32,10 +34,12 @@ import { graphIri } from './term-iri.js';
 import { canonicalSourceAddresses } from './source-address-canonical.js';
 import { rdfMembers } from './rdf-members.js';
 import { createQuadSource, type LostRace, type ReadRecord } from './quad-source.js';
-import { CHANGE_SET_MAX_BYTES, CHANGE_SET_MAX_QUADS, ChangeMeter, ChangeSetStore } from './change-set-store.js';
+import { CHANGE_SET_MAX_BYTES, CHANGE_SET_MAX_QUADS, ChangeMeter, ChangeSetStore, type AsHeld } from './change-set-store.js';
 import {
   checkSparqlUpdateAlgebra, recordedEnd, runSparqlUpdatePart, type SparqlAlgebra, type SparqlCheckRefusal, type SparqlUpdateDataset,
 } from './sparql-engine.js';
+import { dateInStandardForm } from './sparql-update-dates.js';
+import { addressNames } from './term-reverse.js';
 import type { FingerprintOf, RdfCaller } from './rdf-space-state.js';
 
 /** The source an Update reads: an RDF/JS source (the quad source), and what it recorded of a failed read when it has that. */
@@ -53,6 +57,8 @@ export interface ChangeSetOptions {
   maxQuads?: number;
   /** The most bytes of statements the change set takes ({@link CHANGE_SET_MAX_BYTES} when absent). */
   maxBytes?: number;
+  /** The form the space holds a statement in, asked of every statement that enters the change set. Absent: as it is written. */
+  asHeld?: AsHeld;
 }
 
 /** What an Update removes and inserts, in the space's graph, and how many parts it ran. */
@@ -116,9 +122,10 @@ function layered(source: UpdateSource, changes: ChangeSetStore): UpdateSource & 
 export async function changeSetOf(algebra: SparqlAlgebra, source: UpdateSource, ownGraph: string, opts: ChangeSetOptions): Promise<SparqlChangeSet> {
   const parts = partsOf(algebra);
   const meter = new ChangeMeter(opts.maxQuads ?? CHANGE_SET_MAX_QUADS, opts.maxBytes ?? CHANGE_SET_MAX_BYTES);
-  const total = new ChangeSetStore({ graph: ownGraph, meter });
+  const emptySet = (): ChangeSetStore => new ChangeSetStore({ graph: ownGraph, meter, asHeld: opts.asHeld });
+  const total = emptySet();
   for (const part of parts) {
-    const destination = new ChangeSetStore({ graph: ownGraph, meter });
+    const destination = emptySet();
     await runSparqlUpdatePart(part, total.isEmpty() ? source : layered(source, total), destination, opts);
     await total.fold(destination, (q) => isStored(source, q));
   }
@@ -156,7 +163,8 @@ export async function evaluateSparqlUpdate(
   // The second import door meets a source address as a query does (Q-967): a held address is its record's before the change set is made, so a
   // removal by it removes the record's statements instead of handing the change set statements whose subject is stored nowhere.
   const algebra = await canonicalSourceAddresses(checked.algebra, [member], { deadline: opts.deadline });
-  const changes = await changeSetOf(algebra, source as unknown as UpdateSource, ownGraph, opts);
+  const asHeld = dateInStandardForm(addressNames(member.meta));
+  const changes = await changeSetOf(algebra, source as unknown as UpdateSource, ownGraph, { ...opts, asHeld });
   return {
     changes: {
       ...changes, reads: source.readRecords(), lostRace: source.lostRace(), recordsRead: source.recordsRead(), filesWithheld: source.filesWithheld().length > 0,

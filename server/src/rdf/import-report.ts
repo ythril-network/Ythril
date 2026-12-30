@@ -16,6 +16,8 @@
  * - **An answer as large as the file.** At most {@link RDF_IMPORT_REASONS_NAMED_MAX} reasons are named, each with at most
  *   {@link STATEMENTS_PER_REASON_MAX} statements; every reason is counted (`reasonCount`, `reasonsByCode`), and a refusing reason past the cap
  *   still refuses.
+ * - **A refused import that does not name what refused it.** Recorded reasons alone can fill the cap, in a strict space too, so a refusing
+ *   reason past it takes the place of a recorded one.
  */
 import { peerText } from '../util/log.js';
 import type { RdfFormat } from './serialize.js';
@@ -202,8 +204,14 @@ export class ReportBuilder {
   private add(reason: ReportReason): void {
     this.report.reasonCount += 1;
     this.report.reasonsByCode[reason.code] = (this.report.reasonsByCode[reason.code] ?? 0) + 1;
-    if (this.report.reasons.length < RDF_IMPORT_REASONS_NAMED_MAX) this.report.reasons.push(reason);
-    else if (reason.outcome === 'refused') this.refusedBeyondNamed = true;
+    const named = this.report.reasons;
+    if (named.length >= RDF_IMPORT_REASONS_NAMED_MAX) {
+      if (reason.outcome !== 'refused' || this.refusedBeyondNamed) return;
+      const at = named.findIndex(r => r.outcome === 'recorded');
+      if (at < 0) { this.refusedBeyondNamed = true; return; }
+      named.splice(at, 1);
+    }
+    named.push(reason);
   }
   /** A reason the translation answered. */
   translation(r: ReasonEntry): void {

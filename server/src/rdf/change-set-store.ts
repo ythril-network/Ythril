@@ -13,6 +13,8 @@
  *   graph.
  * - **A part that reads its own writes.** The store records; it is no source. A composite's part writes into a store of its own, folded
  *   into the Update's afterwards ({@link ChangeSetStore.fold}), so no part sees what it writes while it reads.
+ * - **One statement held as two.** What the space stores in one form can be written in several (a date). `asHeld` brings a statement into that
+ *   form as it arrives and as it is asked for, so a removal takes back an insert however each was written.
  * - **An error event nobody listens for.** The emitter an `import` or a `remove` answers carries a listener of its own from construction;
  *   the engine's listener is told the refusal, and a refusal raised after the engine let go reaches no process handler.
  *
@@ -85,6 +87,9 @@ function hasVariable(t: unknown): boolean {
   return term.termType === 'Quad' && (hasVariable(term.subject) || hasVariable(term.predicate) || hasVariable(term.object));
 }
 
+/** A statement in the form the space holds it in: the same one, or another spelling of it. */
+export type AsHeld = (q: N3.Quad) => N3.Quad;
+
 /**
  * An RDF/JS store that records an Update's changes in the space's graph `graph`: what `remove` is handed is removed, what `import` is handed
  * is inserted, in that order of arrival, an insert taking back an earlier removal of the same statement. Every arrival is counted by `meter`.
@@ -94,11 +99,13 @@ export class ChangeSetStore {
   private readonly insertedStore = new Store();
   private readonly graph: N3.NamedNode;
   private readonly meter: ChangeMeter;
+  private readonly asHeld: AsHeld;
   private ended: Error | null = null;
 
-  constructor(opts: { graph: string; meter: ChangeMeter }) {
+  constructor(opts: { graph: string; meter: ChangeMeter; asHeld?: AsHeld | undefined }) {
     this.graph = DataFactory.namedNode(opts.graph);
     this.meter = opts.meter;
+    this.asHeld = opts.asHeld ?? ((q) => q);
   }
 
   /** The statements inserted that fit the pattern (the store's content, as an RDF/JS source reads it). */
@@ -127,9 +134,9 @@ export class ChangeSetStore {
   inserted(): N3.Quad[] { return this.insertedStore.getQuads(null, null, null, null); }
   isEmpty(): boolean { return this.removedStore.size === 0 && this.insertedStore.size === 0; }
   /** Is `q` (in the space's graph) recorded as removed? */
-  removes(q: N3.Quad): boolean { return has(this.removedStore, q); }
+  removes(q: N3.Quad): boolean { return has(this.removedStore, this.asHeld(q)); }
   /** Is `q` (in the space's graph) recorded as inserted? */
-  inserts(q: N3.Quad): boolean { return has(this.insertedStore, q); }
+  inserts(q: N3.Quad): boolean { return has(this.insertedStore, this.asHeld(q)); }
 
   /** End every write still to come with `cause` (the deadline's, the caller's): the next statement that arrives destroys its stream. */
   end(cause: Error): void { this.ended ??= cause; }
@@ -151,11 +158,11 @@ export class ChangeSetStore {
     for (const q of part.inserted()) this.applyInsert(q);
   }
 
-  /** `q` in the space's graph; a statement naming another graph is refused. */
+  /** `q` in the space's graph, in the form the space holds it in; a statement naming another graph is refused. */
   private own(q: N3.Quad): N3.Quad {
     const g = q.graph;
     if (g.termType === 'DefaultGraph' || (g.termType === 'NamedNode' && g.value === this.graph.value)) {
-      return DataFactory.quad(q.subject, q.predicate, q.object, this.graph);
+      return this.asHeld(DataFactory.quad(q.subject, q.predicate, q.object, this.graph));
     }
     throw graphManagementRefusal('A statement in another graph');
   }

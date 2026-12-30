@@ -501,9 +501,9 @@ class Run {
     // record (created, modified, author) went with it in the Update's intent, and a record that stays keeps them, so their removal is a no-op.
     const emptied = restated.size > 0 && [...restated].every(s => g.removed.some(r => quadSig(r) === s));
     g.removed.filter(r => restated.has(quadSig(r))).forEach(r => this.noop(r));
-    const removedSigs = new Set(removedAll.map(quadSig));
+    // A statement both removed and inserted changes nothing: it is in the target.
     const insertedSigs = new Set(g.inserted.map(quadSig));
-    // A statement both removed and inserted changes nothing.
+    const removedSigs = new Set(removedAll.map(quadSig).filter(s => !insertedSigs.has(s)));
     const removedHeld: Quad[] = [];
     for (const r of removedAll) {
       const s = quadSig(r);
