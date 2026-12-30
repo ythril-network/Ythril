@@ -46,7 +46,7 @@ const T0 = '2026-09-01T00:00:00.000Z';
 const E1 = '11111111-1111-4111-8111-111111111111';
 const E2 = '22222222-2222-4222-8222-222222222222';
 
-let acts, F, tombstones, markerMod, finish, walk, timing, queue, worker, meta, adjacency, fence, runner, loader;
+let acts, F, stored, tombstones, markerMod, finish, walk, timing, queue, worker, meta, adjacency, fence, runner, loader;
 
 const files = () => acts.door.coll(S, 'files');
 // The row at `id`, never the FEED MARKER a moved-away file leaves at its old id since bundle-255 (soft delete is off here): that file is gone from there.
@@ -113,6 +113,7 @@ describe('a move stopped partway is finished, an abandoned one is not (real Mong
   before(async () => {
     acts = await openFileActDoors({ suite: 'batchstop', space: S });
     F = await driverWriteFailures('ythril_harness_batchstop');
+    stored = await import('../../server/dist/files/stored-bytes.js');
     tombstones = await import('../../server/dist/files/tombstones.js');
     markerMod = await import('../../server/dist/files/move-markers.js');
     finish = await import('../../server/dist/files/finish-owed-moves.js');
@@ -137,7 +138,7 @@ describe('a move stopped partway is finished, an abandoned one is not (real Mong
     const now = new Date().toISOString();
     await acts.door.coll(S, 'entities').insertMany([E1, E2].map((_id, i) => ({ _id, spaceId: S, name: `E${i}`, type: 'thing', tags: [], createdAt: now, seq: i + 1, author: { instanceId: 'x', instanceLabel: 'x' } })));
   });
-  afterEach(() => { worker.stopMediaEmbeddingWorker(); timing.setMoveTimingForTest(null); clearActEntries(loader); resetRunnerForTest(runner); });
+  afterEach(() => { worker.stopMediaEmbeddingWorker(); timing.setMoveTimingForTest(null); stored.setMoveStepsForTest(null); clearActEntries(loader); resetRunnerForTest(runner); });
 
   it('a fault in batch 2 of 3: batch 1 is at the destination, the rest wholly at the source, the door says 503, and housekeeping finishes it', async () => {
     // One row a batch: three files, three transactions.
@@ -259,10 +260,32 @@ describe('a move stopped partway is finished, an abandoned one is not (real Mong
     assert.equal(fence.spaceTransfersRunning(S), 0, 'the finished move still counts as open');
   });
 
-  for (const [what, via, begin, code] of [
+  const ACTS = [
     ['a rename', 'REST', (cfg) => { cfg.pendingSpaceOp = { type: 'rename', spaceId: S, newId: 'batchstop-new', startedAt: new Date().toISOString() }; }, 'space_being_renamed'],
     ['a wipe', 'TOOL', (cfg) => { runner.registerSpaceAct(cfg, { kind: 'wipe', localId: S }, Date.now()); }, 'space_being_wiped'],
-  ]) it(`${what} of the space that begins between two batches: the next one is refused with that act's own 409, and the move stays owed`, async () => {
+  ];
+
+  for (const [what, via, begin, code] of ACTS) it(`${what} of the space that begins once a file has moved and its converted copy has not: the answer is that act's own 409, and the move stays owed`, async () => {
+    await acts.seed('a.txt', { convertedFileId: '_converted/a.txt.md' });
+    await acts.files.writeFile(S, '_converted/a.txt.md', '# converted text of a.txt');
+    let begun = 0;
+    stored.setMoveStepsForTest({ beforeLink: () => { if (begun++ === 0) loader.mutateConfig(begin); } });
+    const a = await acts.move(via, 'a.txt', 'b.txt');
+
+    assert.equal(begun, 1, 'fixture: the converted copy was moved, so the act did not stand before it');
+    assert.deepEqual([status(a), (a.body ?? a.sc).code], [409, code], body(a));
+    assert.deepEqual([await row('a.txt') !== null, await row('b.txt')], [true, null], 'the record left without the converted copy it names');
+    assert.equal(await markerMod.moveIsOwed(S, 'a.txt', 'b.txt'), true, 'the refused move is not owed, so nothing finishes it');
+    if (what !== 'a rename') return;
+
+    stored.setMoveStepsForTest(null);
+    clearActEntries(loader);
+    assert.equal((await pass(LATER())).outcome.finished, 1, 'housekeeping did not finish the move once the act was over');
+    assert.equal((await row('b.txt'))?.convertedFileId, '_converted/b.txt.md', 'the finished move did not take the converted copy along');
+    assert.deepEqual([acts.onDisk('_converted/a.txt.md'), acts.onDisk('_converted/b.txt.md')], [false, true], 'the converted copy is not where the record says');
+  });
+
+  for (const [what, via, begin, code] of ACTS) it(`${what} of the space that begins between two batches: the next one is refused with that act's own 409, and the move stays owed`, async () => {
     timing.setMoveTimingForTest({ txnBytes: 1 });
     for (const n of ['a', 'b', 'c']) await seedLinked(`dir/${n}.txt`);
     const between = afterTheFirstBatch(() => loader.mutateConfig(begin));
