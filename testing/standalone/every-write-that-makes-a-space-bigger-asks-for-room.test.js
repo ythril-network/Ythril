@@ -90,7 +90,9 @@ const PASSES = new Map(Object.entries({
     'sync/positions-owed.ts:repairRows', 'sync/positions-rollback.ts:rollBackForks', 'sync/positions-rollback.ts:rollBackPositions',
     'sync/resolved-elsewhere.ts:writeResolvedElsewhere', 'sync/stray-filemeta-drain.ts:drainSpace',
   ],
-  'gives stored records another form: refused half way, the space would hold two': ['brain/links-conversion.ts:convertDocument', 'db/drop-link-arrays.ts:dropLinkArrays'],
+  'gives stored records another form: refused half way, the space would hold two': [
+    'brain/links-conversion.ts:convertDocument', 'db/drop-link-arrays.ts:dropLinkArrays', 'sync/stored-dates.ts:turnRows',
+  ],
   'a restore or an import by the administrator, who also sets the limit': ['sync/space-import.ts:importPage'],
 }).flatMap(([why, names]) => names.map(name => [`server/src/${name}`, why])));
 
