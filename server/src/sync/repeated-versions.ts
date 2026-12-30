@@ -22,9 +22,10 @@
  *   the one that stays is offered to the others like any row.
  * - **An open version in a text from before 7.0 goes when its entry says the same at the same version.** Only such a text. An open version in the
  *   standard form that says what the entry says is an ordinary state: the sender's entry has moved on, and the newer version of it is on its way.
- *   That one goes only where the entry has more open versions than it may have.
- * - **Places are counted by content** ({@link placesByContent}, asked by the plan of a page that can pass the limit): what the entry or another version
- *   says takes none. So for the time of a page an entry can have more rows than places, and never more contents.
+ *   That one goes only where its place is needed: where the open versions say more than the entry may have beside it.
+ * - **Places are counted by content**, here and in the plan of a page that can pass the limit ({@link placesByContent}): what the entry or another
+ *   version says takes none. So for the time of a page an entry can have more rows than places. It keeps one content more than ten when it has moved on
+ *   from one that is open beside it, because nothing else says that one here any more; and what is open already is never refused.
  *
  * Removed after a page that set a copy aside or brought an open version, and never by the pass over the stored dates: what was open before the upgrade
  * stays open until somebody decides, and a member whose entry has moved on meanwhile would keep what another one removed.
@@ -43,13 +44,16 @@ const READ: Readonly<Record<string, 1>> = bodyProjectionOf('chrono');
 /** The most open versions an entry has for the time of one page: each it may have, and beside it the second copy of what it says. */
 const MOST_VERSIONS = MAX_FORKS_PER_RECORD + MAX_FORKS_PER_RECORD;
 
+/** What a row says that can be compared with nothing: no other row says it. */
+const itsOwn = (id: string): string => `only ${id}`;
+
 /**
  * What a row says, an entry at its version and an open version at the one it was made at: the id an open version has that says it with its dates in the
- * standard form. Nothing for a redacted row, whose text is gone.
+ * standard form. A redacted row, whose text is gone, says something of its own.
  */
-function saidBy(row: ArrivalDoc): string | undefined {
+function saidBy(row: ArrivalDoc): string {
   const at = row.forkOf === undefined ? row.seq : row.forkAt;
-  if (typeof at !== 'number' || row.contentRedacted === true) return undefined;
+  if (typeof at !== 'number' || row.contentRedacted === true) return itsOwn(row._id);
   return forkIdFor(row.forkOf ?? row._id, at, authoredContentHash('chrono', turnDates(row as Row).entry).text);
 }
 
@@ -74,8 +78,8 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
   if (ids.length === 0) return undefined;
 
   /** What each entry says, and what each of its open versions says, by the id of the version. */
-  const entries = new Map<string, string | undefined>();
-  const versions = new Map(ids.map(id => [id, new Map<string, string | undefined>()]));
+  const entries = new Map<string, string>();
+  const versions = new Map(ids.map(id => [id, new Map<string, string>()]));
   const hold = (row: ArrivalDoc): void => {
     if (row.forkOf !== undefined) versions.get(row.forkOf)?.set(row._id, saidBy(row));
     else if (versions.has(row._id)) entries.set(row._id, saidBy(row));
@@ -86,12 +90,11 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
     free: (fork, entryAfter) => {
       const held = versions.get(fork.forkOf!);
       if (held === undefined || held.size >= MOST_VERSIONS) return false;
-      const all = [...held.values(), saidBy(fork)];
-      const contents = new Set(all.filter(says => says !== undefined));
+      const contents = new Set(held.values());
+      const says = saidBy(fork);
+      if (contents.has(says)) return true;
       const byEntry = entryAfter === undefined ? entries.get(fork.forkOf!) : saidBy(entryAfter);
-      if (byEntry !== undefined) contents.delete(byEntry);
-      const redacted = all.filter(says => says === undefined).length;
-      return contents.size + redacted <= MAX_FORKS_PER_RECORD;
+      return [...contents, says].filter(content => content !== byEntry).length <= MAX_FORKS_PER_RECORD;
     },
   };
 }
@@ -100,15 +103,14 @@ export async function placesByContent(spaceId: string, docs: readonly ArrivalDoc
 export async function dropRepeatedVersions(spaceId: string, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   const versions = (await versionsOf(spaceId, ids)).map(v => ({ id: v._id, of: v.forkOf!, says: saidBy(v) })).sort((a, b) => (a.id < b.id ? -1 : 1));
-  const rows = new Map<string, number>();
-  for (const { of } of versions) rows.set(of, (rows.get(of) ?? 0) + 1);
-  const tooMany = (entry: string): boolean => (rows.get(entry) ?? 0) > MAX_FORKS_PER_RECORD;
-  if (versions.every(({ id, of, says }) => (says === undefined || says === id) && !tooMany(of))) return;
+  const contents = new Map(ids.map(id => [id, new Set<string>()]));
+  for (const { of, says } of versions) contents.get(of)?.add(says);
+  const tooMany = (entry: string): boolean => (contents.get(entry)?.size ?? 0) > MAX_FORKS_PER_RECORD;
+  if (versions.every(({ id, of, says }) => (says === id || says === itsOwn(id)) && !tooMany(of))) return;
 
   const byEntry = new Set((await entriesOf(spaceId, ids)).map(saidBy));
   const kept = new Set<string>();
   const repeated = versions.filter(({ id, of, says }) => {
-    if (says === undefined) return false;
     if (kept.has(says) || (byEntry.has(says) && (says !== id || tooMany(of)))) return true;
     kept.add(says);
     return false;

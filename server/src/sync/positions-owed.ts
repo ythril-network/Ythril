@@ -83,10 +83,17 @@ const counters = () => col<SpaceCounterDoc>(COUNTERS);
 // ── the marker ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
+ * How often {@link owePositions} recorded each space since the start. A pass under way when a space owes anew has done rows that are gone by now, and the
+ * marker reads the same as before: only this tells the two apart. A crash ends the pass with the count.
+ */
+const timesOwed = new Map<string, number>();
+
+/**
  * Record that the space owes `kind` of work, and that it is not ready. A space that already owes `'carry'` keeps it (a carry covers a repair's rows, and never the
  * other way round). Upserts, so a space with no counter document owes too. In-process readiness is forgotten.
  */
 export async function owePositions(spaceId: string, kind: PositionsOwed): Promise<void> {
+  timesOwed.set(spaceId, (timesOwed.get(spaceId) ?? 0) + 1);
   await counters().updateOne(
     asFilter<SpaceCounterDoc>({ _id: spaceId }),
     [
@@ -274,6 +281,7 @@ async function doUnit(spaceId: string, kind: PositionsOwed, unit: Unit): Promise
  * that make a space owe (a restore).
  */
 export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillResult> {
+  const times = timesOwed.get(spaceId);
   const kind = await positionsOwed(spaceId);
   if (!kind) return { finished: true, changed: 0, stop: false };
   // The collections a rename has moved are missing under this id, and those a restore loads are not whole yet: a pass would record the space ready
@@ -287,8 +295,9 @@ export async function finishPositionsOf(spaceId: string): Promise<SpaceBackfillR
     units: unitsOf(kind),
     unit: (u) => doUnit(spaceId, kind, u),
     label: unitName,
-    // Asked again: a rename or a restore that began during the pass took collections away before their unit came, and that unit found no row to carry.
-    markDone: () => !waits() && recordPositionsReady(spaceId, kind),
+    // Asked again: a rename or a restore that began during the pass took collections away before their unit came, and that unit found no row to carry. A
+    // restore can have been abandoned meanwhile, and then the space owes anew what this pass did for the rows before it.
+    markDone: () => !waits() && timesOwed.get(spaceId) === times && recordPositionsReady(spaceId, kind),
     onFinished: (changed) => log.info(`Space '${peerText(spaceId)}': ${kind === 'carry' ? 'carried' : 'repaired'} the positions of ${changed} row(s); the space takes part in sync again.`),
     when: 'next tick',
   });
