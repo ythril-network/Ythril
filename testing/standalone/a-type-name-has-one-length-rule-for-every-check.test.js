@@ -15,7 +15,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { conversionStepIssues, ConvertRecordsZ, isDeclarableTypeName, TYPE_NAME_MAX } from '../../schema/dist/internal.js';
 import { SpaceMetaBody } from '../../server/dist/spaces/body-schemas.js';
-import { renamedFromOf } from '../../server/dist/rdf/schema-from-rdf-store.js';
+import { Store } from '../../server/dist/rdf/schema-from-rdf-store.js';
 
 const GRIN = '\u{1F600}';
 const NAMES = {
@@ -30,13 +30,21 @@ const NAMES = {
 const declaring = (name) => ({ typeSchemas: { entity: { [name]: { propertySchemas: { title: { type: 'string' } } } } } });
 const renameFrom = (name) => ({ op: 'renameType', kind: 'entity', from: name, to: 'organisation' });
 
+/** The earlier names the reader of a schema file finds in one statement that lists `names`; `null` when it takes none of them. */
+const earlierNamesOf = (names) => {
+  const iri = (value) => ({ kind: 'iri', value });
+  const store = new Store();
+  store.add({ subject: iri('https://ext.example.org/T'), predicate: iri('https://ext.example.org/earlier'), object: { kind: 'literal', value: JSON.stringify(names) } });
+  return store.literals.earlierNames(store.all.first().object);
+};
+
 /** Each check, as "does it take this name". The first is the body a schema is saved with. */
 const CHECKS = {
   'the body a schema is saved with': (name) => SpaceMetaBody.safeParse(declaring(name)).success,
   'the question whether a schema could declare it': (name) => isDeclarableTypeName(name),
   'the body of a conversion': (name) => ConvertRecordsZ.safeParse({ steps: [renameFrom(name)] }).success,
   'the check of a conversion against both schemas': (name) => conversionStepIssues([renameFrom(name)], declaring(name), declaring('organisation')).length === 0,
-  'the earlier names read from RDF': (name) => renamedFromOf({ kind: 'literal', value: JSON.stringify([name]) }) !== null,
+  'the earlier names read from RDF': (name) => earlierNamesOf([name]) !== null,
 };
 
 describe('a type name has one length rule', () => {
