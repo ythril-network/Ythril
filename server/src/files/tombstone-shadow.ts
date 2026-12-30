@@ -21,7 +21,9 @@ import { isComparableIso } from '../util/comparable-iso.js';
 import { parentOfSidecar } from './moved-paths.js';
 
 /** The tombstones this instance holds for a path: what an arriving file is compared with. */
-export interface HeldFileTombstone { _id: string; deletedAt?: string; rowSeq?: number; contentHash?: string; issuer?: string; storedVia?: string; issuedHere?: boolean }
+export interface HeldFileTombstone {
+  _id: string; deletedAt?: string; rowSeq?: number; contentHash?: string; alsoErases?: readonly string[]; issuer?: string; storedVia?: string; issuedHere?: boolean;
+}
 
 /** The rows of a by-path read of tombstones, grouped by path, as the comparison reads them. */
 export function heldByPath(rows: ReadonlyArray<HeldFileTombstone & { path: string }>): Map<string, HeldFileTombstone[]> {
@@ -30,6 +32,7 @@ export function heldByPath(rows: ReadonlyArray<HeldFileTombstone & { path: strin
     if (!out.has(t.path)) out.set(t.path, []);
     out.get(t.path)!.push({ _id: t._id, ...(t.deletedAt !== undefined ? { deletedAt: t.deletedAt } : {}), ...(t.rowSeq !== undefined ? { rowSeq: t.rowSeq } : {}), ...(t.contentHash !== undefined ? { contentHash: t.contentHash } : {}),
       ...(t.issuer !== undefined ? { issuer: t.issuer } : {}), ...(t.storedVia !== undefined ? { storedVia: t.storedVia } : {}),
+      ...(t.alsoErases !== undefined ? { alsoErases: t.alsoErases } : {}),
       // The local mark the file-link repair asks (`isIssuedHere`): dropped here, no tombstone would ever read as issued here and the repair would keep every link.
       ...(t.issuedHere !== undefined ? { issuedHere: t.issuedHere } : {}) });
   }
@@ -39,8 +42,12 @@ export function heldByPath(rows: ReadonlyArray<HeldFileTombstone & { path: strin
 /** A tombstone that erased REAL content here: it carries the hash of the row it removed. One stored for a path nobody held has none. */
 export const erasedContent = (t: { contentHash?: string }): boolean => typeof t.contentHash === 'string' && t.contentHash !== '';
 
-/** Whether a tombstone erased exactly these bytes: it carries a content hash ({@link erasedContent}) and it is theirs. */
-export const erasedBy = (t: { contentHash?: string }, sha256: string): boolean => erasedContent(t) && t.contentHash === sha256;
+/**
+ * Whether a tombstone erased exactly these bytes: it carries a content hash ({@link erasedContent}) and it is theirs, or they are an earlier version of the
+ * file that a member may still hold (`alsoErases`).
+ */
+export const erasedBy = (t: { contentHash?: string; alsoErases?: readonly string[] }, sha256: string): boolean =>
+  erasedContent(t) && (t.contentHash === sha256 || t.alsoErases?.includes(sha256) === true);
 
 /**
  * An arriving version of a file's metadata: its seq, who wrote it and the peer the door PROVES delivered it. Without a
@@ -73,7 +80,7 @@ export interface ArrivalVerdicts {
  *    another instance issued does not refuse the version its proven author delivers, and one stored for an upstream
  *    does not refuse that upstream's later version. Without it a peer could store a deletion of a path nobody held, at
  *    a high version, and refuse every later file at that path.
- *  - **bytes** are shadowed when some held tombstone's own `contentHash` equals the arriving hash and the path has not been
+ *  - **bytes** are shadowed when some held tombstone erased them ({@link erasedBy}: its own `contentHash`, or an earlier version it names) and the path has not been
  *    re-created since it (`liveRowNewer`, read through {@link recreatedSince}: a live row with other bytes, or a newer version
  *    by the tombstone's issuer — identical bytes re-created by their issuer as a newer version arrive with their metadata
  *    first and pass; another author's higher seq never counts). A tombstone with no hash shadows no bytes.
@@ -82,7 +89,7 @@ export interface ArrivalVerdicts {
  * refused; without the content half a peer's still-live copy of the deleted bytes comes back on every cycle.
  */
 export function shadowDecision(
-  held: ReadonlyArray<{ rowSeq?: number; contentHash?: string; issuer?: string; storedVia?: string }>,
+  held: ReadonlyArray<{ rowSeq?: number; contentHash?: string; alsoErases?: readonly string[]; issuer?: string; storedVia?: string }>,
   arrival: MetaArrival | { kind: 'bytes'; sha256: string; liveRowNewer: boolean },
 ): boolean {
   if (arrival.kind === 'meta') {

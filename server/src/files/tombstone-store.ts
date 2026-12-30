@@ -47,6 +47,9 @@ export interface MoveMarker {
   nextAttemptAt?: string;
 }
 
+/** The most earlier versions one deletion names. The ones sent and not confirmed come first: no other record knows them. */
+export const MAX_ALSO_ERASES = 8;
+
 /** A file tombstone as stored HERE: the replicated shape, plus what never leaves this instance. */
 export interface StoredFileTombstone extends FileTombstoneDoc {
   /** Set until the act the tombstone records has happened. Never served, pushed, pruned or counted. */
@@ -57,6 +60,13 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
    *  later byte arrival is compared with (`shadowDecision`). Never on the wire: a deletion carries no fingerprint of
    *  the erased content. */
   contentHash?: string;
+  /**
+   * On a tombstone of this instance's own act, beside {@link contentHash} and never without it: the hashes of earlier versions of the file that a member may
+   * still hold, at most {@link MAX_ALSO_ERASES}. Those are the ones sent and never confirmed (`sync/sent-unconfirmed.ts`) and the ones last agreed with each
+   * member (`syncBase`). Refused like the erased content itself (`erasedBy`): a member that does not carry the deletion out still lists such a version, and it
+   * would come back as a new file. Never on the wire. Of two attempts at one deletion only the published one's stand.
+   */
+  alsoErases?: string[];
   /** The upstream that delivered a RELAYED tombstone, so a later version from that same upstream is not refused by it. */
   storedVia?: string;
   /**

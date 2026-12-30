@@ -141,11 +141,12 @@ import { enterAct, moveAtWork, stampsAtWork } from './acts-at-work.js';
 import { acknowledgedPosition, decideSlice, fileTombstonePosition, movesToAskAbout, type SliceDecision } from './tombstone-publish-rules.js';
 import { noteSteps, publishSteps, RELAYED_NOTE, type RelayedFileTombstone, type RowStep } from './relayed-tombstone-rows.js';
 import {
-  ask, bumpWipeGeneration, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, PUBLISHED, readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
+  ask, bumpWipeGeneration, FILE_TOMBSTONE_PART, FILE_TOMBSTONE_QUERIES, FILE_TOMBSTONE_SETTLE_BATCH, MAX_ALSO_ERASES, PUBLISHED,
+  readTombstonesById, tombstonesAtPaths, tombstonesOf, wipeGenerationOf,
   type MoveMarker, type PrunableRow, type StoredFileTombstone,
 } from './tombstone-store.js';
 import { issuedHereStamp } from '../sync/issued-here.js';
-import { forgetSentOf } from '../sync/sent-unconfirmed.js';
+import { forgetSentOf, sentToAnyMember } from '../sync/sent-unconfirmed.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isActRefusal, SpaceNotWritableError } from '../spaces/space-write-gate.js';
 import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
 import {
@@ -395,7 +396,7 @@ export const markFileTombstonesDropped = (spaceId: string): void => markFilesGon
 const publishLock = keyedLock();
 
 /** A pending tombstone about to be published: while pending, `deletedAt` is when it was written. */
-type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move' | 'issuer' | 'rowSeq' | 'contentHash' | 'writtenAt' | 'versionUnknown'
+type ToPublish = Pick<StoredFileTombstone, '_id' | 'path' | 'deletedAt' | 'move' | 'issuer' | 'rowSeq' | 'contentHash' | 'alsoErases' | 'writtenAt' | 'versionUnknown'
   | 'origin' | 'storedVia' | 'settleAt' | 'nothingToErase'>;
 
 /**
@@ -497,6 +498,7 @@ async function writeSlice(spaceId: string, decision: SliceDecision<ToPublish>): 
             ...(w.issuer !== undefined ? { issuer: w.issuer } : {}),
             ...(w.rowSeq !== undefined ? { rowSeq: w.rowSeq } : {}),
             ...(w.contentHash !== undefined ? { contentHash: w.contentHash } : {}),
+            ...(w.alsoErases !== undefined ? { alsoErases: w.alsoErases } : {}),
             ...(w.writtenAt !== undefined ? { writtenAt: w.writtenAt } : {}),
             ...(w.move ? { move: w.move } : {}),
           },
@@ -544,6 +546,16 @@ async function dropPendingById(spaceId: string, ids: readonly string[]): Promise
   }
 }
 
+/** What a tombstone records of the file row it erases, and the versions last agreed with the members, by their instance id. */
+type ErasedRow = Pick<FileMetaDoc, 'seq' | 'sha256'> & { syncBase?: Record<string, string> };
+
+/** The versions of the file at `path`, other than the erased one, that a member may hold: the ones sent and never confirmed first, then the agreed ones. */
+function earlierVersionsOf(spaceId: string, path: string, erased: string, agreed: ErasedRow['syncBase']): string[] {
+  const all = new Set([...sentToAnyMember(spaceId, path), ...Object.values(agreed ?? {})]);
+  all.delete(erased);
+  return [...all].slice(0, MAX_ALSO_ERASES);
+}
+
 /** The step a failed read of the rows a tombstone erases is reported under. */
 const VERSION_READ_STEP = declareStep('File tombstone version read');
 
@@ -552,9 +564,9 @@ const VERSION_READ_STEP = declareStep('File tombstone version read');
  * `known: false` is a read that failed, which is not "the path has no row" and is said apart (`versionUnknown` on the tombstone, so
  * {@link covers} never takes it for a delete of nothing).
  */
-async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ rows: Map<string, Pick<FileMetaDoc, 'seq' | 'sha256'>>; known: boolean }> {
+async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ rows: Map<string, ErasedRow>; known: boolean }> {
   try {
-    return { rows: await readStoredById<Pick<FileMetaDoc, 'seq' | 'sha256'>>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1 }), known: true };
+    return { rows: await readStoredById<ErasedRow>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1, syncBase: 1 }), known: true };
   } catch (err) {
     // Never the act's failure. The stamps are what a tombstone KNOWS of the version it erases, and a bare tombstone shadows
     // less (the stated limit of one held from before this release) and deletes exactly as it did. A store that is down fails
@@ -622,6 +634,8 @@ export async function writePendingFileTombstones(
   const issuer = authorRef().instanceId;
   const pending: PendingFileTombstones = { spaceId, generation, docs: unique.map((p): StoredFileTombstone => {
     const row = rows.get(p);
+    const erased = typeof row?.sha256 === 'string' && row.sha256 !== '' ? row.sha256 : undefined;
+    const earlier = erased !== undefined ? earlierVersionsOf(spaceId, p, erased, row?.syncBase) : [];
     return {
       _id: uuidv4(), spaceId, path: p, deletedAt: settleAt, writtenAt: now, settleAt, pending: true as const, ...marker,
       ...(issuer ? { issuer } : {}),
@@ -630,7 +644,8 @@ export async function writePendingFileTombstones(
       ...(typeof row?.seq === 'number' ? { rowSeq: row.seq } : {}),
       // The read failed: no row means nothing was read, and the tombstone says so (`covers`).
       ...(!known ? { versionUnknown: true as const } : {}),
-      ...(typeof row?.sha256 === 'string' && row.sha256 !== '' ? { contentHash: row.sha256 } : {}),
+      ...(erased !== undefined ? { contentHash: erased } : {}),
+      ...(earlier.length > 0 ? { alsoErases: earlier } : {}),
     };
   }) };
   if (pending.docs.length === 0) return pending;
@@ -758,7 +773,8 @@ const SETTLE_LOOK_STEP = declareStep('File tombstone settle: path cannot be look
 
 /** The fields a settle reads of a pending tombstone: what {@link publishOnePerPath} needs to publish it. */
 const TO_PUBLISH = {
-  _id: 1, path: 1, deletedAt: 1, move: 1, issuer: 1, rowSeq: 1, contentHash: 1, writtenAt: 1, versionUnknown: 1, origin: 1, storedVia: 1, settleAt: 1, nothingToErase: 1,
+  _id: 1, path: 1, deletedAt: 1, move: 1, issuer: 1, rowSeq: 1, contentHash: 1, alsoErases: 1, writtenAt: 1, versionUnknown: 1, origin: 1, storedVia: 1, settleAt: 1,
+  nothingToErase: 1,
 } as const;
 
 /**
