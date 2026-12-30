@@ -330,7 +330,8 @@ The create dialog has no **confidence** field: the number from 0 to 1 that says 
 **Unclear dates:** an entry from an older version, an import or a connected brain can hold a date with no clear meaning: `03/04/2026` is two
 days, and `2026-12-24T10:00` is another moment in each country. Such a text is shown as it was written, with a note, and never counts as overdue.
 Choose **Unclear date** under the **Starts** column to list these entries, whichever of their dates it is. To repair one, open its detail drawer,
-where the text stands beside the empty field, and choose a date. Every other field can be saved without that.
+where the text stands beside the empty field, and choose a date. Every other field can be saved without that. The end of a repeat has no field
+there: it is corrected through the API or by an agent (`recurrence`).
 
 > **"Overdue" is worked out from the clock, and you can decide what a past date means.** By default an entry
 > you left as *upcoming* whose date has passed shows as **overdue** on its own — nobody has to mark it. That
