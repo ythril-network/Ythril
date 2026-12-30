@@ -11,7 +11,8 @@
  *   Each is refused with the one answer of a full space, and what was there stays as it was.
  * - **What a member sends is asked for as what it becomes.** Its version of a file we changed too is stored beside ours, so it needs room of its own; its
  *   next version of a file we did not change takes the place of the one before it. Stored in either way, it waits for room no more. A version that was kept
- *   beside ours before is not stored again, so it asks for nothing.
+ *   beside ours before is not stored again, so it asks for nothing, and neither does an older one than ours. Another version that goes on in the place of
+ *   such an upload is asked for as if it had come alone.
  * - **The instance's room is everybody's.** An upload that nobody continues gives its room to a save in another space too, one that ends without a file
  *   gives it back at once, and a part of a sender that has left begins none.
  *
@@ -39,7 +40,8 @@ const MiB = 1024 * KiB;
 const types = (n) => ({ entity: Object.fromEntries(Array.from({ length: n }, (_, i) => [`Type${i}`, { propertySchemas: { [`madeOf${i}`]: { type: 'string' } } }])) });
 
 const SPACES = {
-  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, kept: {}, ended: {}, quits: {}, backed: {},
+  again: {}, fewer: {}, schema: {}, merged: {}, labels: {}, from: {}, to: {}, left: {}, asks: {}, sent: {}, beside: {}, kept: {}, older: {}, ended: {}, quits: {},
+  backed: {},
   quiet: { suppressEmbeddings: false, typeSchemas: { fact: { quiet: { suppressEmbeddings: true } } } },
   loaded: rdfMeta('loaded', { validationMode: 'off' }),
 };
@@ -54,6 +56,9 @@ describe('a full space is asked for what a write adds (real routes, real MongoDB
 
   const isFull = async (space) => { limit(space, 1); refused(await save(space, 1), 'a save into the full space'); };
   const holdsNow = async (space) => {
+    // The copy of a new schema is stored behind the answer: a limit that was read before it would leave no room for the save it is meant for.
+    const { untilBackgroundSettled } = await import('../../server/dist/util/background-work.js');
+    await untilBackgroundSettled({ kind: 'kg-snapshot', key: space }, 10_000);
     const { files, brain } = await (await import('../../server/dist/spaces/space-figure.js')).measureSpaceFigure(space);
     return files + brain;
   };
@@ -241,6 +246,25 @@ describe('a full space is asked for what a write adds (real routes, real MongoDB
 
     refused(await part(PATH, another, 0, whole / 2), 'another version of the same size');
     assert.equal(waitsHere('kept'), true, 'fixture: a refused file of a member is not known to wait');
+
+    for (const [goesOn, from, to] of [['from its first part', 0, whole / 2], ['with its last part', whole / 2, whole]]) {
+      const begun = await part(PATH, theirs, 0, whole / 2);
+      assert.equal(begun.status, 202, `fixture: the version that lies here already: ${begun.text}`);
+      refused(await part(PATH, another, from, to), `another version that goes on ${goesOn} where the one that lies here began`);
+    }
+  });
+
+  it('an older version than ours that a member sends again asks for no room: it is not stored', async () => {
+    const { recordSyncBase } = await import('../../server/dist/sync/file-agreement.js');
+    const PATH = 'notes.bin', whole = 4 * KiB, agreed = 'y'.repeat(whole);
+    const { part } = await sentByMember('older');
+    taken(await send('POST', `/api/files/older?path=${PATH}`, undefined, { raw: text(1) }), 'our own file, which is newer and shorter');
+    await recordSyncBase('older', PATH, MEMBER, sha256(agreed));
+    await isFull('older');
+    const first = await part(PATH, agreed, 0, whole / 2);
+    assert.equal(first.status, 202, `the first part: ${first.text}`);
+    const last = await part(PATH, agreed, whole / 2, whole);
+    assert.deepEqual([last.status, last.body?.skipped], [200, 'older'], last.text);
   });
 
   it('an upload that ends without a file gives its room back, whatever ended it, and the next try is stored', async () => {

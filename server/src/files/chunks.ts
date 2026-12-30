@@ -140,6 +140,7 @@ async function removeStagedFolder(dir: string): Promise<void> {
 
 /** What a door says of an upload beside its range. */
 export interface StatedUpload {
+  readonly version?: UploadToStage['version'];
   /** What the whole file brings; its bytes alone when the caller does not know more. */
   readonly growth?: UploadToStage['growth'];
   readonly hasLeft?: UploadToStage['hasLeft'];
@@ -155,10 +156,10 @@ export interface StatedUpload {
  */
 export async function storeChunk(
   spaceId: string, filePath: string, data: Buffer, start: number, total: number,
-  { growth = () => ({ files: total }), hasLeft = () => false }: StatedUpload = {},
+  { version, growth = () => ({ files: total }), hasLeft = () => false }: StatedUpload = {},
 ): Promise<StoredRange> {
   const id = uploadId(spaceId, filePath, total);
-  return uploadRooms.storeRange({ id, spaceId, path: filePath, total, growth, hasLeft }, () => stageRange(spaceId, filePath, id, data, start));
+  return uploadRooms.storeRange({ id, spaceId, path: filePath, total, version, growth, hasLeft }, () => stageRange(spaceId, filePath, id, data, start));
 }
 
 async function stageRange(spaceId: string, filePath: string, id: string, data: Buffer, start: number): Promise<void> {

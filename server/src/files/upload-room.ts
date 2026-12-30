@@ -14,6 +14,8 @@
  *   Ranges that a wipe removed are asked for again: their room may be somebody else's by now.
  * - **A limit that is passed.** The promise is made smaller by what the folder of the upload holds, which is read before and after each range, never
  *   added up from what the ranges say of themselves.
+ * - **A version that comes in on another one's room.** Two versions of one length are the same upload, and one of them may need no room (it lies here
+ *   already). So room that was asked for one version is given back when a range of another one comes, or of one that is not named, and that is asked for.
  * - **A file that is put together while another sender changes its ranges,** and one that two requests put together.
  * - **A range that was answered as staged and is gone.** Whoever cleans up asks here first ({@link UploadRooms.whenIdle}).
  * - **Room that is promised to nobody.** Every way in which the ranges go ends in giving it back: the end of the upload, a discard, a cleaning, and
@@ -52,7 +54,9 @@ export interface UploadName { readonly id: string; readonly spaceId: string }
 export interface UploadToStage extends UploadName {
   readonly path: string;
   readonly total: number;
-  /** What the whole file brings; asked for only where there is a limit and the upload has no room yet. */
+  /** The hash of the whole file, where the sender says it. */
+  readonly version?: string | undefined;
+  /** What the whole file brings: `version`, or any where none is stated. Asked for only where there is a limit and the upload has no room yet. */
   readonly growth: () => Growth | Promise<Growth>;
   /** Is the sender gone, so that nobody hears an answer? Asked of a range that had to wait. */
   readonly hasLeft: () => boolean;
@@ -74,8 +78,8 @@ export interface UploadRoomDeps {
   readonly removeStaged: (upload: UploadName) => Promise<void>;
 }
 
-/** An upload that is promised room. `staged`: the bytes of its ranges that are taken out of the hold. */
-interface PromisedUpload extends UploadName { readonly hold: HeldRoom; staged: number }
+/** An upload that is promised room. `version`: the one it was asked for, none for any. `staged`: the bytes of its ranges that are taken out of the hold. */
+interface PromisedUpload extends UploadName { readonly version: string | undefined; readonly hold: HeldRoom; staged: number }
 
 export class UploadRooms {
   private readonly uploads = new Map<string, PromisedUpload>();
@@ -184,14 +188,16 @@ export class UploadRooms {
     }
   }
 
-  private async promise({ id, spaceId, growth }: UploadToStage, staged: number): Promise<PromisedUpload> {
+  private async promise({ id, spaceId, version, growth }: UploadToStage, staged: number): Promise<PromisedUpload> {
     const rest = async (): Promise<Growth> => {
       const whole = await growth();
       return { ...whole, files: (whole.files ?? 0) - staged };
     };
+    const askedFor = this.uploads.get(id)?.version;
+    if (askedFor !== undefined && askedFor !== version) this.giveBack({ id, spaceId });
     const known = this.uploads.get(id);
     if (!known) {
-      const upload: PromisedUpload = { id, spaceId, hold: await this.deps.hold(spaceId, rest), staged };
+      const upload: PromisedUpload = { id, spaceId, version, hold: await this.deps.hold(spaceId, rest), staged };
       this.uploads.set(id, upload);
       return upload;
     }

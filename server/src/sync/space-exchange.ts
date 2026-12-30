@@ -60,7 +60,7 @@ import { storeIsNotAnswering } from '../db/store-condition.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { reverseSpaceMap, localToRemote } from './space-map.js';
 import { exchangeVerdicts, mayExchangeNow, enterSpaceTransfer, spaceHold } from './space-exchange-set.js';
-import type { ExchangeTurn, TransferRefusal } from './held-answer.js';
+import { endsTurn, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import type { DeclineReason } from '../config/types-networks.js';
 import { forgetMarksWithoutDecline, liftDecline, storeDecline, storedDecline, type DeclinedSpace } from './stored-decline.js';
 import { unknownAnnounced, type GossipResult } from './announced-unknown.js';
@@ -126,7 +126,7 @@ class SpaceTurn implements ExchangeTurn {
   mayContinue(): boolean { return this.refusal === null && this.transfer.mayContinue(); }
   // A `family-held` or `no-room` answer holds ONE family or file and is decided by that transfer (`stopTransfer(..., 'held' | 'room')`); it never ends the turn.
   refusedBy(verdict: TransferRefusal): void {
-    if (verdict === 'failed' || verdict === 'family-held' || verdict === 'no-room' || this.refusal !== null) return;
+    if (!endsTurn(verdict) || this.refusal !== null) return;
     if (typeof verdict === 'string') { this.refusal = verdict; return; }
     this.refusal = verdict.verdict;
     this.declineReason = verdict.reason;
