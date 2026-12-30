@@ -19,10 +19,10 @@
  * - **A space-level field taken from a file.** Only type schemas are built (amendment A7); the ontology's purpose, validation mode, strict
  *   linkage and rules are named as not taken.
  * - **An unbounded read.** The body is counted against this door's own byte bound and the upload's idle bound, a gzip body against the
- *   reader's ratio and this door's inflated bound, and the quads are collected up to {@link SCHEMA_RDF_MAX_QUADS} and refused 413 past it,
- *   before the mapping runs (F5). One build reads at a time per instance; a second is answered busy, never queued. The answer names at most
- *   {@link SCHEMA_RDF_ENTRIES_NAMED_MAX} statements of each list and counts them all; a refusal's reasons are capped and said through
- *   `peerText`.
+ *   reader's ratio and this door's inflated bound, and the quads are collected up to {@link SCHEMA_RDF_MAX_QUADS} and to what the mapping may cost
+ *   ({@link SchemaIntake}) and refused 413 past either, before the mapping runs (F5); a file whose reading costs more than that is refused 413 as well. One
+ *   build reads at a time per instance; a second is answered busy, never queued. The answer names at most {@link SCHEMA_RDF_ENTRIES_NAMED_MAX} statements of
+ *   each list and counts them all, a refusal's reasons are capped, and an entry or a reason repeats no long text or value (`schema-rdf-entries.ts`).
  */
 import { z } from 'zod';
 import { isFixedDefinition, withRdfFixedDefinitions, type SpaceMeta, type KnowledgeType } from '@ythril-network/schema';
@@ -32,7 +32,7 @@ import { spaceCollection } from '../db/space-collection.js';
 import { distinctStringsOf } from '../db/distinct-strings.js';
 import { throwIfStoreSide } from '../brain/store-failure.js';
 import { StoreTimeout } from '../db/write-timeout.js';
-import { peerText, refusalOfParse } from '../util/log.js';
+import { refusalOfParse } from '../util/log.js';
 import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { describeFieldRequirement } from '../auth/space-field-rights.js';
 import { rdfSpaceState, RDF_TERM_CLASH, type RdfCaller } from '../rdf/rdf-space-state.js';
@@ -47,10 +47,12 @@ import { addressNames, type SourceNames } from '../rdf/term-reverse.js';
 import type { Quad } from '../rdf/literals.js';
 import { RDF_IMPORT_REASONS_NAMED_MAX } from '../rdf/import-report.js';
 import {
-  generateRefusal, schemaFromRdf, SCHEMA_RDF_MAX_QUADS, type NotTakenEntry, type SchemaChange, type SchemaFromRdfAnswer, type SchemaMode, type SchemaSource, type TakenEntry,
+  generateRefusal, schemaFromRdf, schemaReadsText, SCHEMA_RDF_BOUND_NAMES, SCHEMA_RDF_MAX_QUADS, SchemaIntake,
+  type SchemaBound, type SchemaChange, type SchemaFromRdfAnswer, type SchemaMode, type SchemaSource, type TakenEntry,
 } from '../rdf/schema-from-rdf.js';
 import { meetStored, normalizedStored } from '../rdf/schema-from-rdf-modes.js';
 import { Ledger, Store } from '../rdf/schema-from-rdf-store.js';
+import { Texts } from '../rdf/schema-from-rdf-texts.js';
 import { inferBoundText, INFER_BOUND_KNOB, type InferFirst, type InferredBlock, type InferResult } from '../rdf/schema-from-data.js';
 import { schemaFingerprintOf } from './schema-stamp.js';
 import { inlineResolvableRefs } from './schema-validation.js';
@@ -59,6 +61,7 @@ import { spaceWriteClosedAnswer } from './space-write-gate.js';
 import { planSpaceMetaUpdate, type MetaUpdatePlan, type WriteCaller } from './meta-update.js';
 import { writeSpaceMeta, fieldRefusalsOf, SPACE_META_WRITE_NETWORKED } from './space-meta-write-act.js';
 import { schemaRoomRefusal } from './schema-room.js';
+import { namedChange, namedNotTaken, namedStatement, namedTaken, shownText, type NamedChange, type NamedTaken } from './schema-rdf-entries.js';
 import { unknownSpaceAnswer, lostSpaceAnswer } from './unknown-space.js';
 import { RDF_IMPORT_ADDRESS_MAX } from './rdf-import-files.js';
 
@@ -73,11 +76,8 @@ const SCHEMA_RDF_INFLATED_MAX_BYTES =INFLATED_TIMES_PLAIN * SCHEMA_RDF_BODY_MAX_
 const STATEMENTS_PER_REASON = 2;
 /** The most taken, not-taken and change entries an answer names, each list; the counts are of every entry. */
 export const SCHEMA_RDF_ENTRIES_NAMED_MAX = 500;
-/** The longest text of one refusal reason an answer repeats (a reason quotes names the file chose). */
-const REASON_TEXT_MAX = 300;
-/** The names of the bounds a 413 names. */
+/** The name of the body's bound a 413 names; the reader names its own ({@link SCHEMA_RDF_BOUND_NAMES}). */
 const BODY_BOUND = 'schemaRdfBodyMaxBytes';
-const QUAD_BOUND = 'schemaRdfMaxQuads';
 
 /** The HTTP statuses the act answers with, each named. */
 const HTTP = {
@@ -96,7 +96,7 @@ const SCHEMA_RDF_CHANGED = 'schema_rdf_changed';
 /** The file's schema refused: a contradiction, a name collision, an invalid type, or the settings write's verdict (its room among them); every reason listed. */
 const SCHEMA_RDF_REFUSED ='schema_rdf_refused';
 const SPACE_NOT_FOUND = 'space_not_found';
-/** What the door says it did not do because of a document refusal. */
+/** What the schema import says it did not do because of a file it refuses; the data import, which shares the steps below, says its own (`NOTHING_IMPORTED`). */
 const NOTHING_BUILT = 'no schema was built';
 
 /** Every code either door answers: its own, the document reader's, the space state's, the existence rule's and the import hold's. */
@@ -143,6 +143,8 @@ interface SchemaRdfImportKnobs {
   bodyMaxBytes?: number;
   uploadIdleMs?: number;
   maxQuads?: number;
+  /** What the reading of a file may cost, in place of the reader's own bound (never more than that). */
+  maxReads?: number;
   entriesNamedMax?: number;
   /** The overall deadline of the inverse-pair probe in ms, in place of {@link INVERSE_PROBE_TOTAL_MS} (a seam that shows a slow store fails the import within it). */
   probeTotalMs?: number;
@@ -186,7 +188,7 @@ export interface SchemaProposal {
 export interface SchemaRdfImportBody {
   space: string; mode: SchemaMode; from: ProposalSource[]; format: RdfFormat; dryRun: boolean; written: boolean; version: number;
   typeSchemas: ChangedTypeSchemas;
-  changes: SchemaFromRdfAnswer['changes']; taken: SchemaFromRdfAnswer['taken']; notTaken: SchemaFromRdfAnswer['notTaken'];
+  changes: NamedChange[]; taken: NamedTaken[]; notTaken: SchemaFromRdfAnswer['notTaken'];
   counts: SchemaFromRdfAnswer['counts'] & { changes: number; typesAdded: number; typesChanged: number };
   [notice: string]: unknown;
 }
@@ -216,19 +218,29 @@ export interface SchemaRdfImportInput {
 
 // ── The shared step ───────────────────────────────────────────────────────────────────────────────────────────
 
-/** The mapping's refusals as the door's: the file's own contradictions and collisions are 422, a build into a space with types 409. */
-function mappingRefusal(answer: SchemaFromRdfAnswer): SchemaRdfImportRefusal {
+/** The refusal of a file whose statements were not all taken in: `statements` says what the bound on their number is of, `nothing` what was not done. */
+export function schemaBoundRefusal(bound: SchemaBound, statements: string, nothing: string): SchemaRdfImportRefusal {
+  const why = bound.name === SCHEMA_RDF_BOUND_NAMES.reads ? `The file is over a bound of the schema reader: ${schemaReadsText(bound.limit)}` : `The file holds more than ${bound.limit} ${statements}`;
+  return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, `${why}; ${nothing}`, { bound: bound.name, limit: bound.limit });
+}
+
+/**
+ * The mapping's refusals as the door's: the file's own contradictions and collisions are 422, a build into a space with types 409. `nothing` is what the
+ * door did not do: the same words, wherever in the reading the file is refused ({@link schemaBoundRefusal}).
+ */
+function mappingRefusal(answer: SchemaFromRdfAnswer, nothing: string): SchemaRdfImportRefusal {
   const reasons = answer.refusals.slice(0, RDF_IMPORT_REASONS_NAMED_MAX).map(r => ({
-    code: r.code, message: peerText(r.message, { max: REASON_TEXT_MAX }), statements: r.statements.slice(0, STATEMENTS_PER_REASON),
+    code: r.code, message: shownText(r.message), statements: r.statements.slice(0, STATEMENTS_PER_REASON).map(namedStatement),
   }));
   const detail = { reasons, reasonCount: answer.refusals.length };
   if (answer.refusals.some(r => r.code === 'schema-not-empty')) {
     return refusal(HTTP.CONFLICT, SCHEMA_RDF_NOT_EMPTY, 'generate builds into a space with no type, and this one has types: use expand or update; nothing was written', detail);
   }
-  if (answer.refusals.some(r => r.code === 'too-large')) {
-    return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, `The file is over the schema reader's bound (${SCHEMA_RDF_MAX_QUADS} statements); ${NOTHING_BUILT}`, { bound: QUAD_BOUND, limit: SCHEMA_RDF_MAX_QUADS });
+  const large = answer.refusals.find(r => r.bound !== undefined);
+  if (large?.bound !== undefined) {
+    return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, `The file is over a bound of the schema reader: ${large.message}; ${nothing}`, { bound: large.bound.name, limit: large.bound.limit });
   }
-  return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The file's schema is refused, each reason with its statements; ${NOTHING_BUILT}`, detail);
+  return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The file's schema is refused, each reason with its statements; ${nothing}`, detail);
 }
 
 /** The changed types of `answer`, read from its changes: a type the file does not add to or change is not in it. */
@@ -255,10 +267,11 @@ function changedTypesOf(answer: SchemaFromRdfAnswer): { changed: ChangedTypeSche
  * What `quads` would make of the type schemas of `spaceId` in `mode`: the types the file adds or changes, the mapping's answer, and the version
  * the stored meta had. The step the data import's schema option (Q-955) calls. Reads the stored schema (its library references resolved) and the
  * space's reverse names; writes nothing. A file the mapping refuses, a `generate` into a space with types, and a source address that is not one
- * are answered as refusals; the schema's room is the settings write's question.
+ * are answered as refusals; the schema's room is the settings write's question. `nothing` says what the door left undone because of a refused file.
  */
 export async function proposeSchemaFromRdf(
-  spaceId: string, quads: Iterable<Quad>, options: { from: readonly SchemaSource[]; mode: SchemaMode; source?: SourceNames; infer?: InferStep },
+  spaceId: string, quads: Iterable<Quad>,
+  options: { from: readonly SchemaSource[]; mode: SchemaMode; source?: SourceNames; infer?: InferStep; maxReads?: number | undefined; nothing: string },
 ): Promise<SchemaProposal | SchemaRdfImportRefusal> {
   const space = getConfig().spaces.find(s => s.id === spaceId);
   if (!space) {
@@ -279,21 +292,24 @@ export async function proposeSchemaFromRdf(
   let answer: SchemaFromRdfAnswer;
   if (options.from.length > 0) {
     const held = Array.isArray(quads) ? quads as readonly Quad[] : [...quads];
-    let read = schemaFromRdf(held, { from: options.from, mode: options.mode, names, stored });
+    const asked = { from: options.from, mode: options.mode, names, stored, ...(options.maxReads === undefined ? {} : { maxReads: options.maxReads }) };
+    let read: SchemaFromRdfAnswer | undefined = schemaFromRdf(held, asked);
     // An inverse pair whose direction the data decides (Q-776, A24): its labels are probed, and the file is read again with what the probe found.
     // A probe that fails throws (a store fault): it is never read as "no data", and nothing is proposed or written.
     if (read.refusals.length === 0 && read.probeLabels !== undefined) {
-      const labelsWithData = await labelsWithDataOf(spaceId, read.probeLabels);
-      read = schemaFromRdf(held, { from: options.from, mode: options.mode, names, stored, labelsWithData });
+      const { probeLabels } = read;
+      read = undefined; // the second answer replaces the first, and the two are never held together
+      const labelsWithData = await labelsWithDataOf(spaceId, probeLabels);
+      read = schemaFromRdf(held, { ...asked, labelsWithData });
     }
-    if (read.refusals.length > 0) return mappingRefusal(read);
-    const taken = read.taken;
-    answer = { ...read, notTaken: read.notTaken.map(boundedNotTaken), changes: read.changes.map(c => ({ ...c, source: sourceOfChange(c, taken, options.from) })) };
+    if (read.refusals.length > 0) return mappingRefusal(read, options.nothing);
+    const sources = sourcesByPlace(read.taken);
+    answer = { ...read, changes: read.changes.map(c => ({ ...c, source: sourceOfChange(c, sources, options.from) })) };
   } else {
     // A schema inferred from the data alone reads no declaration: the mapping's own "space has types" question is asked all the same.
     const notEmpty = generateRefusal(options.mode, stored);
     answer = { typeSchemas: normalizedStored(stored), taken: [], notTaken: [], changes: [], refusals: notEmpty ? [notEmpty] : [], counts: { statements: 0, taken: 0, notTaken: 0, outside: 0 } };
-    if (notEmpty) return mappingRefusal(answer);
+    if (notEmpty) return mappingRefusal(answer, options.nothing);
   }
   let inferred: InferResult | undefined;
   if (options.infer) {
@@ -305,7 +321,7 @@ export async function proposeSchemaFromRdf(
     if (inferred.over) {
       return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, inferBoundText(inferred.over.bound, inferred.over.limit), { bound: INFER_BOUND_KNOB[inferred.over.bound], limit: inferred.over.limit });
     }
-    const met = meetStored('expand', inferred.built, first.typeSchemas, new Ledger(new Store([])));
+    const met = meetStored('expand', inferred.built, first.typeSchemas, new Ledger(new Store(new Texts(Infinity))));
     answer = { ...first, typeSchemas: met.typeSchemas, changes: [...first.changes, ...met.changes.map(c => ({ ...c, source: 'data' as const }))] };
   }
   // No count of types refuses the proposal (Q-981): the settings write that stores it asks the schema's room (`schema-room.ts`).
@@ -355,20 +371,27 @@ async function labelsWithDataOf(spaceId: string, asked: readonly string[]): Prom
   return found;
 }
 
-/** A not-taken entry as an answer carries it: each text the file chose (an address, a literal, a name in a sentence) bounded and escaped (A26). */
-function boundedNotTaken(entry: NotTakenEntry): NotTakenEntry {
-  const bound = (text: string): string => peerText(text, { max: REASON_TEXT_MAX });
-  return { ...entry, subject: bound(entry.subject), constraint: bound(entry.constraint), object: bound(entry.object), message: bound(entry.message) };
-}
-
 /** The inference step a data import hands the proposal: run on the declared answer's types and names (`schema-from-data.ts`). */
 export type InferStep = (first: InferFirst) => Promise<InferResult>;
 
+const sourceKey = (kind: KnowledgeType, type: string, prop?: string): string => JSON.stringify([kind, type, prop]);
+
+/** The declarations the taken statements of each type (its properties' among them) and of each property are of, made once for all changes of an answer. */
+function sourcesByPlace(taken: readonly TakenEntry[]): ReadonlyMap<string, ReadonlySet<SchemaSource>> {
+  const out = new Map<string, Set<SchemaSource>>();
+  const add = (key: string, source: SchemaSource): void => { (out.get(key) ?? out.set(key, new Set()).get(key)!).add(source); };
+  for (const { where, source } of taken) {
+    add(sourceKey(where.kind, where.type), source);
+    if (where.prop !== undefined) add(sourceKey(where.kind, where.type, where.prop), source);
+  }
+  return out;
+}
+
 /** Which declarations a change of the declared answer came from: the OWL and RDFS axioms when one of its statements is theirs, else the shapes. */
-function sourceOfChange(c: SchemaChange, taken: readonly TakenEntry[], from: readonly SchemaSource[]): 'declared' | 'shacl' {
-  const mine = taken.filter(t => t.where.kind === c.kind && t.where.type === c.type && (c.prop === undefined || t.where.prop === c.prop));
-  if (mine.some(t => t.source === 'declared')) return 'declared';
-  if (mine.some(t => t.source === 'shacl')) return 'shacl';
+function sourceOfChange(c: SchemaChange, sources: ReadonlyMap<string, ReadonlySet<SchemaSource>>, from: readonly SchemaSource[]): 'declared' | 'shacl' {
+  const mine = sources.get(sourceKey(c.kind, c.type, c.prop));
+  if (mine?.has('declared')) return 'declared';
+  if (mine?.has('shacl')) return 'shacl';
   return from.includes('declared') ? 'declared' : 'shacl';
 }
 
@@ -380,25 +403,28 @@ let doorHeld = false;
 /** The settings write's body for a proposal: only the changed types, merged over the stored ones. */
 const writeBodyOf = (p: SchemaProposal): Record<string, unknown> => ({ meta: { typeSchemas: p.changed }, typeSchemasMode: 'merge' });
 
-/** A refusal of the planner or of the settings write, as the door's (`proposed` is carried on a networked refusal). */
-function chainRefusal(status: number, body: { error: string; code?: string; [k: string]: unknown }, proposed: SchemaRdfImportBody): SchemaRdfImportRefusal {
+/** What a door says of its own in a refusal of the steps below: what it did not do, and the body a networked refusal carries. */
+export interface DoorSays { nothing: string; proposed: () => SchemaRdfImportBody }
+
+/** A refusal of the planner or of the settings write, as the door's. */
+function chainRefusal(status: number, body: { error: string; code?: string; [k: string]: unknown }, door: DoorSays): SchemaRdfImportRefusal {
   if (status === HTTP.PRECONDITION_FAILED) {
-    return refusal(HTTP.PRECONDITION_FAILED, SCHEMA_RDF_CHANGED, `The space's schema changed while the file was read; ${NOTHING_BUILT}: send the file again`);
+    return refusal(HTTP.PRECONDITION_FAILED, SCHEMA_RDF_CHANGED, `The space's schema changed while the file was read; ${door.nothing}: send the file again`);
   }
-  if (body.code === SPACE_META_WRITE_NETWORKED) return networkedRefusal(proposed);
-  if (body.code === RDF_TERM_CLASH) return refusal(HTTP.UNPROCESSABLE, RDF_TERM_CLASH, `${peerText(body.error, { max: REASON_TEXT_MAX })}; ${NOTHING_BUILT}`);
+  if (body.code === SPACE_META_WRITE_NETWORKED) return networkedRefusal(door.proposed());
+  if (body.code === RDF_TERM_CLASH) return refusal(HTTP.UNPROCESSABLE, RDF_TERM_CLASH, `${shownText(body.error)}; ${door.nothing}`);
   const closed = status === HTTP.CONFLICT && typeof body.code === 'string' ? body : null;
   if (closed) return refusal(status, closed.code!, closed.error);
-  return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The schema the file builds is refused by the space's rules; ${NOTHING_BUILT}`, {
+  return refusal(HTTP.UNPROCESSABLE, SCHEMA_RDF_REFUSED, `The schema the file builds is refused by the space's rules; ${door.nothing}`, {
     // The causes of a label declaration or a type relation travel in the row, by id (Q-775 review F2): the editor words them, the sentence is English.
-    reasons: [{ code: body.code ?? 'invalid-schema', message: peerText(body.error, { max: REASON_TEXT_MAX }), ...(body.causes === undefined ? {} : { causes: body.causes }) }],
+    reasons: [{ code: body.code ?? 'invalid-schema', message: shownText(body.error), ...(body.causes === undefined ? {} : { causes: body.causes }) }],
     reasonCount: 1,
   });
 }
 
 /** The refusal of a caller whose rungs do not reach `fields` of the settings write (a type's rules need `schema: admin`). */
-function rungRefusal(fields: readonly string[]): SchemaRdfImportRefusal {
-  return refusal(HTTP.FORBIDDEN, SCHEMA_RDF_RUNG, `Not allowed to change ${fields.map(describeFieldRequirement).join(', ')}: ${NOTHING_BUILT}`);
+function rungRefusal(fields: readonly string[], nothing: string): SchemaRdfImportRefusal {
+  return refusal(HTTP.FORBIDDEN, SCHEMA_RDF_RUNG, `Not allowed to change ${fields.map(describeFieldRequirement).join(', ')}: ${nothing}`);
 }
 
 function networkedRefusal(proposed: SchemaRdfImportBody): SchemaRdfImportRefusal {
@@ -424,7 +450,8 @@ export function proposedBodyOf(
   const a = proposal.answer;
   return {
     space: spaceId, mode: how.mode, from, format, dryRun: how.dryRun, written: false, version: proposal.version,
-    typeSchemas: proposal.changed, changes: a.changes.slice(0, max), taken: a.taken.slice(0, max), notTaken: a.notTaken.slice(0, max),
+    typeSchemas: proposal.changed,
+    changes: a.changes.slice(0, max).map(namedChange), taken: a.taken.slice(0, max).map(namedTaken), notTaken: a.notTaken.slice(0, max).map(namedNotTaken),
     counts: { ...a.counts, changes: a.changes.length, typesAdded: proposal.typesAdded, typesChanged: proposal.typesChanged },
     ...(proposal.inferred ? { inferred: proposal.inferred } : {}),
   };
@@ -453,21 +480,20 @@ export interface JudgedProposal {
  * by the write act's one function, then the planner's verdict. The step the schema door and the data import's schema option (Q-955) share, so a
  * dry run of either is refused what its write is refused: the room check (the size bound and the storage quota, `schemaRoomRefusal`) is asked here
  * too, so a dry run does not answer 200 where the write answers 422 `schema_rdf_refused` with the reason `storage_exceeded` or `schema_too_large`.
- * `proposed` is the body a networked refusal carries.
  */
 export async function judgeSchemaProposal(
-  spaceId: string, proposal: SchemaProposal, caller: SchemaRdfImportInput['caller'], proposed: () => SchemaRdfImportBody,
+  spaceId: string, proposal: SchemaProposal, caller: SchemaRdfImportInput['caller'], door: DoorSays,
 ): Promise<JudgedProposal | SchemaRdfImportRefusal> {
   const instanceAdmin = !!caller && isInstanceAdmin(caller);
   const fields = fieldRefusalsOf(spaceId, writeBodyOf(proposal), { rights: caller?.rights, instanceAdmin });
-  if (fields.length > 0) return rungRefusal(fields);
+  if (fields.length > 0) return rungRefusal(fields, door.nothing);
   const space = getConfig().spaces.find(s => s.id === spaceId);
   const verdict = planSpaceMetaUpdate({ spaceId, space, body: writeBodyOf(proposal), ifMatch: String(proposal.version), caller: writeCallerOf(caller) });
-  if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string; [k: string]: unknown }, proposed());
+  if (!verdict.ok) return chainRefusal(verdict.refusal.status, verdict.refusal.body as { error: string; code?: string; [k: string]: unknown }, door);
   const mergedMeta = verdict.plan.mergedMeta as SpaceMeta | undefined;
   // Where the write would be a vote (no merged meta), the proposal is asked of the round's own door, as a networked PATCH is: when proposed.
   const room = mergedMeta === undefined ? null : await schemaRoomRefusal(space?.meta, mergedMeta);
-  if (room) return chainRefusal(room.status, room.body, proposed());
+  if (room) return chainRefusal(room.status, room.body, door);
   const merged = (mergedMeta?.typeSchemas ?? proposal.answer.typeSchemas) as SpaceMeta['typeSchemas'];
   return { kind: 'judged', merged: structuredClone(merged), mergedMeta };
 }
@@ -482,7 +508,7 @@ export interface WrittenProposal { kind: 'written'; version: number; audit: Meta
  * A caller cannot leave an answer unmapped: there is no other way out of this function.
  */
 export async function writeSchemaProposal(input: {
-  spaceId: string; proposal: SchemaProposal; caller: SchemaRdfImportInput['caller']; rateKey: string; proposed: () => SchemaRdfImportBody;
+  spaceId: string; proposal: SchemaProposal; caller: SchemaRdfImportInput['caller']; rateKey: string; door: DoorSays;
 }): Promise<WrittenProposal | SchemaRdfImportRefusal> {
   const { spaceId, proposal, caller } = input;
   const instanceAdmin = !!caller && isInstanceAdmin(caller);
@@ -491,13 +517,13 @@ export async function writeSchemaProposal(input: {
     caller: { record: writeCallerOf(caller), rights: caller?.rights, instanceAdmin },
     rateKey: input.rateKey, refuseIfNetworked: true,
   });
-  if (written.kind === 'fields-refused') return rungRefusal(written.fields);
+  if (written.kind === 'fields-refused') return rungRefusal(written.fields, input.door.nothing);
   if (written.kind === 'lost') {
     const lost = lostSpaceAnswer(null, spaceId);
     return refusal(lost.status, lost.body.code ?? SPACE_NOT_FOUND, lost.body.error);
   }
-  if (written.kind === 'refused') return chainRefusal(written.status, written.body, input.proposed());
-  if (written.outcome.outcome !== 'applied') return networkedRefusal(input.proposed());
+  if (written.kind === 'refused') return chainRefusal(written.status, written.body, input.door);
+  if (written.outcome.outcome !== 'applied') return networkedRefusal(input.door.proposed());
   return { kind: 'written', version: written.outcome.space.meta?.version ?? proposal.version, audit: written.audit, notice: written.notice };
 }
 
@@ -539,24 +565,23 @@ export async function schemaRdfImportAct(input: SchemaRdfImportInput): Promise<S
   }
 }
 
-/** The quads of the body, collected up to the quad bound; `null` past it. */
-async function quadsWithin(input: SchemaRdfImportInput, format: RdfFormat, max: number): Promise<Quad[] | null> {
+/** The quads of the body, collected as far as the bounds of one reading go, or the bound they pass. */
+async function quadsWithin(input: SchemaRdfImportInput, format: RdfFormat): Promise<readonly Quad[] | SchemaBound> {
   // No idle bound of the door's own unless a test sets one: the upload pace (and its test knob) applies, as at every door (Q-953, F5).
   const body = counted(input.body, knobs.bodyMaxBytes ?? SCHEMA_RDF_BODY_MAX_BYTES, 'schema-rdf', knobs.uploadIdleMs);
-  const held: Quad[] = [];
+  const intake = new SchemaIntake(knobs.maxQuads, knobs.maxReads);
   for await (const q of parseRdf(body, format, { bounds: { maxInflatedBytes: SCHEMA_RDF_INFLATED_MAX_BYTES } })) {
-    held.push(q);
-    if (held.length > max) return null;
+    const bound = intake.add(q);
+    if (bound !== null) return bound;
   }
-  return held;
+  return intake.quads;
 }
 
 /** The body read under the bounds, the proposal, the planner's verdict, then the dry answer, the networked refusal or the write. */
 async function readAndBuild(input: SchemaRdfImportInput, p: SchemaRdfImportParamsT, dryRun: boolean, format: RdfFormat): Promise<SchemaRdfImportAnswer> {
-  const maxQuads = knobs.maxQuads ?? SCHEMA_RDF_MAX_QUADS;
-  let quads: Quad[] | null;
+  let quads: readonly Quad[] | SchemaBound;
   try {
-    quads = await quadsWithin(input, format, maxQuads);
+    quads = await quadsWithin(input, format);
   } catch (err) {
     if (err instanceof BodyTooLarge) {
       return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, `The body is over the schema import's byte bound (${err.limit} bytes); ${NOTHING_BUILT}`, { bound: BODY_BOUND, limit: err.limit });
@@ -565,17 +590,16 @@ async function readAndBuild(input: SchemaRdfImportInput, p: SchemaRdfImportParam
     if (answer) return answer;
     throw err;
   }
-  if (quads === null) {
-    return refusal(HTTP.TOO_LARGE, RDF_BOUND_EXCEEDED, `The file holds more than ${maxQuads} statements, the most a schema file may hold; ${NOTHING_BUILT}`, { bound: QUAD_BOUND, limit: maxQuads });
-  }
+  if ('limit' in quads) return schemaBoundRefusal(quads, 'statements, the most a schema file may hold', NOTHING_BUILT);
   const from = [...(p.from ?? SCHEMA_RDF_FROM_DEFAULT)];
   const source: SourceNames | undefined = p.sourceBase === undefined ? undefined : { base: p.sourceBase, ...(p.sourceVocab !== undefined ? { vocab: p.sourceVocab } : {}) };
-  const proposal = await proposeSchemaFromRdf(input.spaceId, quads, { from, mode: p.mode, ...(source ? { source } : {}) });
+  const proposal = await proposeSchemaFromRdf(input.spaceId, quads, { from, mode: p.mode, ...(source ? { source } : {}), maxReads: knobs.maxReads, nothing: NOTHING_BUILT });
   if (proposal.kind === 'refused') return proposal;
   const proposed = proposedBodyOf(input.spaceId, { mode: p.mode, dryRun }, from, format, proposal);
 
   // What the write would refuse, the dry run refuses (the shared judgement: the field rungs, then the planner's verdict).
-  const judged = await judgeSchemaProposal(input.spaceId, proposal, input.caller, () => proposed);
+  const door: DoorSays = { nothing: NOTHING_BUILT, proposed: () => proposed };
+  const judged = await judgeSchemaProposal(input.spaceId, proposal, input.caller, door);
   if (judged.kind === 'refused') return judged;
   // A dry run writes nothing, and a build that changes nothing writes nothing either (R3): a write raises the version and pushes a history
   // snapshot, and a space in a network would be refused for a vote that has nothing to carry. Whether the space is in a network is asked once,
@@ -583,7 +607,7 @@ async function readAndBuild(input: SchemaRdfImportInput, p: SchemaRdfImportParam
   if (dryRun || proposal.answer.changes.length === 0) return { kind: 'done', status: HTTP.OK, body: proposed, audit: auditOf(proposed, null) };
 
   knobs.hooks?.beforeWrite?.();
-  const written = await writeSchemaProposal({ spaceId: input.spaceId, proposal, caller: input.caller, rateKey: input.rateKey, proposed: () => proposed });
+  const written = await writeSchemaProposal({ spaceId: input.spaceId, proposal, caller: input.caller, rateKey: input.rateKey, door });
   if (written.kind === 'refused') return written;
   const body: SchemaRdfImportBody = { ...proposed, written: true, version: written.version, ...written.notice };
   return { kind: 'done', status: HTTP.OK, body, audit: auditOf(body, written.audit) };

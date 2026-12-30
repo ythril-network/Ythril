@@ -12,8 +12,9 @@
  *   narrowed below `schema: write` meanwhile ends the act `403 schema_rdf_rung`.
  * - **Records stamped by a schema the space does not hold.** After the write the stored schema's fingerprint must be the one the proposal gave;
  *   only then do the planners judge and stamp by the stored schema. A resume that finds it already stored writes nothing again.
- * - **An unbounded read.** The schema groups are collected up to the schema door's quad bound (`413 rdf_bound_exceeded`, `schemaRdfMaxQuads`)
- *   before anything maps them; a refusal naming graphs names at most `RDF_IMPORT_GRAPH_BASES_MAX` of them, each as capped peer text.
+ * - **An unbounded read.** The schema groups are collected up to the schema door's two bounds (`413 rdf_bound_exceeded`, `schemaRdfMaxQuads` and
+ *   `schemaRdfMaxReads`) before anything maps them, and the mapping refuses what costs more to read than the second; a refusal naming graphs names at most
+ *   `RDF_IMPORT_GRAPH_BASES_MAX` of them, each as capped peer text.
  */
 import type { SpaceMeta } from '@ythril-network/schema';
 import { getConfig } from '../config/loader.js';
@@ -22,7 +23,7 @@ import { isInstanceAdmin } from '../auth/instance-admin.js';
 import { effectiveRung } from '../auth/mint-cap.js';
 import { satisfies } from '../auth/required-rung.js';
 import type { RdfCaller } from '../rdf/rdf-space-state.js';
-import { refusal, type RdfDocumentRefusal } from '../rdf/rdf-document.js';
+import { NOTHING_IMPORTED, refusal, type RdfDocumentRefusal } from '../rdf/rdf-document.js';
 import { quadGroupKey, type ImportFolder, type QuadGroup } from '../rdf/import-spool.js';
 import { INFER_SUBJECT_BYTES, ImportMemoryMeter, assertInferenceFits, inferencePairsRoom } from '../rdf/import-memory.js';
 import { schemaGroupsOf, SCHEMA_RDF_MAX_QUADS, type SchemaChange, type SchemaMode, type SchemaSource } from '../rdf/schema-from-rdf.js';
@@ -40,9 +41,10 @@ import {
   type ImportSchemaSource, type SchemaAsked, type SchemaStepDone, type SchemaStepEnd, type SchemaStepFile,
 } from './rdf-import-files.js';
 import {
-  proposeSchemaFromRdf, judgeSchemaProposal, writeSchemaProposal, proposedBodyOf, SCHEMA_RDF_FROM_DEFAULT, SCHEMA_RDF_RUNG,
+  proposeSchemaFromRdf, judgeSchemaProposal, schemaBoundRefusal, writeSchemaProposal, proposedBodyOf, SCHEMA_RDF_FROM_DEFAULT, SCHEMA_RDF_RUNG,
   type InferStep, type SchemaProposal,
 } from './schema-rdf-import-act.js';
+import { namedChange } from './schema-rdf-entries.js';
 
 /** The statuses this step answers with, each named. */
 const HTTP = { BAD_REQUEST: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409, TOO_LARGE: 413, UNPROCESSABLE: 422 } as const;
@@ -53,8 +55,6 @@ const STATE_UNREADABLE = 'rdf_import_state_unreadable';
 /** The import's code for graphs read under several source bases (its own, `RDF_IMPORT_SEVERAL_GRAPHS`). */
 const SEVERAL_GRAPHS = 'rdf_import_several_graphs';
 const BOUND_EXCEEDED = 'rdf_bound_exceeded';
-/** The name of the bound a schema option's 413 names (the schema door's own). */
-const SCHEMA_QUAD_BOUND = 'schemaRdfMaxQuads';
 /** The most graph addresses a refusal names (the import's `RDF_IMPORT_GRAPH_BASES_MAX`). */
 const GRAPHS_NAMED_MAX = 64;
 /** The most type names a report's schema step names of each list (all are counted). */
@@ -112,14 +112,14 @@ function typeNamesOf(proposal: SchemaProposal): { added: string[]; changed: stri
 }
 
 /**
- * The door's half of the schema option: the file's schema groups collected within the schema door's quad bound (413 past it, before the
+ * The door's half of the schema option: the file's schema groups collected within the schema door's bounds (413 past either, before the
  * mapping), the proposal made under the file's one source base, and judged as its write would be (the rungs, the planner). Whether the space is
  * in a network is not asked here: the act's write asks it, in the step that applies (`refuseIfNetworked`), and its refusal carries the proposal;
  * a dry run, which writes nothing, is answered on a networked space as anywhere.
  */
 export async function schemaAtDoor(input: {
   spaceId: string; caller: RdfCaller | undefined; options: ImportOptions; groups: () => AsyncGenerator<QuadGroup, void, undefined>; schema: SchemaAsked;
-  dryRun: boolean; maxQuads: number | undefined; maxPredicates?: number | undefined; maxClasses?: number | undefined; maxPairs?: number | undefined;
+  dryRun: boolean; maxQuads: number | undefined; maxReads?: number | undefined; maxPredicates?: number | undefined; maxClasses?: number | undefined; maxPairs?: number | undefined;
   subjects: number; memoryBytes: number;
 }): Promise<DoorSchema | RdfDocumentRefusal> {
   const { spaceId, options, schema } = input;
@@ -131,12 +131,9 @@ export async function schemaAtDoor(input: {
       graphBases: Object.keys(options.graphBases).slice(0, GRAPHS_NAMED_MAX).map(g => peerText(g, { max: RDF_IMPORT_ADDRESS_MAX })),
     });
   }
-  const max = input.maxQuads ?? SCHEMA_RDF_MAX_QUADS;
   const declaring = declaringOf(schema.from);
-  const found = await schemaGroupsOf(input.groups, blankGroupKey, max, declaring);
-  if (found.kind === 'over') {
-    return refusal(HTTP.TOO_LARGE, BOUND_EXCEEDED, `The file holds more than ${max} schema statements, the most a schema holds; nothing was imported`, { bound: SCHEMA_QUAD_BOUND, limit: max });
-  }
+  const found = await schemaGroupsOf(input.groups, blankGroupKey, input.maxQuads ?? SCHEMA_RDF_MAX_QUADS, declaring, input.maxReads);
+  if (found.kind === 'over') return schemaBoundRefusal(found.bound, 'schema statements, the most a schema holds', NOTHING_IMPORTED);
   // With `data` (Q-755): the first pass over the records, bounded by the distinct predicates they use, before anything is proposed.
   let infer: InferStep | undefined;
   if (schema.from.includes('data')) {
@@ -158,10 +155,11 @@ export async function schemaAtDoor(input: {
     const thresholds = schema.infer ?? { minSupport: INFER_MIN_SUPPORT_DEFAULT, minConfidence: INFER_MIN_CONFIDENCE_DEFAULT, functional: false };
     infer = (first) => inferFromData(source, classes, first, { ...thresholds, maxPredicates: width, maxPairs });
   }
-  const proposal = await proposeSchemaFromRdf(spaceId, found.quads, { from: declaring, mode: schema.mode, ...(options.source ? { source: options.source } : {}), ...(infer ? { infer } : {}) });
+  const proposal = await proposeSchemaFromRdf(spaceId, found.quads, { from: declaring, mode: schema.mode, ...(options.source ? { source: options.source } : {}), ...(infer ? { infer } : {}), maxReads: input.maxReads, nothing: NOTHING_IMPORTED });
   if (proposal.kind === 'refused') return proposal;
-  const proposed = (): ReturnType<typeof proposedBodyOf> => proposedBodyOf(spaceId, { mode: schema.mode, dryRun: input.dryRun }, schema.from, options.format, proposal);
-  const judged = await judgeSchemaProposal(spaceId, proposal, input.caller, proposed);
+  const judged = await judgeSchemaProposal(spaceId, proposal, input.caller, {
+    nothing: NOTHING_IMPORTED, proposed: () => proposedBodyOf(spaceId, { mode: schema.mode, dryRun: input.dryRun }, schema.from, options.format, proposal),
+  });
   if (judged.kind === 'refused') return judged;
   const names = typeNamesOf(proposal);
   const changeList = proposal.answer.changes;
@@ -183,9 +181,12 @@ export async function schemaAtDoor(input: {
 /** The declarations a schema is read from: the asked sources but the records (`data` is the inference's, never the mapping's). */
 const declaringOf = (from: readonly ImportSchemaSource[]): SchemaSource[] => from.filter((s): s is SchemaSource => s !== 'data');
 
-/** What a report and a step file name of the step: the sources asked, the changes with their source (capped, counted whole), the inference. */
+/**
+ * What a report names of the step: the sources asked, the changes with their source (capped, counted whole, each without a long value: `namedChange`),
+ * the inference. The step file keeps the changes themselves.
+ */
 function stepNamesOf(from: readonly ImportSchemaSource[], changes: readonly SchemaChange[], inferred: InferredBlock | undefined): Pick<RdfImportSchemaReport, 'from' | 'changes' | 'changesCount' | 'inferred'> {
-  return { from: [...from], changes: changes.slice(0, SCHEMA_TYPES_NAMED_MAX), changesCount: changes.length, ...(inferred ? { inferred } : {}) };
+  return { from: [...from], changes: changes.slice(0, SCHEMA_TYPES_NAMED_MAX).map(namedChange), changesCount: changes.length, ...(inferred ? { inferred } : {}) };
 }
 
 /** The inference's thresholds as a door sends them (Q-755); each needs `data` in `from`. */
@@ -317,7 +318,7 @@ export async function writeSchemaOfAct(input: {
     const proposal = proposalOfStep(step, plan.version);
     const written = await writeSchemaProposal({
       spaceId, proposal, caller, rateKey: caller.id ?? state.importId,
-      proposed: () => proposedBodyOf(spaceId, { mode: step.mode, dryRun: false }, step.from, state.options.format, proposal),
+      door: { nothing: NOTHING_IMPORTED, proposed: () => proposedBodyOf(spaceId, { mode: step.mode, dryRun: false }, step.from, state.options.format, proposal) },
     });
     // A networked refusal carries the proposed types (`proposed`), as the schema door's does: the one asker of that question is the write.
     if (written.kind === 'refused') return ended(written.status, written.code, `${peerText(written.error, { max: RDF_IMPORT_ADDRESS_MAX })}.`, written.detail);

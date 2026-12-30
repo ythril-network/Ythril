@@ -90,9 +90,12 @@ export function rdfFormatOf(
   return { ok: true, format: read };
 }
 
+/** What the data import says it did not do because of a file it refuses, whichever step of it refused. */
+export const NOTHING_IMPORTED = 'nothing was imported';
+
 /**
  * The answer to a failure of reading the document that is the document's (a stalled upload, a body over the byte bound, a file the reader
- * refuses), or null for any other failure, which the door throws on. `what` is what the door did not do because of it ("nothing was imported").
+ * refuses), or null for any other failure, which the door throws on. `what` is what the door did not do because of it ({@link NOTHING_IMPORTED}).
  */
 export function rdfDocumentRefusalOf(err: unknown, format: RdfFormat, what: string): RdfDocumentRefusal | null {
   if (err instanceof RdfUploadStalled) {

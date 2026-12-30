@@ -173,7 +173,7 @@ export interface RdfImportSchemaStep {
   schemaRungRefusal(spaceId: string, caller: RdfCaller | undefined): RdfDocumentRefusal | null;
   schemaAtDoor(input: {
     spaceId: string; caller: RdfCaller | undefined; options: ImportOptions; groups: () => AsyncGenerator<QuadGroup, void, undefined>; schema: SchemaAsked;
-    dryRun: boolean; maxQuads: number | undefined; maxPredicates?: number | undefined; maxClasses?: number | undefined; maxPairs?: number | undefined;
+    dryRun: boolean; maxQuads: number | undefined; maxReads?: number | undefined; maxPredicates?: number | undefined; maxClasses?: number | undefined; maxPairs?: number | undefined;
     /** The file's subjects (the sorted spool's count) and the import's room: what an inference from the data may hold beside them (`import-memory.ts`). */
     subjects: number; memoryBytes: number;
   }): Promise<DoorSchema | RdfDocumentRefusal>;
