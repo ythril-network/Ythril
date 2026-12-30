@@ -25,6 +25,12 @@
  *
  * A field the sample table has no values for fails by name, so a new field cannot be skipped by omission.
  *
+ * ## The parent that is written over is the one that was read
+ *
+ * An arriving copy that wins a tie replaces a record at the SAME version, so the version alone does not say that the record is still the one whose content
+ * the resolve read. Written over by its version, the new content would be stored nowhere, and the audit entry would name the old one as given up. The keep
+ * is refused then, and whoever asked lists again. The write is parked, so the order is the race's own, without a wait.
+ *
  * Run: node --test testing/standalone/a-fork-keep-writes-the-whole-body-db.test.js  (requires a prior server build and the test MongoDB)
  */
 import { describe, it, before, after, beforeEach } from 'node:test';
@@ -34,6 +40,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
 import { FORK_KINDS, initForkFixtures, seedFork, reviewDoors } from './_fork-kinds.mjs';
 import { stripComments } from './_strip-comments.mjs';
+import { parkWrites } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'q624keep';
@@ -156,5 +163,27 @@ describe('a fork keep writes the whole body', { skip }, () => {
       assert.ok(leaf, 'sync/authored-content.js does not exist');
       assert.equal(leaf.authoredContentHash(k.family, stored).hash, leaf.authoredContentHash(k.family, parent).hash, `${kind}: keep 'parent' changed the parent's body`);
     });
+
+    for (const keep of ['fork', 'parent']) {
+      it(`${kind}: keep '${keep}' is refused when the parent's content was replaced at the same version meanwhile, and nothing is lost`, async () => {
+        const rows = door.coll(S, k.family);
+        const parent = k.row(S, 'p-replaced', 5, {});
+        await rows.insertOne(parent);
+        const fork = await seedFork(door, S, kind, parent._id, 5, { ...identityOf(parent), ...k.alt });
+        const replaced = { ...parent, [k.main]: 'what replaced it at the same version' };
+        const park = parkWrites(Object.getPrototypeOf(door.mongo.col('probe')));
+        try {
+          const { reached, release } = park.arm(`${S}_${k.family}`, { when: (method) => method === 'findOneAndUpdate' });
+          const asked = doors.resolve.REST(kind, fork._id, keep);
+          await reached;
+          await rows.updateOne({ _id: parent._id }, { $set: { [k.main]: replaced[k.main] } });
+          release();
+          const r = await asked;
+          assert.deepEqual([r.ok, r.status], [false, 409], `${kind}: the keep wrote over a content it had not read`);
+        } finally { park.restore(); }
+        const left = await rows.find({}).sort({ seq: 1, _id: 1 }).project({ [k.main]: 1 }).toArray();
+        assert.deepEqual(Object.fromEntries(left.map(r => [r._id, r[k.main]])), { [parent._id]: replaced[k.main], [fork._id]: fork[k.main] });
+      });
+    }
   }
 });

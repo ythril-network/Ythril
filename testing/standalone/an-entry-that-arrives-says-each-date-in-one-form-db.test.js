@@ -22,7 +22,9 @@
  *   not as an open version, not as the copy that becomes the entry, and not in a second text of every one of them in one page. One more stays where
  *   that copy is overtaken by a newer entry before it becomes the entry, and none beyond that one.
  * - Nor does one go that another page is setting its entry aside for: the pages of a space set aside, swap and remove one after the other, and each
- *   looks again at what it planned to rely on. A page that is sent again after a failure removes what the first one left open twice.
+ *   looks again at what it planned to rely on. What somebody settled or deleted while a page waited for its turn stays settled and deleted, and a page
+ *   waits only for a part of its time: then it is answered with an error its sender repeats, and does nothing afterwards. A page that is sent again
+ *   after a failure removes what the first one left open twice, where a copy of it is set aside or a newer entry overtook one.
  * - A member that is still below 7.0 makes at most one open version of an entry whose date was turned, and whichever content is chosen the entry ends
  *   in the standard form.
  *
@@ -36,6 +38,7 @@ import { mongoSkipReason } from './_mongo-harness.mjs';
 import { holdsWithin, waitFor } from '../_shared/wait-for.mjs';
 import { build, openPushDoor } from './_push-door.mjs';
 import { forkIdOfBody, initForkFixtures, reviewDoors } from './_fork-kinds.mjs';
+import { withWriteBound } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 
@@ -279,11 +282,65 @@ describe('a chrono entry that arrives', { skip }, () => {
 
   it('the content of an entry is open after a copy replaced it, although another page removed that open version meanwhile', async () => {
     const [{ pair: [wins, loses] }] = await pairsThatStay();
-    const relied = version(loses);
+    const relied = version(loses), entryOf = { author: { instanceId: 'member-a', instanceLabel: 'A' }, deliveredBy: 'member-b' };
     await withOpen(0, loses, relied);
+    await chrono().updateOne({ _id: 'P' }, { $set: entryOf });
     await whileAnotherHasTheTurn([copy(wins)], () => chrono().deleteOne({ _id: relied._id }));
     assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
     assert.deepEqual(await open(), [loses]);
+    // The same row as the one that went, and still the entry's: its author, its times, and who sent it here.
+    const again = await chrono().findOne({ _id: relied._id });
+    const { seq, ...said } = { ...relied, ...entryOf };
+    assert.deepEqual(Object.fromEntries(Object.keys(said).map(field => [field, again?.[field]])), said);
+  });
+
+  for (const keep of ['fork', 'parent']) {
+    it(`an open version that somebody settles (${keep}) while a page waits to replace its entry stays settled`, async () => {
+      const [{ pair: [wins, loses] }] = await pairsThatStay();
+      const relied = version(loses);
+      await withOpen(0, loses, relied);
+      await whileAnotherHasTheTurn([copy(wins)], async () => {
+        const settled = await review.resolve.REST('chrono', relied._id, keep);
+        assert.equal(settled.ok, true, settled.sentence);
+      });
+      const { startsAt, seq } = await chrono().findOne({ _id: 'P' });
+      assert.deepEqual([startsAt, seq > SEQ], [loses, true]);
+      assert.deepEqual(await open(), []);
+    });
+  }
+
+  /** What a page that brings the second of two contents plans for an entry that says the first: by `wins`, the entry of the two, and `loses`. */
+  const PLANNED = {
+    'to replace it': (wins, loses) => ({ was: loses, open: [], arrives: wins }),
+    'to replace it, its content open beside it': (wins, loses) => ({ was: loses, open: [version(loses)], arrives: wins }),
+    'to set a copy of it aside': (wins, loses) => ({ was: wins, open: [], arrives: loses }),
+  };
+  for (const [what, make] of Object.entries(PLANNED)) {
+    it(`an entry that is deleted while a page waits ${what} does not come back, nor a version of it`, async () => {
+      const [{ pair: [wins, loses] }] = await pairsThatStay();
+      const { was, open: beside, arrives } = make(wins, loses);
+      const { deleteChrono } = await import('../../server/dist/brain/chrono.js');
+      await withOpen(0, was, ...beside);
+      await whileAnotherHasTheTurn([copy(arrives)], async () => { assert.equal(await deleteChrono(S, 'P'), true); });
+      assert.deepEqual((await rows()).map(r => r._id), ['new']);
+    });
+  }
+
+  it('a page that waits too long for its turn is answered as one to send again, and does nothing afterwards', async () => {
+    const [{ pair: [wins, loses] }] = await pairsThatStay();
+    await withOpen(0, loses);
+    let answer;
+    // The page may spend a quarter of its time on the wait: 2 seconds here. The limit below is only for a page that would wait for ever.
+    await withWriteBound({ holdDeadlineMs: 8_000, writeTimeoutMs: 8_000 }, () => inTurnOfVersions(S, async () => {
+      door.push('/batch-upsert', { chrono: [copy(wins)] }, { spaceId: S }).then(got => { answer = got; });
+      await waitFor(async () => answer !== undefined, 20_000, 20, undefined, { what: 'the page to be answered while another one has the turn' });
+    }));
+    assert.equal(answer.code, 503, JSON.stringify(answer.body));
+    // Its place in the row of turns has passed once a later one has run.
+    await inTurnOfVersions(S, async () => {});
+    assert.deepEqual((await rows()).map(saysOf), [loses]);
+    await page(copy(wins));
+    assert.equal((await chrono().findOne({ _id: 'P' })).startsAt, wins);
   });
 
   it('an open version that says what the entry says is not removed while another page replaces that entry', async () => {
