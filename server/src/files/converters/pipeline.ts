@@ -43,7 +43,7 @@ import { READ_CHUNK, readStoredById } from '../../db/read-by-id.js';
 import { NOT_A_FLAGGED_ROW } from '../live-file-row.js';
 import { embedConcurrency } from './embed-concurrency.js';
 import { embedderLooksDead, newEmbedTally, tallyEmbed } from '../media/embedder-unavailable.js';
-import { isLeaseLost, shouldHeartbeat, stopIfLeaseLost, fenceOnClaim, writeUnderClaim, type JobClaim } from '../media/lease.js';
+import { isAbandonment, shouldHeartbeat, stopIfLeaseLost, fenceOnClaim, writeUnderClaim, type JobClaim } from '../media/lease.js';
 import { embedChunksTotal, conversionChunksUnembeddedTotal } from '../../metrics/registry.js';
 import { spaceCollection } from '../../db/space-collection.js';
 import { markFileProcessing, replaceDerivedFileRows, type DerivedWriteOutcome } from '../derived-fields.js';
@@ -622,7 +622,8 @@ export async function storeConversionResults(
     try {
       await removeWhatWasNotStoredAgain(spaceId, opts.claim, originalId, owned, before, { ids: new Set(derivedDocs.map(d => d._id)), commitBeganAt });
     } catch (err) {
-      if (isLeaseLost(err)) throw err;
+      // Its claim was taken, or its space takes no writes any more: a job queued now would outlive the wipe that empties the space.
+      if (isAbandonment(err)) throw err;
       notCleared = { err };
     }
   }

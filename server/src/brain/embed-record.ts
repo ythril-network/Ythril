@@ -400,7 +400,7 @@ export function failureLeavesStoredVectorRight(i: FailedRebuild): boolean {
  * the OLD text's vector and `matchedText` on the newer copy — and on a newer copy this instance suppresses, a vector
  * it must never hold. So all four writes below are filtered on the seq the read saw; a copy written since is not
  * touched (`superseded`), and that copy's own arrival queued its own job. A row derived from a file has no seq and is told by
- * the time it was written (`atReadDerivedRow`); the run that stored it since gave it a vector of its own.
+ * the time it was written (`atReadDerivedRow`); the run that stored it since asked for its vector itself.
  */
 export async function embedStoredRecord(
   spaceId: string,

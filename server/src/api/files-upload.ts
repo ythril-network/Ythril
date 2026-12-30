@@ -167,8 +167,8 @@ async function answeredPeerCopy(
 /**
  * What a peer's upload in parts brings when it does not take the place of ours: the whole file as a conflict copy, or nothing when that very version was
  * deleted here or lies here already, or is an older one than ours and only skipped. `undefined` when it is stored at the path. This is so at the call: it is
- * asked at the first part, and once more when all are here, right before the same is decided for good ({@link peerBytesShadowed}, {@link answeredPeerCopy}).
- * Without a promised hash it counts as other bytes than ours, and as a version that is new here.
+ * asked at the first part, at the next one after a limit was set, and once more when all are here, right before the same is decided for good
+ * ({@link peerBytesShadowed}, {@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
  */
 async function growthBesideOurs(
   spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,

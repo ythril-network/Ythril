@@ -56,7 +56,10 @@ export interface UploadName { readonly id: string; readonly spaceId: string }
 export interface UploadToStage extends UploadName {
   readonly path: string;
   readonly total: number;
-  /** What the whole file brings, as things stand at the call. Called only where there is a limit: before the first range, and when all of them are here. */
+  /**
+   * What the whole file brings, as things stand at the call. Called only where there is a limit: before the first range, when all of them are here, and at the
+   * next range after a limit was set.
+   */
   readonly growth: () => Growth | Promise<Growth>;
   /** Is the sender gone, so that nobody hears an answer? Asked of a range that had to wait. */
   readonly hasLeft: () => boolean;
