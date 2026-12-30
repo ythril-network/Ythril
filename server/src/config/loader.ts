@@ -461,13 +461,11 @@ export function loadConfig(): Config {
   _config = parsed;
   applyConfigOverlays(_config, 'load');
   validateOidcBlock(_config);
-  // Derive the per-space rights matrix for any token that has none. IN MEMORY ONLY, and deliberately not
-  // persisted: enforcement still reads the legacy fields, so this run is an observation rather than a
-  // change. Writing it to config.json would make a derivation defect durable before anything has compared
-  // it against the behaviour it is meant to reproduce.
+  // Derive the rights matrix of every token that has none; a reload does the same (`reloadConfig`). Enforcement reads the matrix and nothing
+  // else, so a token without one reaches nothing. IN MEMORY ONLY: the step writes no file for it, and the next save of the settings writes the
+  // rights with everything else.
   //
-  // A boot migration is the right shape here at all only because tokens are LOCAL state — config.json does
-  // not sync. Synced data must be migrated lazily and self-healingly instead.
+  // Tokens are LOCAL state: config.json does not sync. Synced data must be migrated lazily and self-healingly instead.
   migrateTokenRightsOnBoot(_config);
 
   // 6.0: a proxy space becomes personal views (Q-531). A pure transform of the object just parsed, so the file is untouched until it
@@ -607,6 +605,9 @@ export function reloadConfig(): Config {
   validateViews(parsed.views);
   validateConfigLimits(parsed);
   validateOidcBlock(parsed);
+  // As at a start, and in memory only: a file from before the rights matrix that is put back would otherwise leave each of its tokens without
+  // any right until the next start, and the guard that keeps the last administrator would not know it for one.
+  migrateTokenRightsOnBoot(parsed);
   // A restored 5.x config brings its proxies back as writable spaces unless it is converted here too. The config is not saved (this
   // function's contract): the next write, or the next boot, persists the result, so the file is copied aside first, by the step the boot
   // uses - a throw there refuses the reload and keeps the current config.
@@ -630,8 +631,7 @@ export function reloadConfig(): Config {
   if (_config) {
     const mutable = _config as unknown as Record<string, unknown>;
     for (const key of Object.keys(mutable)) delete mutable[key];
-    Object.assign(_config, parsed);
-    parsed = _config;
+    parsed = Object.assign(_config, parsed);
   } else {
     _config = parsed;
   }

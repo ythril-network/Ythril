@@ -8,6 +8,7 @@
  *   still holds them; and for the identity of a sign-in, which is built with them.
  * - A token read from the list and sent back whole with a new name is an edit of the name, whatever the token reaches, and also when it
  *   was used in between or its last address was kept from the caller.
+ * - A token without `rights` is given them wherever a config is read, by a reload as by a start: no answer tells what the older fields say.
  * - A body that carries one of the three is refused by name on the create and on the edit alike, with the field of `rights` that
  *   replaces it, whatever its value; nothing is stored.
  *
@@ -22,6 +23,7 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import { privateHostAddress, privateAddressSkipReason } from './_private-address.mjs';
@@ -168,6 +170,25 @@ describe('a token answer carries rights and no older scope field (real app)', { 
     assert.equal(stored(token.id).admin, true, 'an answer changed the stored record');
   });
 
+  it('a config file from before 3.1 that is reloaded gives its tokens their rights, as a start does', async () => {
+    const { token } = await mint({ rights: shapes['an instance administrator'].rights });
+    const before = structuredClone(loader.getConfig());
+    // An older file put back: every administrator in it but one is gone, and that one says so in the older fields only.
+    const older = structuredClone(before);
+    older.tokens = [{ ...older.tokens.find(t => t.id === token.id), admin: true, spaces: null, readOnly: false }];
+    delete older.tokens[0].rights;
+    try {
+      writeFileSync(process.env.CONFIG_PATH, JSON.stringify(older), { mode: 0o600 });
+      loader.reloadConfig();
+      const { listTokens } = await import('../../server/dist/auth/tokens.js');
+      assert.equal(listTokens().find(t => t.id === token.id).rights?.instanceAdmin, true, 'the token reaches nothing until the next start');
+      assert.deepEqual(OLDER.map(([f]) => f).filter(f => Object.hasOwn(listTokens()[0], f)), []);
+    } finally {
+      writeFileSync(process.env.CONFIG_PATH, JSON.stringify(before), { mode: 0o600 });
+      loader.reloadConfig();
+    }
+  });
+
   it('a token that was used after it was read goes back with a new name', async () => {
     const used = await mint(shapes['rows in two spaces']);
     const row = await listed(used.token.id);
@@ -178,9 +199,8 @@ describe('a token answer carries rights and no older scope field (real app)', { 
 
     // The administrator of a space reads the row without the address, so what it sends back differs from the stored one.
     const manager = await mint(shapes['the administration of one space']);
-    // Administering a space does not cover `networks`, so the row of the managed token leaves that area out.
     const { rights: twoRows } = shapes['rows in two spaces'];
-    const own = await mint({ rights: { ...twoRows, perSpace: { qa: { ...twoRows.perSpace.work, networks: 'none' } } } });
+    const own = await mint({ rights: { ...twoRows, perSpace: { qa: twoRows.perSpace.work } } });
     await call('GET', '/api/tokens/me', undefined, own.plaintext);
     const seen = (await call('GET', '/api/tokens', undefined, manager.plaintext)).body.tokens.find(t => t.id === own.token.id);
     assert.equal(seen?.lastUsedIp, null, `fixture check: ${JSON.stringify(seen)}`);

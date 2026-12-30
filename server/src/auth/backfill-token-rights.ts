@@ -1,22 +1,24 @@
 /**
- * Derive a rights matrix for every token that lacks one, once, and write it down.
+ * Derive a rights matrix for every token that lacks one, wherever `config.json` is read: at a start and at a reload.
  *
  * ## Why it is here and not in `config/loader.ts`
  *
- * It was there, and persisting the result pushed that file past its god-file freeze (764 → 772). The ratchet's
- * instruction is to put new behaviour beside a large file rather than inside it, and this is not
- * configuration-loading behaviour: it is a token migration that happens to run at boot. The loader keeps one call.
+ * It was there, and it pushed that file past its god-file freeze. The ratchet's instruction is to put new behaviour
+ * beside a large file rather than inside it, and this is not configuration-loading behaviour: it is a token
+ * migration that runs on what was loaded. The loader keeps one call at each of its two reads.
  *
- * ## Why it writes to disk
+ * ## Why a reload does it as well
  *
- * Owner ruling, 2026-08-13: *"translate old tokens into matrix rights and overwrite on update. only matrix from
- * now on."*
+ * A file from before the matrix can be put back while the server runs. Nothing reads the older scope fields but this
+ * step, so without it every token of that file reached nothing until the next start.
  *
- * In-memory derivation meant the matrix was never the record of record — recomputed on every boot from fields
- * that were still authoritative, so nobody could tell a token that had been migrated from one nobody had looked
- * at. Written down, "this token has no matrix" means something is wrong rather than something is old.
+ * ## Where the result goes
  *
- * A boot migration is the right shape here at all only because tokens are LOCAL state: `config.json` does not
+ * Into the object in memory; the step itself writes no file. The next save of the settings writes the matrix with
+ * everything else (owner ruling, 2026-08-13: *"translate old tokens into matrix rights and overwrite on update. only
+ * matrix from now on."*).
+ *
+ * A migration at the read is the right shape here at all only because tokens are LOCAL state: `config.json` does not
  * sync. Synced data must be migrated lazily and self-healingly instead.
  */
 import type { Config } from '../config/types.js';
@@ -30,11 +32,7 @@ import { log } from '../util/log.js';
  * Returns how many were filled, so a caller can log it and a test can assert the count rather than trusting
  * that the loop ran.
  *
- * **The result is now PERSISTED** — owner ruling 2026-08-13: *"translate old tokens into matrix rights and
- * overwrite on update. only matrix from now on."* It used to be in-memory only, which meant the matrix was
- * re-derived on every boot and never became the record of record. Writing it makes the migration a one-time
- * event with an auditable result, and makes "this token has no matrix" mean something is wrong rather than
- * something is old.
+ * A token that has one is left exactly as it is, whatever its older fields say.
  */
 export function backfillTokenRights(config: Config): number {
   let filled = 0;
@@ -82,40 +80,28 @@ export function repairTokenRights(config: Config): number {
 }
 
 /**
- * The boot step: derive and repair, IN MEMORY, and write nothing.
+ * The step of a start and of a reload: derive and repair, IN MEMORY, and write nothing.
  *
  * ## It has no save path, and that is the fix rather than an omission
  *
- * `loadConfig` states the decision this obeys: *"IN MEMORY ONLY, and deliberately not persisted:
- * enforcement still reads the legacy fields, so this run is an observation rather than a change. Writing
- * it to config.json would make a derivation defect durable before anything has compared it against the
- * behaviour it is meant to reproduce."* The durable-migration gate exempts this function in those words,
- * and `a-token-without-a-matrix-reaches-nothing.test.js` describes it the same way.
+ * `loadConfig` says so above its call, and a reload must not write at all (`reloadConfig` says why). The
+ * durable-migration gate exempts this function for that, and
+ * `a-token-without-a-matrix-reaches-nothing.test.js` describes it the same way.
  *
- * **The code did the opposite of all three.** It resolved `persist = save ?? defaultSave` and called it
- * whenever it had derived or repaired anything, so every boot ATTEMPTED the write the design forbids.
+ * **The code once did the opposite of all three.** It resolved `persist = save ?? defaultSave` and called it
+ * whenever it had derived or repaired anything, so every boot ATTEMPTED the write.
  *
  * **It was in-memory only by ACCIDENT.** `defaultSave` reached for `require('../config/loader.js')` to
  * keep the import graph one-way, and `server/package.json` is `"type": "module"`, where `require` does
- * not exist. So the call threw, the `catch` logged *"Could not persist derived token rights (will retry
- * next boot)"*, and the boot carried on — every boot, for ever, on every instance. It is in any preflight
- * log.
+ * not exist. So the call threw, the `catch` logged a warning that named a retry at the next boot, and the
+ * boot carried on — every boot, for ever, on every instance.
  *
- * ## Why fixing the obvious thing would have been the defect
- *
- * The warning names a recovery that cannot happen: *retry next boot* is not a retry when the failure is a
- * missing language feature, and it reads like a full disk. Anyone repairing it the obvious way — swapping
- * the `require` for a real import — would have silently INVERTED a deliberate decision, starting to write
- * a derivation to `config.json` before it had ever been compared against the enforcement it reproduces.
- * That is the exact outcome the loader's comment exists to prevent, arrived at by someone fixing an
- * unrelated-looking error.
+ * Repairing it the obvious way — swapping the `require` for a real import — would write the settings file in
+ * the middle of a read of it, at a reload over an edit from the host that has not arrived yet.
  *
  * **So the `save?` parameter is gone too.** An injectable save is a save path with the safety catch off:
  * the next caller passes one and the decision above is reversed at a call site, where no reviewer is
  * looking for it.
- *
- * `D-2` is where persistence arrives, deliberately, once the scoping has been unified onto
- * `reachesSpace`/`memberSpacesForRequest` and the derived matrix has been shown to reproduce it.
  */
 export function migrateTokenRightsOnBoot(config: Config): number {
   const filled = backfillTokenRights(config);
