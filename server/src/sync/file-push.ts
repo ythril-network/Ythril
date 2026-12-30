@@ -202,12 +202,13 @@ export async function pushStoredFile(args: {
 async function sendWhole(abs: string, size: number, send: SendUpload, onSent: (sha256: string) => void): Promise<UploadAnswer> {
   const source = await openStoredRead(abs);
   const tap = sha256Tap();
+  // Told as the last byte goes out, not when the answer comes: the file can be changed and deleted here while the peer still takes this version.
+  tap.once('finish', () => onSent(tap.hex()));
   // A failure to read reaches the request through the tap, and the request is what fails: nothing is left to do with it here.
   const body = pipeline(source, tap, () => {});
   try {
     return await send({ headers: { 'Content-Length': String(size) }, body: Readable.toWeb(body) as WebReadableStream<Uint8Array> });
   } finally {
-    if (tap.writableFinished) onSent(tap.hex());
     source.destroy();
     tap.destroy();
   }

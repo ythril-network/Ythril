@@ -16,14 +16,14 @@
  *
  * - The hash is of the bytes that LEFT, not of the listed file: the file may change between the two. It is noted before the answer is known, so no way in
  *   which the answer is lost is left out. A confirmed agreement takes the path's notes away (`recordSyncBase`), and so does a member that lists a version
- *   which is neither one of them nor the agreed one: it has moved on.
+ *   which is neither one of them nor the agreed one: it has moved on. A newer version of ours that lands there after that ends in a conflict copy.
  * - A member that lists the agreed version, or none, takes nothing away: what was sent can still be on its way into its store.
  *
  * ## Why in memory, and when it ends
  *
  * After a restart it is empty, and a lost answer then ends in a conflict copy, never in an overwrite. It is bounded: {@link MAX_SENT_PATHS} for each member
  * and space, {@link MAX_SENT_HASHES} for each path, the oldest out first. The notes of a space count only for the files it held then: they end with a wipe or
- * a restore of its files and with the space ({@link forgetSentOf}). They stay when a member leaves, as the agreed hash does, and when the file is deleted
+ * a restore of its files, with a rename and with the space ({@link forgetSentOf}). They stay when a member leaves, as the agreed hash does, and when the file is deleted
  * here: the deletion takes a copy along (`alsoErases`, `files/tombstone-store.ts`), which outlives a restart.
  */
 import { LruMap } from '../util/lru-map.js';
@@ -68,5 +68,5 @@ export function forgetSent(memberId: string, spaceId: string, path: string): voi
   bySpace.get(spaceId)?.get(memberId)?.delete(path);
 }
 
-/** Forget what was sent of a space: its files were wiped or restored, or it is gone, and one made later under its id is another one. */
+/** Forget what was sent of a space: its files were wiped or restored, or it is gone or renamed, and one made later under its id is another one. */
 export function forgetSentOf(spaceId: string): void { bySpace.delete(spaceId); }

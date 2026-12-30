@@ -4,7 +4,8 @@
  * ## The rule (`alsoErases`, `files/tombstone-store.ts`; compared by `erasedBy`, `files/tombstone-shadow.ts`)
  *
  *  1. A deletion takes along the hashes of the versions that were sent to a member and never confirmed, and of the one last agreed with each member. A member
- *     that does not carry the deletion out and still lists such a version does not bring the file back: not by its list, and not by an upload.
+ *     that does not carry the deletion out and still lists such a version does not bring the file back: not by its list, and not by an upload. A version counts
+ *     as sent from the moment its last byte has left, before the member answers.
  *  2. Any other bytes at the path are a new file, and so is an earlier version whose record is newer than the deletion.
  *  3. The hashes go with the deletion where it is written anew, are bounded, and never leave this instance. A deletion without them refuses what it erased.
  *
@@ -15,6 +16,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
+import { holdsWithin } from '../_shared/wait-for.mjs';
 import { build } from './_push-door.mjs';
 import { openPullDoor, PEER, PEER_AUTHOR } from './_pull-door.mjs';
 
@@ -132,6 +134,27 @@ describe('a deletion refuses the earlier versions a member may hold', { skip }, 
     door.state.family = door.serveFamily;
     await door.sync();
     assert.ok(door.localFileExists(S, file), 'an old version that was put back on purpose was refused');
+  });
+
+  it('the file is changed and deleted while the member still takes the version before: that version is refused too', async () => {
+    await edit(SENT);
+    let known;
+    door.state.fileUpload = (info, res) => {
+      if (info.path !== file) return false;
+      void (async () => {
+        door.seedPeerFile(S, file, SENT);
+        known = await holdsWithin(() => memory.sentTo(PEER, S, file).includes(sha256(SENT)), 3_000, 10, { what: 'the version on its way to be known' });
+        await edit(LAST);
+        await remove();
+      })().finally(() => { res.status(200).type('text/html').send('<html>gateway</html>'); });
+      return true;
+    };
+    memberDeclines();
+    await door.sync();
+    door.state.fileUpload = null;
+    assert.ok(known, 'the member holds the whole version, and nothing here knows that it was sent');
+    assert.ok((await deletionOf()).alsoErases.includes(sha256(SENT)), 'the deletion does not name the version that was on its way');
+    await assertStaysDeleted();
   });
 
   it('a deletion whose note was dropped while its act still ran is published with them', async () => {
