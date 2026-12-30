@@ -8,7 +8,7 @@
  *    seen by the person whose photo has no faces.
  *  - What stands there is about the last run. The next run takes it off when it starts, whoever queued it: a retry, or a link that was changed. So
  *    it goes when the picture is searched, a run that ends for another reason leaves only that one, and a run that dies half way leaves nothing old.
- *    The same holds for the error of a picture whose job had failed.
+ *    A run that cannot take it off is tried again. The same holds for the error of a picture whose job had failed.
  *
  * A whole job over a real file and a real worker; only the vision endpoint is a stub. The limit is set by the test, so the picture is small. It is an
  * AVIF beside a JPEG of the same size, because the limit is about the memory a format needs and not about the size of the picture.
@@ -23,6 +23,7 @@ import sharp from 'sharp';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openMediaJobDoor } from './_media-job-door.mjs';
 import { runWorkerUntil } from './_media-worker-run.mjs';
+import { driverWriteFailures, failWrites } from './_write-faults.mjs';
 import { listenOnLoopback } from '../_shared/local-server.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
 
@@ -124,6 +125,27 @@ describe('a picture that is too large to be searched for faces', { skip }, () =>
     await refused(id);
     await failing(id);
     await queueAgain(id);
+    assert.equal((await run(id)).status, 'complete');
+    assert.deepEqual(await said(id), ['complete', undefined]);
+  });
+
+  it('a run that cannot take the old reason off is tried again, and the reason goes then', async () => {
+    const id = 'photos/start-fails.avif';
+    await refused(id);
+    await queueAgain(id);
+    const files = door.door.coll(door.space, 'files');
+    const { storeGone } = await driverWriteFailures('ythril_harness_facelimit');
+    const faults = failWrites(Object.getPrototypeOf(files), ['updateMany']);
+    let first;
+    try {
+      faults.fail('updateMany', files.collectionName, storeGone.single);   // the first write of the run about its file
+      const until = (job) => job?.attempts === 1 && job.status !== 'processing';
+      first = (await runWorkerUntil({ worker, jobOf: door.jobOf, space: door.space, id, until })).job;
+      assert.equal(faults.fired('updateMany', files.collectionName), 1, 'fixture: the write at the start of the run did not fail');
+    } finally { faults.restore(); }
+    assert.equal(first.status, 'pending', `the run went on to its end, and the record says ${JSON.stringify(await said(id))}`);
+    await jobs().updateOne({ _id: id }, { $set: { claimableAfter: null } });
+    queue.markSpaceMayHaveWork(door.space);
     assert.equal((await run(id)).status, 'complete');
     assert.deepEqual(await said(id), ['complete', undefined]);
   });

@@ -23,7 +23,6 @@
  */
 import assert from 'node:assert/strict';
 import { openDispatchDoor, sha256Of } from './_dispatch-door.mjs';
-import { postWhole } from './_byte-door-uploads.mjs';
 import { USER_TOKEN } from './_byte-door.mjs';
 import { peerToken } from './_push-door.mjs';
 
@@ -43,9 +42,13 @@ export async function openReplacedBytesDoor({ suite, space }) {
   const moveFlight = await import('../../server/dist/files/move-flight.js');
   const moveTiming = (await import('../../server/dist/files/move-timing.js')).moveTiming;
 
-  /** Write `content` at `path` through the byte door; a person's write, or a peer's arrival. Returns the door's answer. */
-  async function put(path, content, { arrival = false, lenient = false } = {}) {
-    const answer = await postWhole(h.bytes, { space, path, content, token: arrival ? peerToken('replaced-bytes-peer') : USER_TOKEN });
+  /**
+   * Write `content` at `path` through the byte door; a person's write, or a peer's arrival. With `inputFormat` the body is the JSON one, the only one
+   * that can name a format; `type` is what the caller says the bytes are. Returns the door's answer.
+   */
+  async function put(path, content, { arrival = false, lenient = false, inputFormat, type } = {}) {
+    const token = arrival ? peerToken('replaced-bytes-peer') : USER_TOKEN;
+    const answer = await h.bytes.post({ space, path, bytes: inputFormat ? { content, inputFormat } : Buffer.from(content), token, type });
     // `lenient`: a case about a write that is MEANT to fail somewhere inside the door reads the answer itself.
     if (!lenient) assert.ok([200, 201, 202].includes(answer.code), `fixture: the byte door refused the write of ${path}: ${JSON.stringify(answer)}`);
     return answer;

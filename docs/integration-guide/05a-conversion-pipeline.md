@@ -125,7 +125,8 @@ bypass is fully synchronous: it stores a single flat embedding with no chunking 
 
 #### `inputFormat` parameter
 
-Pass `inputFormat` in the JSON body (or as a query parameter in raw uploads) to control conversion:
+Pass `inputFormat` in the JSON body, or to the MCP tool `write_file`, to control conversion. An upload of raw bytes
+carries none: its `Content-Type` and the file extension decide.
 
 | Value | Behaviour |
 |-------|-----------|
@@ -134,7 +135,7 @@ Pass `inputFormat` in the JSON body (or as a query parameter in raw uploads) to 
 | `"html"` | Extract article body with jsdom + @mozilla/readability + turndown, fully in-process |
 | `"md"` | Normalise + split on H2/H3 headings, in-process — no sidecar, no `_converted/` copy |
 | `"txt"` | Normalise + split on paragraph boundaries, in-process — `headingText` is null on all chunks |
-| `"text"` | Legacy bypass: single flat embedding, no chunking, unchanged behaviour |
+| `"text"` | Legacy bypass: single flat embedding, no chunking. Passages, captions and faces made of the file before are removed |
 
 Every chunk is split to the embedder's input ceiling afterwards, whichever format made it ([Chunk size](#chunk-size)).
 

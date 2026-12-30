@@ -320,7 +320,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Build:** the build stops with one line naming the package and `run npm ci` when the install differs from package-lock.json or lacks a package the build needs, instead of failing with misleading type errors.
 - **Repository:** the contributor licence agreement, its signing workflow and the pull-request template are removed, and a standalone test fails if a guide, agreement or template for outside code returns.
 - **Media:** `ffmpeg` uses at most the container's CPUs (16 threads) and decodes audio once; a file it cannot decode fails its attempt, not completing as one guessed segment.
-- **Media:** a large picture is made smaller before the bundled recogniser searches it for faces, to at most 3840 pixels on its longer side; single weak faces can differ. An AVIF over 38 megapixels (26 with 10 bits), or another picture over the guide's limit, is not searched; its record says so.
+- **Media:** a large picture is made smaller before the bundled recogniser searches it for faces, to at most 3840 pixels on its longer side; single weak faces can differ. An AVIF over 38 megapixels (26 above 8 bits), or another picture over the guide's limit, is not searched; its record says so.
 - **Image:** the image no longer carries `onnxruntime-web`, the browser build of the ONNX runtime the server never loaded: `docker image inspect` reports 959.6 MB before and 939.1 MB after, and `/app/node_modules` falls from 658 MiB to 567 MiB. Embedding and media are unchanged.
 
 ### Removed
@@ -415,6 +415,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Media:** a file whose run met an unavailable embedder waits without spending an attempt, and no file starts until a probe finds it back; counted by `ythril_media_jobs_handed_back_total` and `ythril_media_embedder_probes_total`.
 - **Media:** a file whose analysis becomes due at the moment the queue is looking is picked up at once. Before, a replaced or retried file and an embedding job could wait up to 30 seconds for the queue's next full look.
 - **Media:** an image's caption written as a file's description is findable by meaning without a reindex.
+- **Media:** a file replaced by one stored as plain text loses the passages, captions and faces made of the old content; search found the new file by them. The same bytes sent again without their type keep theirs.
 - **Embeddings:** an embed job whose call could not reach its HTTP endpoint keeps its attempts and waits with back-off, and the worker pauses until the embedder answers; `ythril_embed_jobs_handed_back_total` counts each hand-back.
 - **Embeddings:** an embed job's fate is decided by the failure's class and its HTTP status, not by words in an embedder's error body; statuses 408, 429, 502 to 504, 520 to 524, 529 and 530 wait.
 - **Embeddings:** a reindex whose embed fails keeps a record's stored vector while its job is tried again and the text is unchanged, and drops it on the last try, a 413 or a changed text.

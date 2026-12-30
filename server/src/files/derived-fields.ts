@@ -99,9 +99,12 @@ export interface FileProcessingState {
   conversionError?: string | undefined;
 }
 
-/** The keys of `FileProcessingState`, held complete by the compiler. */
-const PROCESSING_KEYS: Readonly<Record<keyof FileProcessingState, true>> = {
-  embeddingStatus: true, mediaJobError: true, mediaType: true, chunkCount: true, convertedFileId: true, conversionError: true,
+/**
+ * The state of a file nothing was done with: every key of `FileProcessingState`, held complete by the compiler, each removed. A caller whose
+ * state is the whole of what a record may say lays it over this one, so nothing said before stays.
+ */
+export const NO_PROCESSING_STATE: Readonly<Record<keyof FileProcessingState, undefined>> = {
+  embeddingStatus: undefined, mediaJobError: undefined, mediaType: undefined, chunkCount: undefined, convertedFileId: undefined, conversionError: undefined,
 };
 
 /** Every key a file row can carry, held complete by the compiler: a `FileMetaDoc` field missing here fails the build. */
@@ -614,7 +617,7 @@ export async function setFileProcessingState(
   if (given.length === 0) throw new Error('setFileProcessingState: nothing to record');
   refuseHashed('setFileProcessingState', given);
   for (const key of given) {
-    if (!Object.hasOwn(PROCESSING_KEYS, key) || !isLocalFileField(key)) {
+    if (!Object.hasOwn(NO_PROCESSING_STATE, key) || !isLocalFileField(key)) {
       throw new Error(`setFileProcessingState: '${key}' is not a file processing field`);
     }
     const value = (state as Record<string, unknown>)[key];
