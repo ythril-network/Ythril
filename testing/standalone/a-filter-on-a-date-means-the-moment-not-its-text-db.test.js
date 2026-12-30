@@ -3,12 +3,12 @@
  *
  * ## The rule
  *
- * - The three dates are `startsAt`, `endsAt` and `recurrence.until`. The value of `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`, `$lt` and `$lte` on
- *   one of them goes through `util/clear-date.ts`, at any depth of the filter. An unclear one refuses the read and names the field and what to send.
+ * - The three dates are `startsAt`, `endsAt` and `recurrence.until`. The value of `$eq`, `$ne`, `$in`, `$nin`, `$all`, `$gt`, `$gte`, `$lt` and `$lte`
+ *   on one of them goes through `util/clear-date.ts`, at any depth of the filter. An unclear one refuses the read and names the field and what to send.
  * - A whole day begins with its first moment in UTC, so a bound there takes or leaves both together, whichever of the two the caller wrote.
  *   As text they differ, and "after 24 December" would answer an entry of 24 December, 00:00.
  * - `$eq` and `$in` tell the day from its first moment: a whole day is a value of its own.
- * - A year (`2026`), a month (`2026-12`), a `$regex`, `null` and a field of another name stay as they were sent.
+ * - A year (`2026`), a month (`2026-12`), a `$regex`, `null`, an `$expr` and a field of another name stay as they were sent.
  * - Sorting by a date is time order, for entries written in any clear form.
  *
  * ## The ways to ask
@@ -35,6 +35,7 @@ const ORDERED = 'dateorder';
 
 /** The stored entries, by id; each holds its text in all three dates. */
 const ENTRIES = {
+  monthStart: '2026-12-01',
   dayBefore: '2026-12-23',
   lastMomentBefore: '2026-12-23T23:59:59.999Z',
   day: '2026-12-24',
@@ -130,7 +131,7 @@ describe('a bound on a date takes the entries on its side of the moment', { skip
     }
     answers(await asRecall({ startsAt: { eq: '24 Dec 2026' } }), ['day'], 'eq');
     answers(await asRecall({ startsAt: { in: ['24 Dec 2026', '2026-12-24T10:00+01:00'] } }), ['day', 'nine'], 'in');
-    assert.match((await asRecall({ endsAt: { lt: '03/04/2026' } })).refusal ?? '', /`endsAt`.*2026-04-03.*2026-03-04/);
+    assert.match((await asRecall({ endsAt: { lt: '03/04/2026' } })).refusal ?? '', /`endsAt`.*2026-03-04.*2026-04-03/);
   });
 });
 
@@ -142,9 +143,13 @@ describe('a date in a filter is read once, wherever it stands', { skip }, () => 
     [{ startsAt: { $ne: '24 Dec 2026' } }, without('day')],
     [{ startsAt: { $in: ['24.12.2026', '2026-12-24T10:00+01:00'] } }, ['day', 'nine']],
     [{ startsAt: { $nin: ['24.12.2026', '2026-12-24T10:00+01:00'] } }, without('day', 'nine')],
+    [{ startsAt: { $all: ['24.12.2026'] } }, ['day']],
     [{ $or: [{ startsAt: { $lt: '24.12.2026' } }, { $and: [{ endsAt: { $not: { $lte: '24.12.2026' } } }] }] }, without('day', 'firstMoment')],
-    // Kept as sent: a text that is no whole date, a pattern, no date at all, and a field that only shares the name.
-    [{ startsAt: { $gte: '2026-12' } }, ALL],
+    [{ $nor: [{ startsAt: { $lt: '24.12.2026' } }] }, without('monthStart', 'dayBefore', 'lastMomentBefore')],
+    // Kept as sent: a text that is no whole date (read as 1 December, `$gt` would leave the first entry out), a pattern, an expression, no date at
+    // all, and a field that only shares the name.
+    [{ startsAt: { $gt: '2026-12' } }, ALL],
+    [{ $expr: { $lt: ['$startsAt', '24.12.2026'] } }, ALL],
     [{ startsAt: { $lt: '2026' } }, []],
     [{ startsAt: { $regex: '^2026-12-23' } }, ['dayBefore', 'lastMomentBefore']],
     [{ endsAt: null }, []],
@@ -156,6 +161,8 @@ describe('a date in a filter is read once, wherever it stands', { skip }, () => 
     [{ endsAt: { $lt: 1766570400000 } }, 'endsAt', ['text']],
     [{ startsAt: { $gte: '03/04/2026' } }, 'startsAt', ['2026-04-03', '2026-03-04']],
     [{ 'recurrence.until': { $in: ['2026-12-24', '24.12.26'] } }, 'recurrence.until', ['all four']],
+    [{ endsAt: { $all: ['03/04/2026'] } }, 'endsAt', ['2026-04-03', '2026-03-04']],
+    [{ $nor: [{ startsAt: 'tomorrow' }] }, 'startsAt', ['2026-12-24']],
     [{ $or: [{ startsAt: '2026-12-24' }, { endsAt: { $not: { $lt: '2026-12-24T10:00' } } }] }, 'endsAt', ['2026-12-24T10:00Z', '2026-12-24T10:00+01:00']],
   ];
   for (const [way, ask] of Object.entries(WAYS)) {

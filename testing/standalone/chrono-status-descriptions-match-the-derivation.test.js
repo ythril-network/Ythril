@@ -48,8 +48,8 @@ const STUB = {
 };
 
 const NOW = new Date('2026-08-16T12:00:00Z');
-const PAST = '2026-01-01T00:00:00Z';
-const FUTURE = '2027-01-01T00:00:00Z';
+const PAST = '2026-01-01T00:00:00.000Z';
+const FUTURE = '2027-01-01T00:00:00.000Z';
 
 describe('what the code actually does', () => {
   it('a past-due upcoming entry reads back as overdue — nobody marks it', () => {
@@ -62,6 +62,13 @@ describe('what the code actually does', () => {
     // would call every in-progress entry late, which is the opposite error.
     assert.equal(deriveChronoStatus({ status: 'active', startsAt: PAST, endsAt: FUTURE }, NOW), 'active');
     assert.equal(deriveChronoStatus({ status: 'upcoming', startsAt: FUTURE }, NOW), 'upcoming');
+  });
+
+  it('a due moment outside the standard form has not passed, a clear one of an open version included', () => {
+    // The status filter compares the stored text, so it cannot find such an entry as overdue; a row that said `overdue` would contradict it.
+    for (const startsAt of ['2020-01-01T10:00:00+01:00', '01.01.2020', '03/04/2020', '2020-01-01T09:00', 'spring']) {
+      assert.equal(deriveChronoStatus({ status: 'active', startsAt }, NOW), 'active', startsAt);
+    }
   });
 
   it('completed and cancelled are never re-derived', () => {
