@@ -276,7 +276,10 @@ export function isStoreUnreachable(err: unknown): boolean {
  * **Inside a walk it is not asked**: `eachUnit` / `eachSpace` decide through `walkVerdict`, which also tells a hung space from a dead
  * store. A plain refusal (a validation failure, a `NotFoundError`) and a write concern that can never be met are not "not answering":
  * the next unit may well succeed, and a retry would not help the latter.
+ *
+ * **`limitCoversOtherWork`** is for a step that does more inside its time limit than ask the store, such as removing files from a disk: there a
+ * limit that ended says nothing about the store, and only one that cannot be reached counts.
  */
-export function storeIsNotAnswering(err: unknown): boolean {
-  return isWriteTimeout(err) || isStoreUnreachable(err);
+export function storeIsNotAnswering(err: unknown, { limitCoversOtherWork = false }: { limitCoversOtherWork?: boolean } = {}): boolean {
+  return (!limitCoversOtherWork && isWriteTimeout(err)) || isStoreUnreachable(err);
 }
