@@ -37,8 +37,8 @@
  * ## Two pages at one moment
  *
  * What still says a content is the entry or another open version, and a second page may be about to replace that entry, relying on the very version
- * that is removed here. The content would be stored nowhere. So the pages of a space that set copies aside or bring versions take turns
- * ({@link inTurnOfVersions}), each until it has removed what is repeated.
+ * that is removed here. The content would be stored nowhere. So the pages of a space that set copies aside, bring versions or replace an entry at the
+ * version it has take turns ({@link inTurnOfVersions}), each until it has removed what is repeated.
  *
  * **The turn comes before the plan.** People settle, change and delete entries without one, and a page can wait for seconds. A plan made before would
  * open again what somebody had just settled, and bring back an entry that somebody had just deleted. A page that had written a part of it and then waited
@@ -49,8 +49,8 @@ import { col, asFilter } from '../db/mongo.js';
 import { readRowsById } from '../db/read-by-id.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { waitForShared } from '../db/write-bound.js';
-import { StoreTimeout } from '../db/write-timeout.js';
 import { contentOf } from '../brain/stated-dates.js';
+import { VersionsTurnTimeout } from '../util/errors.js';
 import { keyedLock } from '../util/keyed-lock.js';
 import { bodyProjectionOf } from './authored-content.js';
 import { forkIdFor, MAX_FORKS_PER_RECORD, type ArrivalDoc, type ArrivalVerdict, type PlacesByContent } from './upsert-plan.js';
@@ -69,7 +69,7 @@ const turns = keyedLock();
  * copy or removes repeated versions meanwhile. It may call it again, and waits for nobody while it does not. Never nested.
  *
  * The wait takes only a part of the time the caller has (`waitForShared`): behind a slow page it would be answered after its sender has given up. Then
- * `takeTurn` fails as a store that is too slow does, which a sender repeats.
+ * `takeTurn` fails with an error that a sender repeats ({@link VersionsTurnTimeout}).
  */
 export async function inTurnOfVersions<T>(spaceId: string, act: (takeTurn: () => Promise<void>) => Promise<T>): Promise<T> {
   let end!: () => void;
@@ -78,7 +78,7 @@ export async function inTurnOfVersions<T>(spaceId: string, act: (takeTurn: () =>
   const takeTurn = async (): Promise<void> => {
     begun ??= new Promise<void>(begin => { void turns.run(spaceId, () => { begin(); return ended; }); });
     const { finished } = await waitForShared(`the turn of versions in ${spaceId}`, begun);
-    if (!finished) throw new StoreTimeout('the turn of a page that sets versions of chrono entries aside');
+    if (!finished) throw new VersionsTurnTimeout();
   };
   // A turn that comes after its page gave up is over at once.
   try { return await act(takeTurn); } finally { end(); }

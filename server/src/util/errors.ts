@@ -151,6 +151,18 @@ export class PositionClockTimeout extends StoreTimeout {
   }
 }
 
+/**
+ * A page that sets versions of chrono entries aside did not get its turn in the time it may wait for it: another page of its space has it
+ * (`sync/repeated-versions.ts`). A store timeout like any other to a door, so its sender sends the page again. A cycle of this instance tells it
+ * apart (`landingStop`): the database answers, so the other spaces and members go on.
+ */
+export class VersionsTurnTimeout extends StoreTimeout {
+  constructor() {
+    super('the turn of a page that sets versions of chrono entries aside');
+    this.name = 'VersionsTurnTimeout';
+  }
+}
+
 /** The code a sync door puts on the 503 for a space that owes its positions, which a sender reads as HELD. A constant, never a literal at a site. */
 export const POSITIONS_BUILDING = 'positions_building';
 

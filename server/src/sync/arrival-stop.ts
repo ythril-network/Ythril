@@ -22,6 +22,7 @@
 import { isStoreSide } from '../brain/store-failure.js';
 import { storeIsNotAnswering } from '../db/store-condition.js';
 import { isShuttingDown } from '../lifecycle.js';
+import { VersionsTurnTimeout } from '../util/errors.js';
 import { logSafe, peerText } from '../util/log.js';
 import { stopTransfer, type TransferOutcome, type TransferStop, type TransferStopped } from './watermark.js';
 
@@ -31,7 +32,7 @@ import { stopTransfer, type TransferOutcome, type TransferStop, type TransferSto
  */
 export function arrivalStopReason(err: unknown, spaceId: string): string {
   const message = logSafe(err instanceof Error ? err.message : String(err));
-  return isStoreSide(err)
+  return isStoreSide(err) && !hadNoTurn(err)
     ? `this instance's database failed while landing a page in space '${peerText(spaceId)}' (${message}); the page is fetched again next cycle`
     : `this instance could not land a page in space '${peerText(spaceId)}' (${message}); the page is fetched again next cycle`;
 }
@@ -40,9 +41,12 @@ export function arrivalStopReason(err: unknown, spaceId: string): string {
 export function landingStop(outcome: TransferOutcome, err: unknown, spaceId: string): string {
   const reason = arrivalStopReason(err, spaceId);
   stopTransfer(outcome, () => {}, reason, 'local');   // said once, by the pager's own stop for the reason handed back
-  if (storeIsNotAnswering(err)) outcome.storeDown = true;   // a total outage: the cycle stops at this member (v6 S6)
+  if (storeIsNotAnswering(err) && !hadNoTurn(err)) outcome.storeDown = true;   // a total outage: the cycle stops at this member (v6 S6)
   return reason;
 }
+
+/** Whether the page only waited too long for its turn: another page of the space has it, and the database answers. */
+const hadNoTurn = (err: unknown): boolean => err instanceof VersionsTurnTimeout;
 
 /**
  * `'closing'` for a throw while shutdown is under way, `'error'` for anything else. It reads no error: it asks only whether shutdown has begun, which is
