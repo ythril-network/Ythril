@@ -397,16 +397,18 @@ export class EntitiesTabComponent extends RecordTabBase {
       this.store.entities.update(list => list.filter(e => e._id !== id));
       this.mutated.emit();
     } catch (err: unknown) {
-      const e = err as { status?: number; error?: { error?: string; preview?: CascadePreview } };
-      if (e?.status !== 409) {
-        // Every other failure — a 500, an expired token, a space that has gone away. Identical to a
-        // click that never happened until this line existed.
-        this.recordList.deleteError.set(refusalText(this.transloco, e ?? {}, 'refusal.failed.delete'));
-        return;
+      const e = err as { status?: number; error?: { error?: string; code?: string; preview?: CascadePreview } };
+      // Every other failure — a 500, an expired token, a space that has gone away. Identical to a
+      // click that never happened until this line existed. A `409` with a `code` belongs here too: it names another reason than records in
+      // the way (a space that is being deleted), and no cascade settles it.
+      if (e?.status !== 409 || e.error?.code) return this.sayDeleteRefused(err);
+      let preview: CascadePreview;
+      try {
+        // A refusal that already carries the fresh preview (a stale token) saves the round trip.
+        preview = e.error?.preview ?? await firstValueFrom(this.brainApi.cascadePreview(this.spaceId(), id));
+      } catch (noPreview: unknown) {
+        return this.sayDeleteRefused(noPreview);
       }
-      // A refusal that already carries the fresh preview (a stale token) saves the round trip.
-      const preview = e.error?.preview
-        ?? await firstValueFrom(this.brainApi.cascadePreview(this.spaceId(), id));
       // A cascade removes EDGES only (server: brain/entity-delete-cascade.ts). A fact, chrono entry or file that names the entity is a
       // record of its own, so the server refuses the cascade; offering it anyway reopened the same dialog on every confirm, and nothing
       // was ever deleted. Say which records are in the way instead.
@@ -420,6 +422,11 @@ export class EntitiesTabComponent extends RecordTabBase {
       }
       if (await this.confirmCascade(preview)) await this.tryDelete(id, preview.token);
     }
+  }
+
+  /** The words for a delete that ends here, in the row's error line. */
+  private sayDeleteRefused(err: unknown): void {
+    this.recordList.deleteError.set(refusalText(this.transloco, err as RefusalSource | null, 'refusal.failed.delete'));
   }
 
   /**
