@@ -39,6 +39,7 @@ import { READ_SPILL_COLLECTIONS } from '../brain/read-spill-store.js';
 import { log, peerList } from '../util/log.js';
 import { isMissingPath } from '../files/stored-bytes.js';
 import { mapLimit, FILE_SYSTEM_POOL } from '../util/map-limit.js';
+import type { LimitName } from './room-ledger.js';
 
 const GiB = 1024 ** 3;
 
@@ -80,21 +81,64 @@ export interface DirSize {
   unreadable: string[];
 }
 
-/** Thrown by checkQuota() when a hard limit is exceeded. */
+/**
+ * What a measurement says of the paths it could not read: nothing, or one line with the COUNT and the first path. An unreadable tree can produce
+ * thousands of entries, and neither a log line nor an API response is a place to put them. The count is the part an operator acts on; the first
+ * path is what they act on it with.
+ */
+export function unreadPaths(paths: readonly string[]): string[] {
+  return paths.length > 0 ? [`${paths.length} path(s) unreadable, first: ${paths[0]}`] : [];
+}
+
+/** The digits a size is first shown with, and the most that are added to make a used figure read above its limit. */
+const SHOWN_DIGITS = 2;
+const MOST_DIGITS = 9;
+
+/**
+ * A used size and the limit it passes, in figures that compare: MiB under 1 GiB of limit, GiB above, with digits added until the used figure reads
+ * above the limit's (`toFixed(2)` of 0.004 GiB said "0.00 GiB used of 0 GiB allowed", and 1.004 against 1 said "1.00 used of 1 allowed").
+ * `inUnit` shows a third size in the same unit, with the first digits.
+ */
+export function comparedSizes(usedGiB: number, limitGiB: number): { unit: 'MiB' | 'GiB'; used: string; limit: string; inUnit: (gib: number) => string } {
+  const [unit, size] = limitGiB < 1 ? ['MiB', 1 / 1024] as const : ['GiB', 1] as const;
+  const used = usedGiB / size;
+  const limit = limitGiB / size;
+  let digits = SHOWN_DIGITS;
+  while (digits < MOST_DIGITS && Number(used.toFixed(digits)) <= Number(limit.toFixed(digits))) digits += 1;
+  return { unit, used: used.toFixed(digits), limit: String(Number(limit.toFixed(digits))), inUnit: (gib) => (gib / size).toFixed(SHOWN_DIGITS) };
+}
+
+/** The space whose own limit refused, and how much of its figure is for vectors that are still to be computed. */
+export interface SpaceAtLimit { id: string; pendingGiB: number }
+
+function spaceSentence(space: SpaceAtLimit, usedGiB: number, limitGiB: number): string {
+  const { unit, used, limit, inUnit } = comparedSizes(usedGiB, limitGiB);
+  const pending = inUnit(space.pendingGiB);
+  const waiting = Number(pending) > 0 ? `, ${pending} ${unit} of it for vectors still to be computed` : '';
+  return `Space '${space.id}' has no room for this: it would take ${used} ${unit} of its ${limit} ${unit}${waiting}. `
+    + 'Delete something, or ask an instance administrator to raise the limit.';
+}
+
+/** Thrown when a hard limit has no room for an operation: one of the instance's, or with `space` that space's own. */
 export class QuotaError extends Error {
-  readonly area: 'files' | 'brain' | 'total';
+  readonly area: LimitName;
   readonly usedGiB: number;
   readonly limitGiB: number;
+  readonly spaceId?: string;
+  readonly pendingGiB?: number;
 
-  constructor(area: 'files' | 'brain' | 'total', usedGiB: number, limitGiB: number) {
-    super(
-      `Storage ${area} hard limit exceeded: ` +
-      `${usedGiB.toFixed(2)} GiB used of ${limitGiB} GiB allowed`,
-    );
+  constructor(area: LimitName, usedGiB: number, limitGiB: number, space?: SpaceAtLimit) {
+    super(space
+      ? spaceSentence(space, usedGiB, limitGiB)
+      : `Storage ${area} hard limit exceeded: ${usedGiB.toFixed(2)} GiB used of ${limitGiB} GiB allowed`);
     this.name = 'QuotaError';
     this.area = area;
     this.usedGiB = usedGiB;
     this.limitGiB = limitGiB;
+    if (space) {
+      this.spaceId = space.id;
+      this.pendingGiB = space.pendingGiB;
+    }
   }
 }
 
@@ -464,15 +508,7 @@ async function measureUsageUncached(): Promise<UsageMeasurement> {
     })(),
   ]);
 
-  const incomplete = {
-    // Summarised, and the COUNT kept, because an unreadable tree can produce thousands of entries and neither a
-    // log line nor an API response is a place to put them. The count is the part an operator acts on; the first
-    // path is what they act on it with.
-    files: files.unreadable.length > 0
-      ? [`${files.unreadable.length} path(s) unreadable, first: ${files.unreadable[0]}`]
-      : [],
-    brain: brain.unreadable,
-  };
+  const incomplete = { files: unreadPaths(files.unreadable), brain: brain.unreadable };
 
   const reasons = [...incomplete.files.map(r => `files: ${r}`), ...incomplete.brain.map(r => `brain: ${r}`)];
   if (reasons.length > 0) {

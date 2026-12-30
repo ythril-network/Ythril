@@ -16,10 +16,10 @@ import { getDataRoot } from '../config/loader.js';
 import { mkdirPrivate } from '../util/fs-modes.js';
 import { writeStored, readStored, statStored, stageStored, commitStaged, isMissingPath } from './stored-bytes.js';
 import type { StagedFile } from './files.js';
-import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
+import { eachSpace, eachUnitOfSpace } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
-import { log } from '../util/log.js';
+import { log, peerText } from '../util/log.js';
 import { admitSpaceWrite, assertSpaceTakesWrites, isSpaceNotWritable } from '../spaces/space-write-gate.js';
 import { toDocId } from '../util/paths.js';
 
@@ -49,15 +49,17 @@ export function uploadId(spaceId: string, filePath: string, total: number): stri
  * upload is still arriving (`chunkSessionOpenAt`). In memory only: a restart forgets the sessions until their next range, which only lets the
  * sweep's window (a day at the least) and the finish's own write decide, as for an upload that has not started.
  */
-const openSessions = new Map<string, number>();
+const openSessions = new Map<string, { at: number; id: string }>();
 const sessionKey = (spaceId: string, filePath: string): string => `${spaceId}\0${toDocId(filePath)}`;
 /** How long a staged upload with no new range still counts as open, and the age past which the stale-chunk cleanup removes it: one figure, so a session reads as open exactly until the cleanup may take it. */
 export const STAGED_UPLOAD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+/** The age past which a staged upload with no new range gives way to a write its space has no room for ({@link dropIdleUploads}). */
+export const IDLE_UPLOAD_MS = 60 * 60 * 1000;
 
 /** Whether a chunked upload to `filePath` in `spaceId` has had a range within the last day and has not finished or been discarded. */
 export function chunkSessionOpenAt(spaceId: string, filePath: string, nowMs: number = Date.now()): boolean {
-  const at = openSessions.get(sessionKey(spaceId, filePath));
-  return at !== undefined && nowMs - at < STAGED_UPLOAD_MAX_AGE_MS;
+  const session = openSessions.get(sessionKey(spaceId, filePath));
+  return session !== undefined && nowMs - session.at < STAGED_UPLOAD_MAX_AGE_MS;
 }
 
 /** Chunk storage root: /data/.chunks */
@@ -65,9 +67,14 @@ function chunksRoot(): string {
   return path.join(getDataRoot(), '.chunks');
 }
 
+/** Where the staged uploads of a space stand: /data/.chunks/<spaceId> */
+export function stagedUploadsRoot(spaceId: string): string {
+  return path.join(chunksRoot(), spaceId);
+}
+
 /** Directory for a specific upload: /data/.chunks/<spaceId>/<uploadId>/ */
 function uploadDir(spaceId: string, id: string): string {
-  return path.join(chunksRoot(), spaceId, id);
+  return path.join(stagedUploadsRoot(spaceId), id);
 }
 
 /** Parse Content-Range header. Returns null on invalid format. */
@@ -146,7 +153,7 @@ export async function storeChunk(
 
     // PLAINTEXT sizes, read from the names, or resume would count tags.
     const received = await stagedBytes(dir);
-    openSessions.set(sessionKey(spaceId, filePath), Date.now());
+    openSessions.set(sessionKey(spaceId, filePath), { at: Date.now(), id });
     return { received, complete: received >= total };
   });
 }
@@ -326,13 +333,55 @@ const orMissing = async <T>(read: Promise<T>, whenMissing: T): Promise<T> => {
 };
 
 /**
+ * Does an act stand for the space that owns its staged uploads (a deletion or a wipe, which clears them itself)? A space that is no longer
+ * configured has none.
+ */
+function uploadsBelongToAnAct(spaceId: string): boolean {
+  try { assertSpaceTakesWrites(spaceId, 'files'); } catch (err) { if (!isSpaceNotWritable(err)) throw err; if (err.code) return true; }
+  return false;
+}
+
+/**
+ * Remove the staged uploads of ONE space that have had no new range for `maxAgeMs`, and answer their ids. An upload that cannot be looked at or
+ * removed is reported by its id, and the others still go. Whoever sends a range of a removed upload later begins again from its first byte.
+ */
+async function removeUploadsOlderThan(spaceId: string, maxAgeMs: number): Promise<string[]> {
+  const spaceDir = stagedUploadsRoot(spaceId);
+  const uploads = await orMissing(fs.readdir(spaceDir), [] as string[]);
+  const now = Date.now();
+  const removed: string[] = [];
+  await eachUnitOfSpace(spaceId, CLEANUP_STEP, uploads, async (upload) => {
+    const uploadPath = path.join(spaceDir, upload);
+    const uStat = await orMissing(fs.stat(uploadPath), null);   // gone since the listing: nothing left to clean
+    if (!uStat?.isDirectory() || now - uStat.mtimeMs <= maxAgeMs) return;
+    await removeTree(uploadPath);
+    removed.push(upload);
+    for (const [key, session] of openSessions) if (session.id === upload) openSessions.delete(key);
+  });
+  return removed;
+}
+
+/**
+ * Make room in a space that has none for a write: remove its staged uploads that nobody has continued for {@link IDLE_UPLOAD_MS}, and name each
+ * in the log. True when one went. They would go after a day in any case (`cleanupStaleChunks`); until then their bytes count against the space.
+ */
+export async function dropIdleUploads(spaceId: string): Promise<boolean> {
+  if (uploadsBelongToAnAct(spaceId)) return false;
+  const removed = await removeUploadsOlderThan(spaceId, IDLE_UPLOAD_MS);
+  for (const id of removed) {
+    log.info(`Removed the staged upload ${peerText(id)} of space ${peerText(spaceId)}: no part of it came for an hour, and the space had no room for a write`);
+  }
+  return removed.length > 0;
+}
+
+/**
  * Clean up stale chunk directories older than maxAge (ms).
  * Intended to run on startup + periodic (hourly, `intervalJob` in `index.ts`).
  *
  * ## One bad directory is that directory's (`Q-274`)
  *
  * Every space DIRECTORY under `.chunks` is walked through `eachSpace` (`util/housekeeping-walk.ts`), and every upload
- * directory inside it is a unit of its space (`eachUnit`). A space whose listing fails is reported once, by name,
+ * directory inside it is a unit of its space (`eachUnitOfSpace`). A space whose listing fails is reported once, by name,
  * and the next is still cleaned; an upload that cannot be examined or removed is reported by its id, retried next
  * cycle, and the others of its space still go. This used to be one `try` whose `catch {}` read every failure as
  * "the `.chunks` directory may not exist yet", so the first failure ended the pass in silence for everything after
@@ -347,29 +396,17 @@ const orMissing = async <T>(read: Promise<T>, whenMissing: T): Promise<T> => {
  * long-running tick); it is not a database operation and no figure of the walk ends it (risk R5 of bundle-53).
  */
 export async function cleanupStaleChunks(maxAgeMs = STAGED_UPLOAD_MAX_AGE_MS): Promise<number> {
-  const root = chunksRoot();
   let cleaned = 0;
-  const now = Date.now();
 
-  const spaceDirs = await orMissing(fs.readdir(root), [] as string[]);
+  const spaceDirs = await orMissing(fs.readdir(chunksRoot()), [] as string[]);
   await eachSpace(CLEANUP_STEP, spaceDirs, async (spaceDirName) => {
-    // A deletion or wipe standing for the space owns its staged uploads (it clears them itself); a space no longer configured is
-    // exactly what this sweep is for.
-    try { assertSpaceTakesWrites(spaceDirName, 'files'); } catch (err) { if (!isSpaceNotWritable(err)) throw err; if (err.code) return; }
-    const spaceDir = path.join(root, spaceDirName);
+    // A space no longer configured is exactly what this sweep is for.
+    if (uploadsBelongToAnAct(spaceDirName)) return;
+    const spaceDir = stagedUploadsRoot(spaceDirName);
     const stat = await orMissing(fs.stat(spaceDir), null);
     if (!stat?.isDirectory()) return;
 
-    const uploads = await orMissing(fs.readdir(spaceDir), [] as string[]);
-    await eachUnit(uploads, async (upload) => {
-      const uploadPath = path.join(spaceDir, upload);
-      const uStat = await orMissing(fs.stat(uploadPath), null);   // gone since the listing: nothing left to clean
-      if (!uStat?.isDirectory()) return;
-      if (now - uStat.mtimeMs > maxAgeMs) {
-        await removeTree(uploadPath);
-        cleaned++;
-      }
-    });
+    cleaned += (await removeUploadsOlderThan(spaceDirName, maxAgeMs)).length;
 
     // Remove an empty space dir; one that gained an upload since the listing is not empty, and one already gone is done.
     const remaining = await orMissing(fs.readdir(spaceDir), null);

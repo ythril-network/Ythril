@@ -31,7 +31,7 @@
  */
 import type { SpaceMeta } from '../config/types.js';
 import { MAX_BSON_OBJECT_SIZE } from '../db/one-command.js';
-import { checkQuota, QuotaError } from '../quota/quota.js';
+import { checkQuota, comparedSizes, QuotaError } from '../quota/quota.js';
 import { schemaTextOf } from './schema-stamp.js';
 import { SCHEMA_SNAPSHOT_MAX_BYTES } from './schema-snapshot.js';
 
@@ -48,25 +48,16 @@ export interface SchemaRoomRefusal {
 }
 
 const MiB = 1024 * 1024;
-const GiB = 1024 * MiB;
-/** The digits a size is first shown with, and the most a quota sentence adds to make the used figure read above the limit. */
+/** The digits the size of a schema is shown with. */
 const SHOWN_DIGITS = 2;
-const MOST_DIGITS = 9;
 
 // One snapshot row must hold the bound and what it holds beside the text: the bound that binds first is the peer's, never the document's.
 if (SCHEMA_SNAPSHOT_MAX_BYTES >= MAX_BSON_OBJECT_SIZE) throw new Error('SCHEMA_SNAPSHOT_MAX_BYTES is no longer below one stored document: a schema inside it would not fit its snapshot row');
 
-/**
- * The quota's refusal in figures that compare: MiB under 1 GiB of limit, GiB above, with digits added until the used figure reads above the
- * limit's (`toFixed(2)` of 0.004 GiB said "0.00 GiB used of 0 GiB allowed", and 1.004 against 1 said "1.00 used of 1 allowed").
- */
+/** The quota's refusal in figures that compare (`comparedSizes`). */
 export function quotaSentence(area: string, usedGiB: number, limitGiB: number): string {
-  const [unit, size] = limitGiB < 1 ? ['MiB', MiB / GiB] as const : ['GiB', 1] as const;
-  const used = usedGiB / size;
-  const limit = limitGiB / size;
-  let digits = SHOWN_DIGITS;
-  while (digits < MOST_DIGITS &&Number(used.toFixed(digits)) <= Number(limit.toFixed(digits))) digits += 1;
-  return `Storage ${area} hard limit exceeded: ${used.toFixed(digits)} ${unit} used of ${Number(limit.toFixed(digits))} ${unit} allowed`;
+  const { unit, used, limit } = comparedSizes(usedGiB, limitGiB);
+  return `Storage ${area} hard limit exceeded: ${used} ${unit} used of ${limit} ${unit} allowed`;
 }
 
 /**
