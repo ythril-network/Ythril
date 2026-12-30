@@ -272,11 +272,12 @@ ${stmt}`,
      * Re-anchored again for bundle-30 §D (`Q-204`): the page accept moved to `sync/accept-page.ts` and serves the
      * PULL too, where the drop is the one stated door difference — on pull the receiver's schema comes from the same
      * upstream, and dropping would lose the record for good. So the vocabulary is read for a push, and the planner
-     * refuses on push only; `push-and-pull-decide-alike-db` holds the difference as a row.
+     * refuses on push only; `push-and-pull-decide-alike-db` holds the difference as a row. It is read with each plan: a page
+     * can wait before it is planned a second time, and the space can have other types by then (Q-631).
      */
     const accept = bodyOf(stripComments(readFileSync('server/src/sync/accept-page.ts', 'utf8')), 'acceptArrivingPage');
     assert.match(accept, /door === 'push' \? getAllowedChronoTypes\(/, 'the page accept does not read this space\'s chrono vocabulary on push');
-    assert.match(accept, /kind === 'chrono' \? \{ allowedTypes \} : \{\}/,
+    assert.match(accept, /kind === 'chrono' \? \{ allowedTypes: allowedTypes\(\) \} : \{\}/,
       'the vocabulary is not handed to the planner, so the rule applies on neither push path');
     const planner = stripComments(readFileSync('server/src/sync/upsert-plan.ts', 'utf8'));
     assert.match(planner, /kind === 'chrono' && input\.door === 'push' && input\.allowedTypes && !input\.allowedTypes\.has\([^)]*\)\)\s*\{\s*plan\.verdicts\[i\] = 'unknownType'/,
