@@ -157,6 +157,7 @@ describe('and nothing builds one by hand any more', () => {
     ['present', "the tail of the retired partial index name `${SCHEMA_FINGERPRINT_FIELD}_present` (spaces/schema-snapshot-carried.ts, REPLACED_STAMP_INDEX): the prefix is the stamp field's name, never a space id, and the result names an index, not a collection"],
     ['type_present', "the tail of the stamp index name `${SCHEMA_FINGERPRINT_FIELD}_type_present` (spaces/schema-snapshot-carried.ts, STAMP_INDEX, bundle-267): the prefix is the stamp field's name, never a space id, and the result names an index, not a collection"],
     ['abandoned', "the state an act-set report gives a space whose act was abandoned (`${kind}_abandoned` in spaces/act-set-report.ts): the prefix is an act KIND, restore or migrate, never a space id, and the result names no collection"],
+    ['PROGRESSIVE', "the tail of a row name in the table of picture formats (`${format}_PROGRESSIVE` in files/media/face-picture.ts, TIMES_HELD): the prefix is a picture's format, never a space id, and the result names no collection"],
     ['filemeta', "the stray collection a 4.0-5.6.1 pull wrote file metadata to; nothing routes it, and only sync/stray-filemeta-drain.ts reads it, to merge it into the space's files and drop it (Q-219)"],
   ]);
 
