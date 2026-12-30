@@ -1,12 +1,12 @@
 /**
- * After a restore of a space, and after config.json was written by another hand, a new record and a new file deletion take a place above everything that
- * stands there now.
+ * After a restore of a space, also one that failed and was abandoned, and after config.json was written by another hand, a new record and a new file
+ * deletion take a place above everything that stands there now.
  *
  * ## The rule
  *
  * The places of records and of file deletions come from two clocks that are read once per space and process, from the highest place that is stored and the
- * highest one that a member confirmed. They can lie ahead of the wall clock. A restore puts other stored places there, and a reload other records of the
- * members, so both clocks are read again (`rereadPositionClocks`). A place below one that a member has passed is never sent to it, and a prune takes such a
+ * highest one that a member confirmed. They can lie ahead of the wall clock. A restore puts other stored places there, however it ends, and a reload other
+ * records of the members, so both clocks are read again (`rereadPositionClocks`). A place below one that a member has passed is never sent to it, and a prune takes such a
  * deletion for a confirmed one.
  *
  * The clock itself is held by `a-position-clock-read-again-only-rises.test.js`; this file holds that the two acts ask for it, through their own doors.
@@ -16,10 +16,12 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { MongoNetworkError } from 'mongodb';
 import { mongoSkipReason, openTestMongo, closeTestMongo } from './_mongo-harness.mjs';
 import { tempInstanceDir, removeInstanceDir } from './_vote-round-instance.mjs';
 import { clearActEntries, resetRunnerForTest } from './_space-act-harness.mjs';
-import { restoreModules, takeBackup, restoreAsActs, settleRestoreActs } from './_restore-act.mjs';
+import { restoreModules, takeBackup, restoreAsActs, settleRestoreActs, startRestoreActs, servingOnly } from './_restore-act.mjs';
+import { failWrites } from './_write-faults.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
 
 const skip = await mongoSkipReason();
@@ -27,7 +29,7 @@ for (const k of ['SKIP_GLOBAL_RATE_LIMIT', 'SKIP_AUTH_RATE_LIMIT', 'SKIP_SYNC_RA
 const dir = tempInstanceDir('ythril-clock-read-again-');
 const FILE = process.env['CONFIG_PATH'];
 const SUITE = 'clockreadagain';
-const SPACES = ['restored', 'reloaded'];
+const SPACES = ['restored', 'abandoned', 'reloaded'];
 const HOUR_MS = 3_600_000;
 const inHours = (h) => new Date(Date.now() + h * HOUR_MS).toISOString();
 const microseconds = (iso) => Date.parse(iso) * 1000;
@@ -78,23 +80,48 @@ describe('the position clocks are read again after a restore and a reload', { sk
     return { pos: fact.pos, positionAt: deletion.positionAt };
   }
 
-  it('after a restore both lie above the highest restored place', async () => {
-    const S = 'restored';
+  /** Both clocks of `space` are read, and a backup holds a record and a deletion of it `hours` ahead of them. */
+  async function backupAheadOf(space, hours) {
     const mods = await restoreModules();
     resetRunnerForTest(mods.runner);
     clearActEntries(mods.loader);
-    const first = await placesTakenIn(S, 'before'); // both clocks are read from here on
-    const ahead = inHours(1);
+    const first = await placesTakenIn(space, 'before');
+    const ahead = inHours(hours);
     assert.ok(first.positionAt < ahead, 'fixture: the clock lies ahead already');
-    await coll(S, 'facts').updateOne({ fact: 'a fact before' }, { $set: { pos: microseconds(ahead) } });
-    await coll(S, 'file_tombstones').updateOne({ path: 'before.txt' }, { $set: { positionAt: ahead } });
-    const backup = await takeBackup(SUITE, `clock-${Date.now()}`);
-    await restoreAsActs(mods, { backupId: backup.id });
-    for (const r of await settleRestoreActs(mods.runner, mods.loader)) assert.equal(r.ok, true, `the restore did not complete: ${JSON.stringify(r)}`);
-    assert.equal((await coll(S, 'file_tombstones').findOne({ path: 'before.txt' }))?.positionAt, ahead, 'fixture: the deletion was not restored');
-    const { pos, positionAt } = await placesTakenIn(S, 'after');
+    await coll(space, 'facts').updateOne({ fact: 'a fact before' }, { $set: { pos: microseconds(ahead) } });
+    await coll(space, 'file_tombstones').updateOne({ path: 'before.txt' }, { $set: { positionAt: ahead } });
+    return { mods, ahead, backupId: (await takeBackup(SUITE, `clock-${space}-${Date.now()}`)).id };
+  }
+  /** The rows of the backup stand in `space` again, and what is made there now lies above them. */
+  async function assertAboveWhatWasRestored(space, ahead) {
+    assert.deepEqual([(await coll(space, 'facts').findOne({ fact: 'a fact before' }))?.pos, (await coll(space, 'file_tombstones').findOne({ path: 'before.txt' }))?.positionAt],
+      [microseconds(ahead), ahead], 'fixture: the record and the deletion were not restored');
+    const { pos, positionAt } = await placesTakenIn(space, 'after');
     assert.ok(positionAt > ahead, `the deletion's place ${positionAt} is not above ${ahead}`);
     assert.ok(pos > microseconds(ahead), `the record's place ${pos} is not above ${microseconds(ahead)}`);
+  }
+
+  it('after a restore both lie above the highest restored place', async () => {
+    const { mods, ahead, backupId } = await backupAheadOf('restored', 1);
+    await restoreAsActs(mods, { backupId });
+    for (const r of await settleRestoreActs(mods.runner, mods.loader)) assert.equal(r.ok, true, `the restore did not complete: ${JSON.stringify(r)}`);
+    await assertAboveWhatWasRestored('restored', ahead);
+    resetRunnerForTest(mods.runner);
+  });
+
+  it('after a restore that failed when the rows stood there again, and was abandoned, both lie above the highest restored place', async () => {
+    const { mods, ahead, backupId } = await backupAheadOf('abandoned', 3);
+    const faults = failWrites(Object.getPrototypeOf(mongo.col('x')), ['findOneAndUpdate']);
+    try {
+      faults.fail('findOneAndUpdate', 'ythril_counters', new MongoNetworkError('scripted: connection reset'), { times: 100 });
+      await servingOnly(mods.loader, ['abandoned'], async (leaveOut) => {
+        await restoreAsActs(mods, { backupId, leaveOut });
+        for (const r of await Promise.all(startRestoreActs(mods.runner, mods.loader))) assert.equal(r.ok, false, `fixture: the restore completed: ${JSON.stringify(r)}`);
+      });
+      assert.ok(faults.fired('findOneAndUpdate', 'ythril_counters') > 0, 'fixture: the restore failed for another reason');
+    } finally { faults.restore(); }
+    await ask('POST', '/api/admin/data/restore/abandon');
+    await assertAboveWhatWasRestored('abandoned', ahead);
     resetRunnerForTest(mods.runner);
   });
 

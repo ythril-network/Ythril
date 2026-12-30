@@ -43,7 +43,7 @@ import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './wat
 import { TransferPlaces } from './file-tombstone-place.js';
 import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
-import { transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
+import { refusalOf, transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { isShuttingDown } from '../lifecycle.js';
 import { warnOnce } from '../util/warn-once.js';
 import { isStoreSide } from '../brain/store-failure.js';
@@ -139,14 +139,17 @@ function carrying<T extends object>(answer: T | null, field: keyof T & string): 
 type DeletionLeg =
   | 'whole'    // exchanged as far as one cycle goes. What could not be applied here is in `UnappliedDeletions`
   | 'passes'   // the member did not answer, or not with its own answer, and that passes by waiting: no file goes in this cycle
-  | 'lasting'  // the member refuses the request itself, which waiting does not change: the files go
+  | 'lasting'  // the member refuses for a reason that waiting does not change: the files go
   | 'ended';   // held, declined, or cut by an act or a shutdown: the turn decides, as for every leg
 
-/** A `4xx` is the member's word about the request itself, except `429`. Everything else that is not the answer asked for passes. */
-function refusedLeg(verdict: TransferRefusal, status: number): DeletionLeg {
+/**
+ * Two refusals do not pass by waiting: a `4xx` other than `429`, which is the member's word about the request itself, and any answer that says that another
+ * try does not help (`retryable: false`), as a member gives that cannot remove one of the files. Every other answer that is not the one asked for passes.
+ */
+async function refusedLeg(verdict: TransferRefusal, resp: Response): Promise<DeletionLeg> {
   if (verdict !== 'failed' && verdict !== 'family-held') return 'ended';
-  const aboutTheRequest = status >= 400 && status < 500 && status !== 429;
-  return aboutTheRequest ? 'lasting' : 'passes';
+  const aboutTheRequest = resp.status >= 400 && resp.status < 500 && resp.status !== 429;
+  return aboutTheRequest || (await refusalOf(resp)).retryable === false ? 'lasting' : 'passes';
 }
 
 /** A request that threw: no connection, a timeout, an answer nobody can read. It says nothing of the member when this side cut it. */
@@ -208,6 +211,8 @@ export interface FileSyncResult {
    * because the files of the cycle wait for them, and not for the file list. A single file never is: it is logged, and tried again next cycle.
    */
   stoppedEarly: string[];
+  /** The failure of this instance's own database that ended the leg: no fault of the member's, so whoever counts the cycle has to say whose it is. */
+  storeFailure?: unknown;
 }
 
 export async function syncFiles(
@@ -309,7 +314,7 @@ export async function syncFiles(
         } else {
           const verdict = await transferRefusal(ackResp);
           turn?.refusedBy(verdict);
-          pushed = refusedLeg(verdict, ackResp.status);
+          pushed = await refusedLeg(verdict, ackResp);
           log.debug(`${sentTo}: ${ackResp.status} — position not advanced`);
           break;
         }
@@ -320,7 +325,9 @@ export async function syncFiles(
         }
       }
     } catch (err) {
-      if (pushed === 'passes') pushed = brokenLeg(turn);
+      // Our own page could not be read: it ends the cycle's files, as a page of the member's does that cannot be stored here ({@link applyPage}).
+      if (isStoreSide(err)) throw err;
+      pushed = brokenLeg(turn);   // also after pages the member took: the deletions behind them did not go
       log.warn(`Push file tombstones to ${peerText(member.label)}: ${peerText(err)}`);
     } finally {
       // Also when a later page failed: what the peer refused before it stays true, and a page that fails in every cycle would keep it unsaid.
@@ -724,6 +731,7 @@ export async function syncFiles(
     } // end doPush
   } catch (err) {
     leg.refused('failed');
+    if (isStoreSide(err)) return { pulledFiles, pushedFiles, pulledPaths, stoppedEarly, storeFailure: err };
     log.warn(`syncFiles for ${peerText(member.label)} space ${peerText(spaceId)}: ${peerText(err)}`);
   } finally {
     leg.end();
@@ -744,7 +752,7 @@ export async function syncFiles(
  * `sync/file-tombstone-ack.ts`). A stop at the page bound of one cycle is said, and the rest is read next cycle.
  * A kept place that the member does not know any more (`400`) is given up, and the same cycle begins at the start.
  *
- * Answers `refused` when the member refused a page without a hold or a decline; an answer that cannot be read is thrown.
+ * Answers what became of the exchange ({@link DeletionLeg}). It throws only what ends the cycle's files whoever the member is ({@link applyPage}).
  */
 async function pullFileTombstones(
   member: NetworkMember, spaceId: string, remoteSpaceId: string, networkId: string, opts: () => RequestInit, unapplied: UnappliedDeletions, turn?: ExchangeTurn,
@@ -766,6 +774,7 @@ async function pullFileTombstones(
       );
       if (!tsResp.ok) {
         const verdict = await transferRefusal(tsResp);
+        const ended = await refusedLeg(verdict, tsResp);   // it reads the body, so before the body is given up
         await tsResp.body?.cancel().catch(() => {});
         // Only the first page can carry our own kept place; a cursor that the member just named is refused as any page is. The start is never given up.
         if (verdict === 'failed' && tsResp.status === UNKNOWN_CURSOR_STATUS && pages === 1 && cursor !== ISO_START_CURSOR) {
@@ -775,7 +784,7 @@ async function pullFileTombstones(
         }
         turn?.refusedBy(verdict);
         if (verdict === 'failed') log.warn(`File tombstones from ${peer}: ${tsResp.status}`);
-        return refusedLeg(verdict, tsResp.status);
+        return ended;
       }
       answer = carrying(await boundedJson<{ tombstones: unknown[]; nextCursor?: unknown } | null>(tsResp, 'sync peer'), 'tombstones');
     } catch (err) {

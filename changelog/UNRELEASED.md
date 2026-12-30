@@ -62,7 +62,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | After each start a space answers members `503 positions_building` until its stored dates were read; members read that as "wait" | None |
 | While a member still runs 6.x, an entry whose date was put into the standard form can show an open version; nothing is lost | Settle it like any other, and upgrade every member |
 | Chunks of an upload that leave a gap or overlap answer `409 upload_parts_do_not_fit`, not `400`, and are dropped | Send the file again from its first chunk |
-| No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or `5xx`, or not at all; it reads `failed` for that cycle | None when it passes; else look at that member's server |
+| No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or with a `5xx` that can pass, or not at all; it reads `failed` for that cycle | None when it passes; else look at that member's server |
 
 ### Added
 
@@ -448,7 +448,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** after a restore, a rename of a space or a reload of `config.json`, a member is sent every new record and file deletion. Before, some were passed over.
 - **Sync:** a member's version of a file is stored once. Before, every sync and every upload of a version kept as a conflict copy added one more copy, and a file that arrived by a member's upload and by this server's download at once was kept as a conflict with itself.
 - **Sync:** a member is offered a file again when it lost it, holds another version of it by now, or, on this release, refused it over chunks of an earlier try that were cut to another size. Before, its earlier answer held until the file changed here or the server restarted.
-- **Sync:** the files of a space wait while its file deletions cannot be exchanged with a member. Before, a deleted file could reach a member that had the deletion already, and stay there.
+- **Sync:** the files of a space wait while its file deletions cannot be exchanged with a member for a reason that passes. Before, a deleted file could reach a member that had the deletion already, and stay there.
 - **Sync:** a deleted file that this server cannot remove no longer keeps the member's other deletions from being applied. Only that file stays out of the exchange until it can be removed.
 - **Sync:** a file deleted here no longer comes back in an earlier version from a member that did not carry the deletion out, nor from one that was not sent it yet: a deletion stored by a release before 6.0.0 goes out with the first exchange after a start or a restore.
 - **Sync:** when a member stored a file but its answer was lost, the next edit of that file reaches it. Before, the edit counted as a conflict, and a member that is only sent files kept the older version.
