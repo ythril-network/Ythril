@@ -391,18 +391,24 @@ describe('the pass over the stored dates of a space', { skip, timeout: 240_000 }
     });
   }
 
-  // It copies the collections one after the other: the entries before they have a position, and later the document that says the space is ready.
-  it('a pass over the positions does not call the space ready when the instance begins to move to another database meanwhile', async () => {
+  // Also one that takes no row away: a move to another database copies the collections one after the other, the entries before they have a position and
+  // later the document that says the space is ready.
+  it('a pass over the positions does not call the space ready when an act of any kind begins meanwhile', async () => {
     const { registerSpaceAct } = await import('../../server/dist/spaces/space-act-runner.js');
+    const { SPACE_ACT_KINDS } = await import('../../server/dist/config/types-space-acts.js');
     const loader = await import('../../server/dist/config/loader.js');
-    const { held, running } = await carryOfHereHeldAt(() => readOf('chrono'));
-    try {
-      loader.mutateConfig(cfg => { registerSpaceAct(cfg, { kind: 'migrate', localId: HERE }, Date.now()); });
-      goesOn(held);
-      assert.equal((await running).finished, false);
-      assert.equal(await positions.positionsOwed(HERE), 'carry');
-    } finally {
-      clearActEntries(loader);
+    const kinds = Object.keys(SPACE_ACT_KINDS);
+    assert.ok(kinds.length >= 7, `only ${kinds} were found`);
+    for (const kind of kinds) {
+      const { held, running } = await carryOfHereHeldAt(() => readOf('chrono'));
+      try {
+        loader.mutateConfig(cfg => { registerSpaceAct(cfg, { kind, localId: HERE }, Date.now()); });
+        goesOn(held);
+        assert.equal((await running).finished, false, kind);
+        assert.equal(await positions.positionsOwed(HERE), 'carry', kind);
+      } finally {
+        clearActEntries(loader);
+      }
     }
   });
 
