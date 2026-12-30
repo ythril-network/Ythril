@@ -7,8 +7,8 @@
 > Graph is a **tab inside Brain**, not a separate page. Open Brain and click the **Graph** tab.
 
 The Graph tab draws the **whole space at once** as a cloud in three dimensions. Every record of the space is a
-dot sized by how many lines it has: an entity a round dot coloured by its type, a memory (fact), a chrono entry
-and a file each in its own colour and shape. The edges between two records, and the links a memory, a chrono
+dot sized by how many lines it has: an entity a round dot coloured by its type, a fact, a chrono entry
+and a file each in its own colour and shape. The edges between two records, and the links a fact, a chrono
 entry or a file holds to another record, are the lines between their dots. You turn the cloud, zoom into it, and click a dot to see that record and what it is
 connected to. Nothing has to be searched for first: the whole space is already on the stage.
 
@@ -51,7 +51,7 @@ regular-expression mode.
 
 | Control | What it does |
 |---------|-------------|
-| **Entities**, **Memories**, **Chrono**, **Files** | One pill per kind of record the cloud holds, each with its kind's colour. Press one off to hide that kind's dots and every line at them; press it again to bring them back |
+| **Entities**, **Facts**, **Chrono**, **Files** | One pill per kind of record the cloud holds, each with its kind's colour. Press one off to hide that kind's dots and every line at them; press it again to bring them back |
 | **Search** | Lights the shown records whose names hold what you type, dims the rest, frames the matches and lists them in the side panel (see *Searching*). The field takes up to 200 characters, and shows how many records match |
 | **Types** | A checkbox per entity type, each with how many records carry it, and **All** and **None**. A type you switch off is hidden (see *Showing only some types or labels*). The button is marked while any type is off |
 | **Edges** | The same for the labels of the edges: a label you switch off hides its lines, and a pick's neighbourhood no longer walks along them |
@@ -70,7 +70,7 @@ what **Pull** does, what the kind pills hide and how **Direction** and **Labels*
 written at the foot of the stage, and the edge panel and the cut notice say what they show; while they start closed the tab
 shows none of it.
 
-**A space larger than the cloud reads at once.** The cloud reads up to its ceiling of records, entities first, then memories,
+**A space larger than the cloud reads at once.** The cloud reads up to its ceiling of records, entities first, then facts,
 chrono entries and files. A space that holds more says so under the counts, "Loaded 250,000 of 1,200,345 records", with
 **Load all**: it reads the whole space, which can take up to a minute; the button waits, disabled, until the answer comes,
 and a read that fails or takes longer than a minute and a half says so and keeps the cloud you have. Load all shows at most
@@ -143,7 +143,7 @@ text that is not valid JSON is not saved either. Only the fields and properties 
 Right arrow keys on the tab strip to switch:
 
 - **Data** shows the record: its description (long text is cut to four lines, with **Show all**), when it was
-  created and last updated, its properties as a table or as JSON, and its tags. A memory shows its whole statement,
+  created and last updated, its properties as a table or as JSON, and its tags. A fact shows its whole statement,
   a chrono entry its type, status, start and end, and a file its path; a file is not opened in Brain's editor, so its panel has no **Open in Brain**.
 - **Relations** lists the record's relations by label, **outgoing** first, then **incoming**, six per label with
   **Show all** for the rest. Each entry is a button that picks the record at the other end, exactly as a click

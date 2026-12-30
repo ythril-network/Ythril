@@ -78,7 +78,7 @@ export const TYPE_MIN_OPACITY = 0.1;
 /** A line keeps at least this share of its opacity for its count label. */
 export const LABEL_MIN_SHARE = 0.3;
 
-/** The colour of each kind box (Memories, Chrono, Files): the kind tokens, the colours the Graph tab's cloud draws the same kinds in (kind-palette.ts). */
+/** The colour of each kind box (Facts, Chrono, Files): the kind tokens, the colours the Graph tab's cloud draws the same kinds in (kind-palette.ts). */
 export const KIND_COLOUR = { facts: KIND_TOKEN[1], chrono: KIND_TOKEN[2], files: KIND_TOKEN[3] } as const;
 
 /** The glass colour: saturation and lightness of the tint, and how much of the glass setting reaches a face's alpha. */

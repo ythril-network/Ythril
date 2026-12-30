@@ -26,14 +26,14 @@ const WORDS: Record<string, Record<string, string>> = {
     'brain.dataModel.live.pair.other': 'Line {{a}} – {{b}} selected: {{count}} relationships',
     'brain.dataModel.live.kind.one': '{{name}} selected: {{count}} record links to the types',
     'brain.dataModel.live.kind.other': '{{name}} selected: {{count}} records link to the types',
-    [kindWordKey('fact')]: 'Memories',
+    [kindWordKey('fact')]: 'Facts',
   },
   pl: {
     'brain.dataModel.live.type.one': '{{name}}: {{count}} relacja',
     'brain.dataModel.live.type.few': '{{name}}: {{count}} relacje',
     'brain.dataModel.live.type.many': '{{name}}: {{count}} relacji',
     'brain.dataModel.live.type.other': '{{name}}: {{count}} relacji',
-    [kindWordKey('fact')]: 'Wspomnienia',
+    [kindWordKey('fact')]: 'Fakty',
   },
 };
 
@@ -50,7 +50,7 @@ function sayIn(lang: string): (key: string, params?: object) => string {
 }
 
 /**
- * Phase: 3 joins to Gate, 1 block from Gate, 2 runs to Flow, 1 refines to itself = 7. Gate: 4. Raw: 1 (to Flow). Memories link to Phase (3)
+ * Phase: 3 joins to Gate, 1 block from Gate, 2 runs to Flow, 1 refines to itself = 7. Gate: 4. Raw: 1 (to Flow). Facts link to Phase (3)
  * and Gate (2) = 5.
  */
 function model(): ErModel {
@@ -96,13 +96,13 @@ describe('the live region\'s line for a selection', () => {
 
   it('a kind\'s line: the kind by its word, the type, and the records of the kind linking to it', () => {
     const line = selectionSentence(pair(kindId('facts'), 'Phase'), model(), sayIn('en'));
-    expect(line).toContain('Memories');
+    expect(line).toContain('Facts');
     expect(line).toContain('Phase');
     expect(line).toMatch(/\b3\b/);
     expect(line, 'the kind end was named by its id').not.toContain(kindId('facts'));
   });
 
   it('a kind: its word and the records of that kind linking to the types', () => {
-    expect(selectionSentence({ kind: 'record-kind', key: 'facts' }, model(), sayIn('en'))).toBe('Memories selected: 5 records link to the types');
+    expect(selectionSentence({ kind: 'record-kind', key: 'facts' }, model(), sayIn('en'))).toBe('Facts selected: 5 records link to the types');
   });
 });
