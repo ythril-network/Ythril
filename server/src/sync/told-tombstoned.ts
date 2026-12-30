@@ -19,8 +19,8 @@
  *
  * A REFUSAL is the same shape with a worse bill. A chunked upload is judged at its last chunk (the assembled hash is not the
  * one promised, `x-expected-sha256`), so a file the receiver will refuse costs the whole file before it says so, and the
- * sender's next cycle finds the peer still without the file and sends the whole file again. Refused once, the same bytes of
- * the same path are not offered to the same peer again until they change. A refusal of the PATH (`409 path_unreadable`: the peer cannot look
+ * sender's next cycle finds the peer still without the file and sends the whole file again. Refused once, the same offer
+ * is not made to the same peer again. A refusal of the PATH (`409 path_unreadable`: the peer cannot look
  * at what it holds there) is about the peer's disk, which its operator can mend: it is remembered for {@link PATH_REFUSAL_FORGET_MS} only, in a
  * memory of its own, so the bytes are offered again after that and never on every cycle.
  *

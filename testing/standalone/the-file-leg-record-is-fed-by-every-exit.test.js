@@ -116,6 +116,7 @@ describe('syncFiles feeds every exit class and closes the leg however it ends (s
       /removeUnrecordedBytes\(spaceId, \{ held: local\.diskPath \}, null\)\)[^;]*;\s*continue/, // bytes held with no row, taken back for the next cycle's arrival
       /continue;\s*\n\s*\}\s*\n\s*if \(notNow\.has\(key\)\)/, // the skip branch's own end: the bytes are here (the same hash on both sides)
       /showHeldCopy\(spaceId, key, keptHere,[^\n]*\n\s*continue;/, // the peer's version is kept beside ours already, which is what a conflict leaves too
+      /if \(keptMeanwhile\(key, staged\.sha256\) !== undefined\) continue;/, // the same, for one the peer uploaded while it was fetched
     ];
     const lines = loop.split('\n');
     const unfed = [];

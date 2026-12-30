@@ -64,8 +64,8 @@ export function decideFilePull(local: ManifestEntry | undefined, remote: Manifes
  *
  * `toldTombstoned` is the peer's own answer to an earlier upload of exactly these bytes (`200 { tombstoned: true }`,
  * `sync/told-tombstoned.ts`): it holds a tombstone that erased them, so they are not sent again while our hash for the path
- * is unchanged. It is read FIRST, because the peer having no copy of the path — what sends the push below — is exactly
- * what that tombstone is the reason for.
+ * and the one the peer lists are unchanged. It is read FIRST, because the peer having no copy of the path — what sends the
+ * push below — is exactly what that tombstone is the reason for.
  */
 export function decideFilePush(
   local: ManifestEntry & { modifiedAt: string },
