@@ -128,7 +128,7 @@ describe('every chrono read path applies it, which is what makes the sentences t
 
     const upAt = p.indexOf("status === 'upcoming' || status === 'active'");
     assert.ok(upAt > 0, 'the upcoming/active branch was not found');
-    assert.match(p.slice(upAt), /\$gte/,
+    assert.match(p.slice(upAt), /\$nor: passed/,
       '`upcoming`/`active` must EXCLUDE the now-overdue ones — the tools promise both directions');
   });
 

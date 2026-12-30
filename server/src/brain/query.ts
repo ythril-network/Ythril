@@ -93,6 +93,8 @@ export const QUERY_BODY_FIELDS: ReadonlySet<string> = new Set([
    * be settled by WHICH DOOR a caller picked rather than by anything they could ask for.
    */
   'deriveStatus',
+  // Only the chrono entries that hold a date with no clear meaning (Q-631), declared beside `deriveStatus` in `brain/list-decorations.ts`.
+  'unclearDates',
   /*
    * ONE file, by its stored path — and the reason it is an argument rather than `filter: { path }` is that
    * the argument is NORMALISED. See `brain/file-path-arg.ts`: a caller holding a Windows-style spelling

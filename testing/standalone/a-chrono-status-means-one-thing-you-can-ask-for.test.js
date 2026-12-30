@@ -157,7 +157,7 @@ describe('the derived status reaches the predicate too', () => {
   it('`active` gains the clock comparison, so a passed entry is excluded', () => {
     const r = derivedStatusPredicate({ status: 'active' }, NOW, []);
     assert.ok(!('error' in r), r.error);
-    assert.match(JSON.stringify(r.predicate), /\$expr/,
+    assert.match(JSON.stringify(r.predicate), /"\$nor":.*"\$lt":"2026-09-18"/,
       'without the clock this matches every stored-active entry, including ones a fortnight overdue');
   });
 
@@ -190,21 +190,20 @@ describe('the derived status reaches the predicate too', () => {
     const r = derivedStatusPredicate({ status: 'active', type: 'deadline' }, NOW, []);
     const json = JSON.stringify(r.predicate);
     assert.match(json, /deadline/, "the caller's own clause was dropped");
-    assert.match(json, /\$expr/, 'and the derived clause must still be there');
+    assert.match(json, /\$nor/, 'and the derived clause must still be there');
   });
 
   it('and a caller clause that COLLIDES with the derived one keeps both', () => {
     /*
      * The case a spread passes and an AND does not. The derived clause for `active` carries its own
-     * `$expr`, and so may the caller — spreading one onto the other drops whichever is written first,
+     * `$nor`, and so may the caller — spreading one onto the other drops whichever is written first,
      * silently and in the widening direction. Asserted with a colliding key because the non-colliding
      * case looks identical either way, which is how a spread would survive review.
      */
-    const callerExpr = { $eq: ['$type', 'deadline'] };
-    const r = derivedStatusPredicate({ status: 'active', $expr: callerExpr }, NOW, []);
+    const r = derivedStatusPredicate({ status: 'active', $nor: [{ type: 'deadline' }] }, NOW, []);
     const json = JSON.stringify(r.predicate);
-    assert.match(json, /deadline/, "the caller's own $expr was dropped by the derived one");
-    assert.match(json, /\$gte/, 'and the derived comparison must still be there');
+    assert.match(json, /deadline/, "the caller's own $nor was dropped by the derived one");
+    assert.match(json, /"\$lt":"2026-09-18"/, 'and the derived comparison must still be there');
   });
 
   it('a nested `status` is REFUSED rather than half-rewritten', () => {

@@ -661,8 +661,10 @@ predicate in one call:
 **Both doors accept and refuse the same filters**, including the refusals: a MIXED filter and an operator the
 parser refuses fail identically on REST and on the MCP `recall` tool.
 
-Three rules apply to both grammars:
+These rules apply to both grammars:
 
+- **A date of a chrono entry may be written in any clear form**, and an unclear one is a `400`, as in `filter`
+  ([Dates in a filter](04c-chrono-api.md#dates-in-a-filter)).
 - **A filter that MIXES them is a `400`** naming the offending keys, rather than one half quietly winning.
 - **Any key is accepted.** A key decides only whether the index can apply the filter, never whether it is allowed.
 - **`tags` and a filter naming `tags` both apply.** A record must carry the `tags` AND satisfy the filter; the

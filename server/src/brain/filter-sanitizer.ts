@@ -217,7 +217,7 @@ const VALID_OPTIONS_RE = /^[imsx]+$/;
  * **It bounds the caller's filter and nothing else, which is a correction rather than a clarification.**
  * The check used to run at the last moment before Mongo, by which point the caller's filter had the
  * server's own clauses composed around it and the two were counted against one budget. The budget was
- * already spent: a derived chrono `overdue` clause is itself depth 8, so `deriveStatus` plus any
+ * already spent: the derived chrono `overdue` clause was itself depth 8 then, so `deriveStatus` plus any
  * convenience reached 9 and was refused — naming a depth the caller had not used. See
  * `CallerCheckedFilter` below for where it runs now and what keeps it there.
  *
@@ -248,7 +248,7 @@ export function sanitizeFilter(filter: unknown, depth = 0): unknown {
    *
    * `Object.entries(new Date())` is empty, so a Date rebuilt key by key comes out as `{}` — silently,
    * and the comparison it was part of then matches the wrong set with a 200. Found 2026-09-18 by a
-   * server-built clause: `B-19` puts `$gte: [<dueMoment>, now]` into a chrono predicate, and the
+   * server-built clause: `B-19` put `$gte: [<dueMoment>, now]` into a chrono predicate, and the
    * sanitiser flattened `now` to `{}` so every stored-active entry came back, overdue or not.
    *
    * **No caller could have hit it, which is why it survived**: a filter arriving over HTTP is JSON, so
@@ -304,8 +304,8 @@ declare const CALLER_CHECKED: unique symbol;
  * then the predicate is the caller's filter with the SERVER's clauses composed around it. The two were
  * counted against one budget.
  *
- * That budget turned out to be entirely spent. A derived chrono `overdue` clause is itself depth 8: an
- * `$or` over a `$expr` over a `$toDate` over an `$ifNull`. So `deriveStatus: true` plus ANY convenience —
+ * That budget turned out to be entirely spent by one clause of the server's own: the derived chrono `overdue`
+ * clause was itself depth 8 then. So `deriveStatus: true` plus ANY convenience —
  * which the list route served as `?status=overdue&search=…` — composed to depth 9 and was refused with
  * `Filter too deeply nested`, about a filter the caller had written one level deep.
  *

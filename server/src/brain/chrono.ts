@@ -10,6 +10,7 @@ import { SimilarMatch } from './recall.js';
 import type { DupeCheckOpts } from './write-options.js';
 import { type ContradictionWarning } from './insert-contradictions.js';
 import { deriveChronoStatus } from './chrono-status.js';
+import { duePassed } from './chrono-date-filter.js';
 import { datePassedPolicy } from './chrono-date-policy.js';
 import { applyExpiryToUpdate } from './ttl.js';
 import { getSpaceMeta } from '../spaces/schema-validation.js';
@@ -301,9 +302,8 @@ export function chronoStatusPredicate(
   now: Date,
   datePassedExempt: readonly string[] | null = [],
 ): { clause: Record<string, unknown>; comparesAgainstTheClock: boolean } {
-  // The due moment: endsAt, or startsAt when there is no end. `$toDate` so mixed-offset ISO strings
-  // compare chronologically, not lexically.
-  const refDate = { $toDate: { $ifNull: ['$endsAt', '$startsAt'] } };
+  // The due moment: endsAt, or startsAt when there is no end. Compared as text in the standard form, so one unclear date fails no query.
+  const passed = duePassed(now);
   const exempt = datePassedExempt;
   const derivesForSomeType = exempt !== null;
   // Restricts the comparison to types that DO derive. Empty when none are exempt, so the shipped query
@@ -317,7 +317,7 @@ export function chronoStatusPredicate(
         $or: [
           { status: 'overdue' },
           ...(derivesForSomeType
-            ? [{ status: { $in: ['upcoming', 'active'] }, $expr: { $lt: [refDate, now] }, ...derivingOnly }]
+            ? [{ status: { $in: ['upcoming', 'active'] }, $or: passed, ...derivingOnly }]
             : []),
         ],
       },
@@ -331,11 +331,11 @@ export function chronoStatusPredicate(
       return { clause: { status }, comparesAgainstTheClock: false };
     }
     if (exempt.length === 0) {
-      // The shipped shape, BYTE FOR BYTE, on every space that has not set `whenDuePasses`.
-      return { clause: { status, $expr: { $gte: [refDate, now] } }, comparesAgainstTheClock: true };
+      // `$nor`, so an entry whose due moment nobody can read keeps its stored status, as its row shows it.
+      return { clause: { status, $nor: passed }, comparesAgainstTheClock: true };
     }
     return {
-      clause: { status, $or: [{ type: { $in: exempt } }, { $expr: { $gte: [refDate, now] } }] },
+      clause: { status, $or: [{ type: { $in: exempt } }, { $nor: passed }] },
       comparesAgainstTheClock: true,
     };
   }

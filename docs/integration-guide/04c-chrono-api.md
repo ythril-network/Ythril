@@ -185,6 +185,38 @@ showing somebody their open items.
 `deriveStatus: true` gives you what the route gave you, for the rows AND for a `status` you filter on. It is
 refused on any other collection rather than ignored.
 
+#### Dates in a filter
+
+A date you compare `startsAt`, `endsAt` or `recurrence.until` with may be written in any form with one clear meaning, in
+`filter` and in the `filter` of `recall`, at any depth. It is read as the day or the moment it names:
+
+```json
+{ "space": "work", "collection": "chrono",
+  "filter": { "startsAt": { "$gte": "24.12.2026", "$lt": "2026-12-31T18:00+01:00" } } }
+```
+
+- **A bound takes or leaves a whole day together with its first moment.** A whole day (`2026-12-24`) begins at 00:00 UTC, so
+  `$gt: "2026-12-24"` leaves out an entry of `2026-12-24T00:00:00.000Z` too, and `$lte` takes both.
+- **`$eq`, `$ne`, `$in` and `$nin` tell the two apart:** a whole day is a value of its own.
+- **A date with no clear meaning is a `400`** that names the field and what to send: `03/04/2026` is 3 April or 4 March, and
+  `2026-12-24T10:00` is another moment in each country until it has its zone.
+- **A year or a month alone (`2026`, `2026-12`), a `$regex` and `null` are compared as you sent them.**
+
+#### Entries with an unclear date
+
+An entry stored before 7.0 can hold a date with no clear meaning. It stays as it was written, and it is never `overdue`:
+it keeps its stored status, in the rows and in a `status` you filter on with `deriveStatus`.
+
+Every row of `filter` names such dates in `unclearDates`, for example `"unclearDates": ["startsAt", "recurrence.until"]`; a row
+without one has no such field, and a date your `projection` leaves out is not named. `unclearDates: true` answers only these
+entries, without the [unresolved versions](04-brain-api.md#forks-list-them-and-keep-one-side) of an entry, which cannot be edited:
+
+```json
+{ "space": "work", "collection": "chrono", "unclearDates": true }
+```
+
+The field is computed at each read and never stored. Write the date again in a clear form and it is gone.
+
 #### The route's own filters, as predicates
 
 `tag`, `type`, `description`, `properties` and `search` are arguments `filter` takes by name — documented

@@ -5,11 +5,12 @@
  * status, and `chrono.ts` now needs `recall.ts` for the insert-time duplicate/contradiction check — so with
  * this function living in `chrono.ts` the two would import each other. ES modules tolerate that cycle today
  * (both sides only call across it at runtime, and function declarations hoist), but it is the kind of thing
- * that turns into an undefined-at-import-time bug the moment someone adds a top-level constant. One leaf
- * module with no imports of its own cannot participate in a cycle at all.
+ * that turns into an undefined-at-import-time bug the moment someone adds a top-level constant. A module that
+ * imports nothing but the reader of a date, itself a leaf, cannot participate in a cycle at all.
  *
  * `chrono.ts` re-exports it, so existing importers are unaffected.
  */
+import { clearDate } from '../util/clear-date.js';
 import type { ChronoEntry, ChronoStatus } from '../config/types.js';
 import type { DatePassedPolicy } from '../config/types-knowledge.js';
 
@@ -21,6 +22,9 @@ import type { DatePassedPolicy } from '../config/types-knowledge.js';
  * every chrono read path (see `getChronoById` and `withDerivedStatusForPage`), and the status filter is
  * translated to match.
  *
+ * A due moment with no clear meaning (`util/clear-date.ts`) has not passed: the entry keeps its stored status. The JavaScript date parser
+ * is not asked, because it guesses: it reads `03/04/2020` as 4 March and a time without a zone by the clock of the server.
+ *
  * Known limitation: the entry's embedding is built from the stored status, so a derived-`overdue` entry
  * still embeds as `upcoming` — semantic search for "overdue" won't rank it. That is the trade-off for
  * not re-embedding on a clock tick.
@@ -31,7 +35,7 @@ export function deriveChronoStatus(
   /**
    * What a passed due moment MEANS for this entry's type — `datePassedPolicy(meta, entry.type)`.
    *
-   * Passed in rather than resolved here, for the reason in the module note: this file imports nothing so it
+   * Passed in rather than resolved here, for the reason in the module note: this file imports only a leaf so it
    * cannot join an import cycle, and every caller must reach the one resolver
    * (`brain/chrono-date-policy.ts`) instead of writing its own `?? 'overdue'`.
    *
@@ -46,6 +50,6 @@ export function deriveChronoStatus(
   // now the schema's to say. `nothing` returns the STORED status, which is what the reporter needed — there
   // is no second field to read, because the field means what it says again.
   if (datePassed === 'nothing') return entry.status;
-  const due = entry.endsAt ?? entry.startsAt;
-  return due && new Date(due).getTime() < now.getTime() ? 'overdue' : entry.status;
+  const due = clearDate(entry.endsAt ?? entry.startsAt).date;
+  return due !== undefined && Date.parse(due) < now.getTime() ? 'overdue' : entry.status;
 }

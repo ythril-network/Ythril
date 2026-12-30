@@ -32,6 +32,7 @@ import { sanitizeFilter } from './query.js';
 import { andPredicates } from '../db/and-predicates.js';
 import { notFlaggedIfFile } from '../files/live-file-row.js';
 import { validateFilterExpression, buildMongoFilter, type FilterExpression } from './filter.js';
+import { withClearDates } from './chrono-date-filter.js';
 
 /**
  * The operator-object grammar's complete vocabulary. A value object using only these is the old form.
@@ -139,10 +140,12 @@ export function resolveRecallFilter(raw: unknown): ResolvedRecallFilter {
 
   const grammar = grammarOf(raw as Record<string, unknown>);
   if (grammar === 'expression') {
-    // The original grammar, unchanged: same validator, same translation, same errors.
+    // The original grammar: same validator, same translation, same errors, and its dates read as `filter` reads them.
     const err = validateFilterExpression(raw as FilterExpression);
     if (err) return { ok: false, error: err };
-    return { ok: true, kind: 'expression', expression: raw as FilterExpression };
+    const dated = withClearDates(raw as FilterExpression);
+    if ('error' in dated) return { ok: false, error: dated.error };
+    return { ok: true, kind: 'expression', expression: dated.filter as FilterExpression };
   }
 
   // Mixed: some key uses the operator-object form while another does not. Refuse, naming the old-form side.
@@ -168,7 +171,9 @@ export function resolveRecallFilter(raw: unknown): ResolvedRecallFilter {
    */
 
   try {
-    return { ok: true, kind: 'mongo', filter: { __raw: sanitizeFilter(raw) as Record<string, unknown> } };
+    const dated = withClearDates(sanitizeFilter(raw) as Record<string, unknown>);
+    if ('error' in dated) return { ok: false, error: dated.error };
+    return { ok: true, kind: 'mongo', filter: { __raw: dated.filter } };
   } catch (err: unknown) {
     // `sanitizeFilter` throws on a disallowed operator, excessive depth, or an unsafe regex. Its message is the one
     // `query` gives for the same filter, which is the point of sharing it.
