@@ -1,6 +1,6 @@
 /**
  * What the Data model tab's 3D scene draws, from a space's ErModel (D-96): a box per entity type, a dashed box per kind of record that links to
- * a type (Memories, Chrono, Files), one pair per two joined boxes with its count, and the shelf of what has nothing to draw.
+ * a type (Facts, Chrono, Files), one pair per two joined boxes with its count, and the shelf of what has nothing to draw.
  *
  * ## What it answers
  *

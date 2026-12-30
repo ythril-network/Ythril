@@ -347,6 +347,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Schema library:** the list of a foreign catalog whose address was entered with `/public/` at its end loads; it was asked for at a wrong address.
 - **Web:** the Brain Overview's pencil on a type opens the space's settings on that type for a token with the schema right; it was never drawn, and neither was the Usage panel's "Reset usage", which shows to the same tokens now.
 - **Web:** a property is "Eigenschaft" in German and "właściwość" in Polish in the schema tab, not "Eigentum" and "nieruchomość"; Polish words written without accents are corrected.
+- **Web:** the Data model, the Graph tab and their help call a fact a fact, as its tab does; they still said "memory", its name before version 5, in English, German and Polish.
 - **Web:** the network page names the sync history in German and Polish as a history, not as a command to sync.
 - **Web:** a document-processing setting an environment variable pins is shown locked on the Media processing page, and a save no longer sends it; one pinned setting used to fail every save silently.
 - **Web:** a screen reader reads the token hint on the login page, and the password hint and mismatch message on the setup page, with their fields.

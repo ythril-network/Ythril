@@ -21,7 +21,7 @@ import { ALL_MAX_RECORDS } from './graph-cloud-read';
  * - A cut of the lines alone that reads as whole: where every record was loaded and only lines were cut, the notice says the lines' shown of
  *   total ("Loaded 4 of 9 lines"), not "Loaded 5 of 5 records" beside Load all.
  * - A cut that hides which kind it cut: where the answer's `byKind` shows a kind with fewer loaded than it holds, the notice says that kind's
- *   shown of total beside the records' ("Memories: 3 of 5").
+ *   shown of total beside the records' ("Facts: 3 of 5").
  * - A promise Load all cannot keep: past the hard maximum of an `all=1` read (`ALL_MAX_RECORDS`) the notice says Load all cannot show more.
  * - A button that repeats its own read: once the cloud shown is Load all's answer (`allLoaded`) and is still cut, Load all is gone and the notice
  *   and its maximum line stay.
@@ -91,7 +91,7 @@ export class GraphCutNoticeComponent {
       ? this.plural.text('graph.cloud.cut.lines', edges.total, { shown: edges.shown })
       : this.plural.text('graph.cloud.cut.linesStopped', edges.shown);
   });
-  /** Each kind of which something was cut, with how many of it were loaded ("Memories: 3 of 5"), in the answer's kinds order. */
+  /** Each kind of which something was cut, with how many of it were loaded ("Facts: 3 of 5"), in the answer's kinds order. */
   protected readonly kindTexts = computed(() => (this.cut().records.byKind ?? [])
     .filter((s) => s.kind !== undefined && s.shown < s.total)
     .map((s) => this.plural.text('graph.cloud.cut.kind', s.total, { kind: this.say(kindWordKey(s.kind as RecordKind)), shown: s.shown })));

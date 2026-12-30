@@ -51,14 +51,14 @@ the dev guide — is bundled with the application and rendered in place. It need
 documentation are often the ones with no route to the outside. Each guide has its own link
 (`/settings/help?doc=userguide`), so a page can point at the guide that explains it.
 
-**Leaving a page with unsaved changes asks first.** If you have typed into a form and not yet saved it (a new memory, a change to a record,
+**Leaving a page with unsaved changes asks first.** If you have typed into a form and not yet saved it (a new fact, a change to a record,
 a network's sync schedule, a space's settings), clicking another page in the sidebar, going Back, switching the Brain's tab or space,
 reloading or closing the browser tab asks before discarding it. So does everything that leaves the details of a file you are editing: another
 file, the preview, **Extract** and the close button. Choose **Keep editing** to go back to the form.
 
 There is no global space selector in the sidebar. Space switching happens per page — the Brain page shows a row of space chips **above the tab strip**, and every tab inside it, the Graph included, follows that choice. Everything you see is scoped to the space you pick there.
 
-> The Graph tab has no space picker of its own: its bar holds the kind pills (Entities, Memories, Chrono, Files), **Search**, the **Types** and **Edges** menus, the depth buttons that appear with a picked record, **Pull**, **Direction**, **Labels**, and the **Reset view** and **Zoom to fit** icons; **Whole cloud** sits in the stage's corner and the counts at its foot. The space is the one the chips above the tab strip chose. See [Graph](02b-graph.md#graph).
+> The Graph tab has no space picker of its own: its bar holds the kind pills (Entities, Facts, Chrono, Files), **Search**, the **Types** and **Edges** menus, the depth buttons that appear with a picked record, **Pull**, **Direction**, **Labels**, and the **Reset view** and **Zoom to fit** icons; **Whole cloud** sits in the stage's corner and the counts at its foot. The space is the one the chips above the tab strip chose. See [Graph](02b-graph.md#graph).
 
 **Embedded mode:** loading the app with `?embedded=1` on the URL hides the topbar (logo and **Sign out**) so Ythril can sit cleanly inside a host portal's own chrome. Navigation is unaffected — it lives in the sidebar. A host page can also make help explanations start open with `?help=shown` (see [Help explanations from the host](../integration-guide/15-about-and-embedding.md#help-explanations-from-the-host)). Trusted host origins that may iframe Ythril, push theme tokens and set the help default are listed in `embed.allowedOrigins` in the config; empty or absent means same-origin only.
 
