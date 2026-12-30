@@ -10,7 +10,8 @@
  *   title of it is no statement about that date; so this stands at the doors, and never in the checks every planned record passes.
  * - **A stored date written back in its old text.** A removal of one part of a repeat, and an RDF import of a file that states a part of a stored
  *   entry, write stored dates back beside what they change. A clear one goes back in the standard form, because the pass over the stored dates may have
- *   read past the entry already ({@link turnWrittenDates}).
+ *   read past the entry already ({@link turnWrittenDates}). An open version keeps its text until somebody keeps it, and becomes an ordinary entry then:
+ *   written onto its record (`fork-keep.ts`), or as the record itself where that one is gone (`forks.ts`, {@link turnedDatesOf}).
  *
  * A leaf: the forms are `util/clear-date.ts`, the three fields `chrono-date-filter.ts`.
  */
@@ -59,6 +60,13 @@ export function withArrivedDates<T>(doc: T): T {
 /** Turn the dates in `$set`, what an update of a stored entry is about to write. Nothing is refused: one that is not clear was stored before. */
 export function turnWrittenDates($set: Record<string, unknown>): void {
   Object.assign($set, turnDates($set).entry);
+}
+
+/** The fields of `entry` whose dates are clear and not in the standard form, in that form. A repeat comes whole. */
+export function turnedDatesOf<T extends object>(entry: T): Partial<T> {
+  const { entry: read, turned = {} } = turnDates(entry);
+  const fields = new Set(Object.keys(turned).map(path => path.split('.')[0]!));
+  return Object.fromEntries(Object.entries(read).filter(([field]) => fields.has(field))) as Partial<T>;
 }
 
 /** `fields` as a door that writes one entry stores them; throws the refusal of the first date that is not clear. */
