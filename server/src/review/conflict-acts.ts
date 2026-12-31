@@ -18,7 +18,7 @@ import { spacesWhereTokenMay, holdsRungOnEvery, mayReadArea } from '../auth/reac
 import { findWhereTokenMay, findWhereTokenMayActOn, spacesWhereTokenMayActOn, findInSpaces } from '../auth/find-where-token-may.js';
 import { col, asFilter } from '../db/mongo.js';
 import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
-import { deleteStoredIfPresent, lstatIfPresent, moveStored } from '../files/stored-bytes.js';
+import { deleteStoredIfPresent, lstatIfPresent, moveStored, StoredFileUnreadable } from '../files/stored-bytes.js';
 import { placeIfFree } from '../files/files.js';
 import { recordOfAKeptCopy, recordKeptWhereItLies } from '../files/store-file.js';
 import { takeChosenVersion, recordTheFileThatStays } from '../files/chosen-version.js';
@@ -27,6 +27,7 @@ import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { mkdirPrivate } from '../util/fs-modes.js';
+import { isMissingPath } from '../util/path-present.js';
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import { storeFailureAnswer } from '../brain/store-failure.js';
 import { writeRefusalAnswer } from '../brain/write-validation.js';
@@ -291,14 +292,16 @@ async function incomingSource(spaceId: string, doc: ConflictDoc, newestAbs: stri
 }
 
 /**
- * The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. One that
- * cannot be read has none: no choice can have put it in the file's place, and it holds up no choice that only deletes it.
+ * The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. One whose
+ * content is damaged has none: no choice can have put it in the file's place, and it holds up no choice that only deletes it. A copy that could not be
+ * read this time is a failure, before anything is deleted: the file's record may name it.
  */
 async function hashesOf(spaceId: string, copies: readonly ConflictCopy[]): Promise<ReadonlySet<string>> {
   const hashes = new Set<string>();
+  const noneWhereDamaged = (err: unknown): undefined => { if (err instanceof StoredFileUnreadable || isMissingPath(err)) return undefined; throw err; };
   for (const copy of copies) {
     const at = copy.sha256 === undefined ? await lookAt(spaceId, copy.path) : null;
-    const known = copy.sha256 ?? (at ? await hashStoredFile(at.abs).then(({ sha256 }) => sha256, () => undefined) : undefined);
+    const known = copy.sha256 ?? (at ? await hashStoredFile(at.abs).then(({ sha256 }) => sha256, noneWhereDamaged) : undefined);
     if (known !== undefined) hashes.add(known);
   }
   return hashes;
@@ -348,7 +351,7 @@ async function executeResolve(
   };
   const srcAbs = await resolveSafePathChecked(spaceId, newest!.path);
   if (action !== 'keep-incoming') {
-    await recordTheFileThatStays(spaceId, doc.originalPath, await resolveSafePathChecked(spaceId, doc.originalPath), await hashesOf(spaceId, copiesOf(doc)));
+    await recordTheFileThatStays(spaceId, doc.originalPath, await hashesOf(spaceId, copiesOf(doc)));
   }
   const handled = [newest!.path];
   let outcome: Resolution = 'resolved';
@@ -372,7 +375,7 @@ async function executeResolve(
           if (dstAbs === source.abs || await lstatIfPresent(source.abs) === null) return 'nothing-to-place' as const;
           await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
           await takeChosenVersion(spaceId, doc.originalPath, {
-            copyAbs: source.abs, fileAbs: dstAbs, from: { instanceId: doc.peerInstanceId, instanceLabel: doc.peerInstanceLabel },
+            copyAbs: source.abs, from: { instanceId: doc.peerInstanceId, instanceLabel: doc.peerInstanceLabel },
             // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
             place: (stillValid) => moveStored(source.abs, dstAbs, { stillValid }).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); }),
           });

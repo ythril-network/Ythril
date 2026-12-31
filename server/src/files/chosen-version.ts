@@ -24,6 +24,7 @@
 import type { AuthorRef } from '../config/types.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
 import { getFileMeta } from './file-meta.js';
+import { storedAbsOf } from './held-spelling.js';
 import { hashStoredFile } from './manifest.js';
 import { lstatIfPresent, withPathLock } from './stored-bytes.js';
 import { recordStillNames } from './unrecorded-bytes.js';
@@ -40,8 +41,6 @@ const STAYS_STEP = declareStep('File record after a refused placing');
 export interface ChosenVersion {
   /** Where the member's version lies: the copy of the conflict. */
   copyAbs: string;
-  /** Where the file stands, or stood. */
-  fileAbs: string;
   /** The member the version came from: the author of a record that is new here. */
   from: AuthorRef;
   /** Moves the copy over the file under both path locks while `stillValid` says so; answers whether it did. The act's, which owns the replacing. */
@@ -54,7 +53,7 @@ export interface ChosenVersion {
  * @throws RecordWriteRaceLost when another write of the file came later: nothing was placed
  * @throws what the record or the placing threw: nothing was placed, and the record names the file that stands there
  */
-export async function takeChosenVersion(spaceId: string, key: string, { copyAbs, fileAbs, from, place }: ChosenVersion): Promise<void> {
+export async function takeChosenVersion(spaceId: string, key: string, { copyAbs, from, place }: ChosenVersion): Promise<void> {
   const { sha256, size } = await hashStoredFile(copyAbs);
   let placed = false;
   try {
@@ -65,7 +64,7 @@ export async function takeChosenVersion(spaceId: string, key: string, { copyAbs,
   } catch (err) {
     // The failure is the caller's to answer and must not be replaced. A store that does not answer is not asked again: the next choice does it.
     if (!placed && !storeIsNotAnswering(err)) {
-      await recordTheFileThatStays(spaceId, key, fileAbs, new Set([sha256])).catch((failed: unknown) => {
+      await recordTheFileThatStays(spaceId, key, new Set([sha256])).catch((failed: unknown) => {
         reportSpaceFailure(STAYS_STEP, spaceId, failed, { unit: key });
       });
     }
@@ -81,12 +80,14 @@ export async function takeChosenVersion(spaceId: string, key: string, { copyAbs,
  *
  * It touches nothing else. A record that names any other bytes belongs to a write of its own, whose file may not be in place yet.
  */
-export async function recordTheFileThatStays(spaceId: string, key: string, fileAbs: string, chosen: ReadonlySet<string>): Promise<void> {
+export async function recordTheFileThatStays(spaceId: string, key: string, chosen: ReadonlySet<string>): Promise<void> {
   const namesAChosenOne = async (): Promise<string | undefined> => {
     const named = (await getFileMeta(spaceId, key))?.sha256;
     return named !== undefined && chosen.has(named) ? named : undefined;
   };
   if (await namesAChosenOne() === undefined) return;
+  // Under whichever spelling of its name it lies: a file that is looked for under one alone could stand there and count as deleted.
+  const fileAbs = await storedAbsOf(spaceId, key);
   await withPathLock(fileAbs, async () => {
     const found = await lstatIfPresent(fileAbs);
     if (found !== null && !found.isFile()) return;
