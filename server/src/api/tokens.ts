@@ -9,7 +9,8 @@ import { rateLimitRefusalResponse } from '../rate-limit/per-token.js';
 import { createToken, initialRightsOf, listTokens, revokeToken, regenerateToken, renameToken, setTokenRights, setTokenMfa, setTokenRateLimit, setTokenExpiry } from '../auth/tokens.js';
 import { isMfaEnabled } from '../auth/totp.js';
 import { mfaCodeHolds } from './mfa-code-door.js';
-import { peerBoundTo, specialPurposeApproverRefusal } from '../auth/peer-bound.js';
+import { peerBoundTo, specialPurposeApproverRefusal, libraryTokenRightsRefusal } from '../auth/peer-bound.js';
+import { leavesNoAdministrator } from '../auth/instance-admin.js';
 import { withLastUseAddressFor } from '../auth/last-use-address-view.js';
 import { uncarriedSpaceIdsNamedBy } from '../config/carried-space-ids.js';
 import { getConfig } from '../config/loader.js';
@@ -217,6 +218,10 @@ export const TokenExpiresAt = z.union([z.string().datetime(), z.string().datetim
 const PEER_EXPIRY_REFUSED_STATUS = 400;
 /** A rights matrix naming a space id this instance does not carry: a body the caller can correct (Q-121). */
 const UNKNOWN_SPACE_STATUS = 400;
+/** Rights for a library access token that would give it admin or space access: a body the caller can correct. */
+const LIBRARY_RIGHTS_STATUS = 400;
+/** A step that would leave no administrator token a guard admits: the state of the other tokens forbids it, not the body. */
+const LAST_ADMIN_STATUS = 409;
 /** The token vanished between the lookup and a write (a revoke in between). */
 const TOKEN_GONE_STATUS = 404;
 
@@ -438,9 +443,9 @@ tokensRouter.post('/', authRateLimit, requireAdminOrSpaceAdminMfa, async (req, r
    * access by definition, so a floor or any per-space grant contradicts it — the same statement the
    * old check made about `admin || spaces?.length`, read from the field that actually carries it.
    */
-  if (schemaLibrary && rights
-      && (rights.instanceAdmin || rights.floor || Object.keys(rights.perSpace ?? {}).length > 0)) {
-    res.status(400).json({ error: 'A schemaLibrary token cannot have admin or space access' });
+  const libraryRefusal = libraryTokenRightsRefusal(schemaLibrary, rights as TokenRights | undefined);
+  if (libraryRefusal) {
+    res.status(LIBRARY_RIGHTS_STATUS).json({ error: libraryRefusal });
     return;
   }
 
@@ -716,6 +721,13 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
     return;
   }
 
+  // The mint's rule for a library token, asked of the edit's rights too: the guards refuse such a token whatever it is given.
+  const libraryRefusal = libraryTokenRightsRefusal(previous.schemaLibrary, rights as TokenRights | undefined);
+  if (libraryRefusal) {
+    res.status(LIBRARY_RIGHTS_STATUS).json({ error: libraryRefusal });
+    return;
+  }
+
   // The quota counts as an edit on its own (Q-473): a body carrying only `rateLimitPerMinute` was refused here.
   if (name === undefined && rights === undefined && mfa === undefined && rateLimitPerMinute === undefined && !expiryChanged && !echoed) {
     res.status(400).json({ error: 'Provide `name`, `rights`, `mfa`, `rateLimitPerMinute`, `expiresAt`, or any combination' });
@@ -743,6 +755,12 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   const unknownSpaces = unknownSpacesRefusal(rights as TokenRights | undefined);
   if (unknownSpaces) {
     res.status(UNKNOWN_SPACE_STATUS).json({ error: unknownSpaces });
+    return;
+  }
+
+  // Before the code below is spent. The handler awaits nothing, so no other request comes between this question and the writes.
+  if (rights && leavesNoAdministrator(listTokens(), id, { ...previous, rights: rights as TokenRights })) {
+    res.status(LAST_ADMIN_STATUS).json({ error: 'Cannot take instance administration from the last admin token' });
     return;
   }
 
@@ -930,8 +948,8 @@ tokensRouter.delete('/:id', requireAdminOrSpaceAdminMfa, async (req, res) => {
     return;
   }
 
-  // Prevent locking out all admin access
-  if (isInstanceAdmin(target) && all.filter(t => isInstanceAdmin(t)).length === 1) {
+  // Prevent locking out all admin access. Nothing is awaited between this question and the removal `revokeToken` makes before it returns.
+  if (leavesNoAdministrator(all, id, null)) {
     res.status(409).json({ error: 'Cannot revoke the last admin token' });
     return;
   }

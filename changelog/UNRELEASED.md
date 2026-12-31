@@ -532,6 +532,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Tokens:** a space administrator manages only its own spaces' tokens; data access on other spaces no longer widens that. One that could also read every space could rotate an instance-admin token and get its secret.
 - **Tokens:** only an instance admin manages a token that holds instance admin or may create spaces, is bound to a peer, or has no rights matrix; a space administrator cannot grant space administration beyond its own spaces.
 - **Tokens:** deleting a space removes it from every token's rights and space administration, and the first start after upgrade removes earlier ones; a token that names a space which does not exist is refused (`400`) on create and edit. A token left with no space reaches none.
+- **Tokens:** `DELETE` and `PATCH /api/tokens/:id` answer `409` when no unexpired administrator token would be left that is neither a library access token nor bound to a network peer.
+- **Tokens:** a library access token is given no admin or space access, a `spaceAdmin` grant included: create and `PATCH /api/tokens/:id` refuse it `400`.
 - **Tokens:** a token given full access to a space's data, and no space administration, stays that way across restarts; the 5.0 upgrade step that turned such tokens into space administrators now runs once.
 - **Embedding:** reindex asks what reembed asks: MFA on REST, `knowledge: admin` on MCP (was instance admin), where a PAT asked for MFA is refused.
 - **Security:** a not-found answer (a record id, an entry id, a file path, a backup or library name) quotes what the caller sent cut at 256 characters with the count cut, on REST and MCP.

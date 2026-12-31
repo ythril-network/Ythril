@@ -12,9 +12,11 @@
  * id resolves to, or an OIDC session built per request, which is bound to no peer. No record, or no usable value, is `undefined`:
  * an input carrying no information is the operator's own tooling, never a peer.
  *
- * It lives in `auth/` and imports nothing, so the sync router, the governance relay and the tool dispatch can all reach it without
+ * It lives in `auth/` and imports nothing at run time, so the sync router, the governance relay and the tool dispatch can all reach it without
  * closing an import loop (the relay kept a local copy of its one line for that reason, and a gate held the two alike).
  */
+import type { TokenRights } from '../config/rights-shape.js';
+
 export function peerBoundTo(record: object | null | undefined): string | undefined {
   const peer = (record as { readonly peerInstanceId?: unknown } | null | undefined)?.peerInstanceId;
   return typeof peer === 'string' && peer ? peer : undefined;
@@ -43,6 +45,18 @@ export function specialPurposeApproverRefusal(
   if (!special) return undefined;
   const remedy = act === 'approve a connector' ? 'Paste your own access token.' : 'Use your own access token.';
   return `This token is made for one purpose (a peer's sync or the schema library) and cannot ${act}. ${remedy}`;
+}
+
+/**
+ * The refusal of rights for a library access token: `undefined` when they give it nothing, or the token is none. Such a token reads the
+ * published library only, so no door that writes its rights (the mint and the edit) gives it instance administration, a floor, a grant on a
+ * space or space administration.
+ */
+export function libraryTokenRightsRefusal(schemaLibrary: boolean | undefined, rights: TokenRights | undefined): string | undefined {
+  if (!schemaLibrary || !rights) return undefined;
+  const gives = rights.instanceAdmin || rights.floor || Object.keys(rights.perSpace ?? {}).length > 0
+    || rights.spaceAdmin?.floor || rights.spaceAdmin?.spaces.length;
+  return gives ? 'A schemaLibrary token cannot have admin or space access' : undefined;
 }
 
 /**

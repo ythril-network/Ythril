@@ -30,6 +30,35 @@
  * mint route refuses `admin` as an input so a divergent pair cannot be created.
  */
 import type { TokenRights } from '../config/rights-shape.js';
+import { peerBoundTo } from './peer-bound.js';
+import { tokenIsLive } from './token-liveness.js';
+
+/** What the question about the last administrator reads of a stored token. */
+interface AdministratorRow {
+  id: string;
+  admin?: boolean;
+  rights?: TokenRights | null;
+  expiresAt: string | null;
+  schemaLibrary?: boolean;
+}
+
+/** An administrator a guard admits: not one that expired, a library access token (refused everywhere) or a peer's (the sync doors only). */
+function admittedAsAdministrator(row: AdministratorRow): boolean {
+  return isInstanceAdmin(row) && tokenIsLive(row) && !row.schemaLibrary && peerBoundTo(row) === undefined;
+}
+
+/**
+ * Would this step leave no administrator token that a guard admits? Such a server is repaired only from its host, so every door that removes a
+ * token or edits its rights asks this and refuses: one function, so the doors cannot count differently.
+ *
+ * `after` is the row as the step would store it, `null` for a removal. A step on a row that is not admitted now takes nothing away.
+ * The caller awaits nothing between the question and its write, or two requests could each be told that the other's row remains.
+ */
+export function leavesNoAdministrator(rows: readonly AdministratorRow[], id: string, after: AdministratorRow | null): boolean {
+  const now = rows.find(row => row.id === id);
+  if (!now || !admittedAsAdministrator(now) || (after && admittedAsAdministrator(after))) return false;
+  return !rows.some(row => row.id !== id && admittedAsAdministrator(row));
+}
 
 export function isInstanceAdmin(
   // Structural, and deliberately NOT `Pick<TokenRecord, 'admin'>`: the field is gone from that type, and a

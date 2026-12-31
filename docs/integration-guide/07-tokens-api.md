@@ -451,7 +451,7 @@ Use cases:
 - The remote instance's `/public` endpoint is behind an auth proxy (Cloudflare Access, nginx auth, etc.) that requires a Bearer token.
 - A consumer instance adds a foreign catalog and stores this token as the catalog's `accessToken`. It is forwarded as `Authorization: Bearer` on every catalog browse request.
 
-Constraints: its `rights`, if sent, may hold no `instanceAdmin`, no `floor` and no `perSpace` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). Every route outside the library answers it `403`, whatever its `rights` say. Multiple library access tokens may coexist.
+Constraints: its `rights`, if sent to create or to `PATCH`, may hold no `instanceAdmin`, no `floor`, no `perSpace` grant and no `spaceAdmin` grant — any of them answers `400` (*"A schemaLibrary token cannot have admin or space access"*). Every route outside the library answers it `403`, whatever its `rights` say. Multiple library access tokens may coexist.
 
 ---
 
@@ -490,6 +490,11 @@ round-trips. Changing the expiry of a token with `mfa: "exempt"` asks a current 
 its network handshake sets: a different `expiresAt` on one is a `400` naming the field. Send any combination, any
 one of them alone included. The secret is untouched; use regenerate to rotate it. Audited as `token.update`, with
 the second factor, the quota and the expiry recorded on both sides of the diff.
+
+| Refusal | Meaning |
+| --- | --- |
+| `400` | `rights` would give a [library access token](#library-access-tokens) admin or space access |
+| `409` | the edit would take `instanceAdmin` from the last administrator token the server admits (see [Revoke a Token](#revoke-a-token)); nothing is changed |
 
 > **A SPACE ADMINISTRATOR may manage only the tokens of the spaces it administers.** A token is X's administrator
 > when its rights grant `spaceAdmin` for X (`rights.spaceAdmin.spaces` names X). The `admin` rung on all four data
@@ -592,7 +597,7 @@ DELETE /api/tokens/:id
 | --- | --- |
 | `404` | no token with that id |
 | `403` | you are not an instance administrator and this token is not yours to manage: it reaches spaces you do not administer, holds `instanceAdmin` or `createSpaces`, is bound to a network peer, or has no rights matrix. The body carries `refusals` naming which — the same shape `PATCH` answers with |
-| `409` | it is the instance's last administrator token |
+| `409` | it is the last administrator token the server admits: no other has `instanceAdmin`, has not expired, is no library access token and is bound to no network peer |
 | `500` | the token was listed but could not be removed, and **is still valid**. A server-side inconsistency between the token list and the stored config; retrying will not help |
 
 **The scope refusal is answered before the last-admin check**, deliberately: the other order would tell a
