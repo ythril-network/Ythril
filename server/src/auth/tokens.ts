@@ -594,15 +594,18 @@ export async function revokeCredentialsOfNetwork(gone: Pick<NetworkConfig, 'memb
 /** Rotate a token: generate a new plaintext/hash for an existing record.
  *  The old plaintext is immediately invalidated (cache miss on next request).
  *  Returns the new plaintext, or null if the token was not found.
+ *
+ *  Hashed first, because that takes a moment. The token is then looked up by its id in the settings as they are now, and written in the same
+ *  step, so the new secret is stored on the token it was made for and on no other one.
  */
 export async function regenerateToken(id: string): Promise<string | null> {
-  const config = getConfig();
-  const idx = config.tokens.findIndex(t => t.id === id);
-  if (idx < 0) return null;
   const plaintext = generateToken();
   const hash = await hashToken(plaintext);
-  config.tokens[idx]!.hash = hash;
-  config.tokens[idx]!.prefix = tokenPrefix(plaintext);
+  const config = getConfig();
+  const record = config.tokens.find(t => t.id === id);
+  if (!record) return null;
+  record.hash = hash;
+  record.prefix = tokenPrefix(plaintext);
   saveConfig(config);
   // Evict any cached entry for the old plaintext by scanning the cache
   for (const [key, val] of _tokenCache) {
