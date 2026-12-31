@@ -21,7 +21,7 @@ import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
 import { deleteStoredIfPresent, lstatIfPresent, moveStored, StoredFileUnreadable } from '../files/stored-bytes.js';
 import { placeIfFree } from '../files/files.js';
 import { recordOfAKeptCopy, recordKeptWhereItLies } from '../files/store-file.js';
-import { takeChosenVersion, recordTheFileThatStays } from '../files/chosen-version.js';
+import { recordNamesItsFile, takeChosenVersion, recordTheFileThatStays } from '../files/chosen-version.js';
 import { hashStoredFile } from '../files/manifest.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
@@ -293,15 +293,18 @@ async function incomingSource(spaceId: string, doc: ConflictDoc, newestAbs: stri
 
 /**
  * The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. One whose
- * content is damaged has none: no choice can have put it in the file's place, and it holds up no choice that only deletes it. A copy that could not be
- * read this time is a failure, before anything is deleted: the file's record may name it.
+ * content is damaged has none: no choice can have put it in the file's place, and it holds up no choice that only deletes it. One that could not be
+ * read otherwise is a failure, before anything is deleted, while the file's record may name it: while it names something else than what stands there.
  */
-async function hashesOf(spaceId: string, copies: readonly ConflictCopy[]): Promise<ReadonlySet<string>> {
+async function hashesOf(spaceId: string, doc: ConflictDoc): Promise<ReadonlySet<string>> {
   const hashes = new Set<string>();
-  const noneWhereDamaged = (err: unknown): undefined => { if (err instanceof StoredFileUnreadable || isMissingPath(err)) return undefined; throw err; };
-  for (const copy of copies) {
+  const noneWhereItCannotBeNamed = async (err: unknown): Promise<undefined> => {
+    if (err instanceof StoredFileUnreadable || isMissingPath(err) || await recordNamesItsFile(spaceId, doc.originalPath)) return undefined;
+    throw err;
+  };
+  for (const copy of copiesOf(doc)) {
     const at = copy.sha256 === undefined ? await lookAt(spaceId, copy.path) : null;
-    const known = copy.sha256 ?? (at ? await hashStoredFile(at.abs).then(({ sha256 }) => sha256, noneWhereDamaged) : undefined);
+    const known = copy.sha256 ?? (at ? await hashStoredFile(at.abs).then(({ sha256 }) => sha256, noneWhereItCannotBeNamed) : undefined);
     if (known !== undefined) hashes.add(known);
   }
   return hashes;
@@ -351,7 +354,7 @@ async function executeResolve(
   };
   const srcAbs = await resolveSafePathChecked(spaceId, newest!.path);
   if (action !== 'keep-incoming') {
-    await recordTheFileThatStays(spaceId, doc.originalPath, await hashesOf(spaceId, copiesOf(doc)));
+    await recordTheFileThatStays(spaceId, doc.originalPath, await hashesOf(spaceId, doc));
   }
   const handled = [newest!.path];
   let outcome: Resolution = 'resolved';

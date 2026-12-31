@@ -221,10 +221,11 @@ with this instance as its author, analysed and found by search. Under a new name
 content is sent to no other instance. A copy that takes your file's place is recorded as a version that arrived from the peer: the record
 names the new content, which is analysed anew, and the file's description, tags and properties stay.
 
-**A resolution that meets an upload of the same file is `409` with `code: "write_race_lost"`.** When a file is uploaded while
-`keep-incoming` puts the copy in its place, the one that was recorded last stands. Where that is the upload, the copy and the conflict stay,
-and you choose again. While a space is wiped, deleted, renamed, restored or imported, a resolution that writes there is `409` with that act's
-code (such as `space_being_wiped`), and the conflict stays open for the same choice later.
+**A resolution that an upload of the same file overtakes is `409` with `code: "write_race_lost"`.** When a file is uploaded while
+`keep-incoming` puts the copy in its place, the one that was recorded last stands. An upload that is recorded before the copy is in place
+leaves the copy and the conflict, and you choose again. One that is recorded after that replaces the chosen version, as any later upload
+does, and the conflict is closed. While a space is wiped, deleted, renamed, restored or imported, a resolution that writes there is `409`
+with that act's code (such as `space_being_wiped`), and the conflict stays open for the same choice later.
 
 **A `metadata` conflict takes two of the four.** `keep-local` applies the displaced metadata (`losing`) again as an ordinary local edit of the file's metadata on THIS instance, so it takes a new version here, which other instances then receive as they receive any edit (nothing reaches into another instance's copy). It puts back every field the conflict's table shows: `description`, `descriptionSource`, `tags`, `properties` and `suppressEmbeddings`; a key the displaced metadata lacks is removed from the row, and the conflict closes only once the edit is made. When the file no longer has a metadata record it is `400` and the conflict stays (use `keep-incoming` to dismiss it); so is a row holding a property whose name contains a dot that the displaced metadata lacks, which cannot be removed (the answer names it), and a field that cannot be applied is never a silent `200`. A pair whose displaced and standing rows differ only in `author`, `createdAt` or `updatedAt` records no conflict at all, because its table would be empty. `keep-incoming` accepts the row that stands: the conflict closes and no row is touched. `keep-both` and `save-to-space` are `400` with `code: "not_a_file_copy"`, on the single route and as a bulk item's `code`, because there is no copy of the file to place. On the single route the answer depends on the conflict's kind and not on the target named: a `save-to-space` of a metadata conflict is `400 not_a_file_copy` before any check of the target space's rights.
 

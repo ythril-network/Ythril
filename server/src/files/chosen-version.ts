@@ -25,7 +25,7 @@ import type { AuthorRef } from '../config/types.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
 import { getFileMeta } from './file-meta.js';
 import { storedAbsOf } from './held-spelling.js';
-import { hashStoredFile } from './manifest.js';
+import { hashStoredFile, storedHashOf } from './manifest.js';
 import { lstatIfPresent, withPathLock } from './stored-bytes.js';
 import { recordStillNames } from './unrecorded-bytes.js';
 import { removeFileHere } from './remove-file-here.js';
@@ -71,6 +71,12 @@ export async function takeChosenVersion(spaceId: string, key: string, { copyAbs,
     throw err;
   }
   if (!placed) throw new RecordWriteRaceLost(key, 1, 'was changed by another write while the chosen version was put in its place');
+}
+
+/** Does the record of the file at `key` name what stands there, or is there none? Then no choice stopped between the record and the file. */
+export async function recordNamesItsFile(spaceId: string, key: string): Promise<boolean> {
+  const row = await getFileMeta(spaceId, key);
+  return row?.sha256 === undefined || await storedHashOf(spaceId, key, row.sizeBytes) === row.sha256;
 }
 
 /**
