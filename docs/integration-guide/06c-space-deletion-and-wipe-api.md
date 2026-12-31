@@ -176,6 +176,9 @@ the space takes no writes (`409` with the kind's own code: `space_being_deleted`
 | `import` | One space, an admin import of an export landing in it ([Admin API](12-admin-api.md#import-space)) | `space_being_imported` |
 | `rdf-import` | One space, an RDF import landing in it ([Exports](06f-exports.md#rdf-import)) | `space_being_rdf_imported` |
 
+One code has no act behind it: `space_being_checked`, for a space that was added to `config.json` by hand and that no reload has found free
+of links from before 5.0 yet ([Admin API](12-admin-api.md#reload-config)). A deletion, a wipe and a rename of such a space go through; an import into it is refused.
+
 **A client treats a kind, or a `space_being_*` code, it does not know as "this space is busy"**: a newer server adds kinds,
 and an older client must still show the space as closed rather than fail on the word.
 

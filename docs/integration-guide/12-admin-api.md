@@ -46,6 +46,15 @@ X-TOTP-Code: <code>   # required when MFA is enabled
 
 **Requires admin token** (and TOTP code when MFA is enabled). Re-reads `config.json` from disk. Useful after manual edits. Any spaces added to the config since the last load are automatically initialized (MongoDB collections, indexes, vector search index, and file directories created; the vector index is then confirmed in the background as at start-up, so the space's `indexStatus` on `GET /api/spaces` is `building` and then `ready` or `failed`, for a retried space too). The built-in `general` space is ensured to exist. **A space whose initialisation fails does not stop the others from being initialised, and is not reported as applied**: the reload initialises every space it can, then answers `500` naming the spaces that are still not initialised (`503` with `Retry-After` when the failure was the database not answering), and the next reload tries those spaces again, whatever the file changed. Start-up does the same: a space that cannot be initialised is named once (`space init failed for space '<id>': … — retried next reload`), the others are initialised and confirmed, the server starts, and the next reload retries it. A reload refused this way moves `ythril_config_reload_failed_total` and holds `ythril_config_reload_pending` at `1` ([Setup API](11-setup-api.md)), exactly as a refused watched reload does; any reload that applies everything clears the gauge.
 
+**A space added by hand is served once a reload found no links from before 5.0 in it.** From the moment the server takes the edit in, the
+space takes no writes (`409`, `code: "space_being_checked"`) and answers no read of its links, whatever `completeLinkage` says in its row. The
+reload asks its collections. A space that holds no such links is marked, initialised and served by that same reload. One that holds them, or that
+could not be asked, stays closed: the reload answers `500` with its id and the reason (`503` when the database did not answer), the server log
+names the step, its `space.reload_added` row has the status `409` (or that of the failure), and every later reload asks it again. For a space that
+holds them, stop the server and start the same version again: it ends, and its last line says what to do. When the edit also names a rename that
+is not finished, the rename goes on only when neither of its two ids holds such links. An edit that a write of the server took in before the watcher looked
+is reloaded as well; nobody has to change the file again.
+
 **A reload never drops a space silently.** A space the running instance has and the file no longer lists is
 KEPT, and the log says so. To remove a space by editing the file, list its id in a top-level `"removeSpaces": ["id"]`;
 the reload removes it from the configuration (its data stays until you delete the space) and clears the list. A
