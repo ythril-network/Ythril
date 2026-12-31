@@ -375,7 +375,7 @@ export function assertUnsatisfiableWriteConcern(err, shape) {
  */
 export async function driverWriteFailures(dbName) {
   const { MongoClient } = await import('mongodb');
-  const { testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } = await import('./_mongo-harness.mjs');
+  const { closeWithinBound, testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } = await import('./_mongo-harness.mjs');
   const relay = await startTcpRelay({ host: TEST_MONGO_HOST, port: TEST_MONGO_PORT });
   const { address } = relay;
   const uri = testMongoUri(dbName).replace(`${TEST_MONGO_HOST}:${TEST_MONGO_PORT}`, address);
@@ -418,7 +418,7 @@ export async function driverWriteFailures(dbName) {
     };
   } finally {
     await relay.close();
-    await client.close(true).catch(() => {});
+    await closeWithinBound(client).catch(() => {});
   }
 }
 

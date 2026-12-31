@@ -51,6 +51,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { absentInputReason } from '../_shared/absent-input.mjs';
+import { socketsTo } from '../_shared/process-sockets.mjs';
 import { TEST_MONGO_HOST, TEST_MONGO_PORT } from '../_shared/test-mongo-address.mjs';
 
 process.env['YTHRIL_MODELS_OFFLINE'] = '1';
@@ -200,17 +201,69 @@ export async function openFixtureMongo(suite) {
   return { getMongo: () => client, getDb: () => db, col: (name) => db.collection(name), close: () => client.close() };
 }
 
+/** The longest a clean-up waits for the store to drop a test database, and then again for the client to close, ms. */
+const CLEAN_UP_BOUND_MS = 30_000;
+
+/**
+ * Close `client` within `boundMs`, also when its store took a command and never answers.
+ *
+ * ## What it prevents
+ *
+ * A close sends the store a last command, for which it may have to log in anew. The driver bounds no login after its first greeting, a pool logs
+ * in on two connections at a time and waits for one without a limit, and the argument of `close(true)` has no effect. So a client whose logins
+ * lost their bytes, as a store that froze for a moment leaves them, never closed, and the test file ran until the runner's limit for a file.
+ *
+ * Past the bound the client is ended by hand: closing its topology refuses whoever waits for a connection and opens no new one, and a login under
+ * way ends with its socket. The sockets are found by the port they lead to, so another client of this process on that port is cut off as well.
+ *
+ * @param {import('mongodb').MongoClient} client
+ * @param {{ close?: () => Promise<void>, boundMs?: number }} [o]  `close` is what closes it when that is not the client's own `close()`
+ */
+export async function closeWithinBound(client, { close = () => client.close(), boundMs = CLEAN_UP_BOUND_MS } = {}) {
+  const byHand = setTimeout(() => {
+    client.topology?.close();
+    for (const { port } of client.options.hosts) for (const socket of socketsTo(port)) socket.destroy();
+  }, boundMs);
+  try { await close(); } finally { clearTimeout(byHand); }
+}
+
+/** {@link closeWithinBound} for the client the server's own `db/mongo.js` holds; nothing to do when it holds none. */
+export async function closeServerMongo(mongo, { boundMs } = {}) {
+  const client = clientOf(mongo);
+  if (client) await closeWithinBound(client, { close: () => mongo.closeMongo(), boundMs });
+}
+
+/** The client `db/mongo.js` holds, or null once it was closed (its `getMongo` throws then). */
+function clientOf(mongo) {
+  try { return mongo.getMongo(); } catch { return null; }
+}
+
 /**
  * Drop the harness database and disconnect. Call from `after()`.
+ *
+ * It ends, whatever the store does: the drop within `boundMs`, and the close within as much again, or at once where the drop found no way to the
+ * store in all that time. A database it could not drop is named in one line, and the next `openTestMongo` of the same suite drops it on entry.
  *
  * It touches no timer. Until Q-625 it unref'd the timers the server's search-index poll created after a close, because the
  * poll asked the closed client once a second until its 60 s window ran out and held each restore-family file open that long
  * after its tests had passed (Q-623). The poll now ends at its next tick once its client is closed or replaced
  * (`isCurrentClient`, `db/mongo.ts`; pinned by `a-search-index-poll-ends-with-its-client-db`), so a test's timers are its own.
  */
-export async function closeTestMongo() {
+export async function closeTestMongo({ boundMs = CLEAN_UP_BOUND_MS } = {}) {
   if (!_mongo) return;
-  try { await _mongo.getDb().dropDatabase(); } catch { /* best-effort */ }
-  await _mongo.closeMongo();
+  const drop = AbortSignal.timeout(boundMs);
+  let unreached = false;
+  if (clientOf(_mongo)) {
+    const db = _mongo.getDb();
+    try {
+      // As a command, because only that takes a signal, which ends the wait for a connection as well as the wait for the answer.
+      await db.command({ dropDatabase: 1 }, { signal: drop });
+    } catch (err) {
+      console.warn(`closeTestMongo: the test database '${db.databaseName}' was not dropped: ${err.message}`);
+      unreached = drop.aborted;
+    }
+  }
+  // Where the drop did not reach the store, the last command of a close would not either.
+  await closeServerMongo(_mongo, { boundMs: unreached ? 0 : boundMs });
   _mongo = null;
 }

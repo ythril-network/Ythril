@@ -29,7 +29,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoClient, MongoServerError } from 'mongodb';
-import { mongoSkipReason, openTestMongo, closeTestMongo, testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
+import { mongoSkipReason, openTestMongo, closeTestMongo, closeWithinBound, testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
 import * as writeFaults from './_write-faults.mjs';
 import * as stalledReads from './_stalled-reads.mjs';
 import { startTcpRelay } from './_tcp-relay.mjs';
@@ -167,7 +167,7 @@ describe('the stall and freeze fixtures stall, freeze and refuse for real', { sk
         assert.ok(await holdsWithin(async () => (await client.db('admin').command({ ping: 1 }, { signal: AbortSignal.timeout(1000) }).catch(() => ({ ok: 0 }))).ok === 1, 15_000, 100),
           'the relay did not serve again after thaw');
       } finally {
-        await client.close(true).catch(() => {});
+        await closeWithinBound(client).catch(() => {});
         await relay.close();
       }
     });

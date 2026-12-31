@@ -38,7 +38,7 @@ import { escapeRegExp } from '../../scripts/_shared/escape-regexp.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
+import { closeServerMongo, mongoSkipReason, testMongoUri } from './_mongo-harness.mjs';
 import { startFreezableRelay } from './_freezable-relay.mjs';
 import { settleWithin } from './_write-faults.mjs';
 import { withStalledReads } from './_stalled-reads.mjs';
@@ -79,7 +79,7 @@ describe('a store that stops answering ends an in-flight operation in its bound'
 
   after(async () => {
     relay?.thaw();
-    await mongo?.closeMongo().catch(() => {});
+    if (mongo) await closeServerMongo(mongo).catch(() => {});
     await relay?.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -110,7 +110,7 @@ describe('a store that stops answering ends an in-flight operation in its bound'
         }
       } finally {
         relay.thaw();
-        await mongo.closeMongo().catch(() => {});
+        await closeServerMongo(mongo).catch(() => {});
       }
       // The measurement, reported with the run: what the figures buy, so a later change to a default is read against it.
       t.diagnostic(`frozen at ${fraction} x heartbeat: the in-flight read ended after ${outcome.elapsedMs}ms with ${outcome.error?.name} (bound ${bound}ms, slack ${slack}ms)`);
@@ -134,7 +134,7 @@ describe('a store that stops answering ends an in-flight operation in its bound'
       assert.ok(read.tookMs >= 3_500, `the read took ${read.tookMs}ms: the stall was not in play, so this proves nothing`);
       assert.ok(read.docs.length >= 2, 'and it answered with its result');
     } finally {
-      await mongo.closeMongo().catch(() => {});
+      await closeServerMongo(mongo).catch(() => {});
     }
   });
 });
@@ -156,7 +156,7 @@ describe('the boot line, on a real connection', { skip }, () => {
       assert.ok(password, 'the harness runs without credentials, so this case proves nothing about them');
       for (const line of lines) assert.doesNotMatch(line, new RegExp(escapeRegExp(password)), `a credential reached a log line: ${line}`);
     } finally {
-      await mongoModule.closeMongo().catch(() => {});
+      await closeServerMongo(mongoModule).catch(() => {});
     }
   });
 });
