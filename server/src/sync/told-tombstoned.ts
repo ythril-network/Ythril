@@ -1,6 +1,7 @@
 /**
  * What a peer has ANSWERED to an offer of ours, remembered so the same offer is not made again to be answered the same way: that it holds a
  * tombstone for the bytes (bundle-51, Q-229), that it refused them (bundle-48, Q-296), and that it kept its own copy.
+ * About bytes held here with no record, it remembers one more answer: that the peer has no record of the file either ({@link wasToldNoRecord}).
  *
  * ## One offer
  *
@@ -113,6 +114,7 @@ export function uploadAnswerMemory(countsFor: (key: string) => number = () => In
 const told = uploadAnswerMemory(toldCountsFor);
 const refused = uploadAnswerMemory();
 const refusedPath = uploadAnswerMemory(() => PATH_REFUSAL_FORGET_MS);
+const noRecord = uploadAnswerMemory();
 
 /** The offer of a file whose record lies at position `pos` here. A record that is written again gets another one, and is sent again. */
 const withRecord = (offer: string, pos: number): string => `${offer} at ${pos}`;
@@ -148,3 +150,13 @@ export function wasRefusedUpload(peerId: string, spaceId: string, path: string, 
 
 /** Forget every refusal. For tests. */
 export function forgetRefusedUploads(): void { refused.clear(); refusedPath.clear(); }
+
+/** Remember that `peerId` has no record for the file at `path` whose content `sha256` lies here without one (`sync/record-of-a-held-file.ts`). */
+export function noteToldNoRecord(peerId: string, spaceId: string, path: string, sha256: string): void {
+  noRecord.note(peerId, spaceId, path, sha256);
+}
+
+/** Did `peerId` say that it has no record of exactly this content of `path`? A changed hash is another file: asked again. */
+export function wasToldNoRecord(peerId: string, spaceId: string, path: string, sha256: string): boolean {
+  return noRecord.ask(peerId, spaceId, path, sha256) === 'yes';
+}

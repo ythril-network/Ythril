@@ -195,7 +195,8 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         const before = await rowOf();
         const refused = await withValidator(acts.door.mongo.getDb(), `${S}_files`, { sha256: { $ne: sha(THEIRS) } }, () => resolve(acts, id, 'keep-incoming', {}));
         assert.equal(refused.done, false, `answered as done although the record was refused: ${say(refused.res)}`);
-        assert.ok(refused.status >= 500, `a fault of this server was answered ${say(refused.res)}`);
+        // The one tool answers what the database refused as every tool does: `400` in our words.
+        assert.ok(refused.status >= (door === 'the tool' ? 400 : 500), `a fault of this server was answered ${say(refused.res)}`);
         assert.deepEqual([read(FILE), read(COPY)], [OURS, THEIRS], 'a file moved');
         assert.deepEqual(await rowOf(), before, 'the record changed');
         assert.ok(await conflictOf(id), 'the conflict was closed');

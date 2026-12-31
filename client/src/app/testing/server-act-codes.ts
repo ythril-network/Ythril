@@ -53,6 +53,18 @@ export function serverConflictCodes(): string[] {
   return codes;
 }
 
+const SERVER_ERRORS = resolve(__dirname, '../../../../server/src/util/errors.ts');
+
+/**
+ * The code of a write that another write of the same record overtook (`RecordWriteRaceLost`). A conflict resolution answers it when the
+ * file changed at the same moment; it is no file act's, so `act-answers.ts` does not spell it. It throws when the constant is gone.
+ */
+export function serverWriteRaceCode(): string {
+  const code = /export const WRITE_RACE_LOST = '([a-z_]+)'/.exec(stripComments(readFileSync(SERVER_ERRORS, 'utf8')))?.[1];
+  if (!code) throw new Error(`no WRITE_RACE_LOST in ${SERVER_ERRORS}, so the constant moved or its spelling changed.`);
+  return code;
+}
+
 const SPACE_ACT_KINDS = resolve(__dirname, '../../../../server/src/config/types-space-acts.ts');
 
 /**

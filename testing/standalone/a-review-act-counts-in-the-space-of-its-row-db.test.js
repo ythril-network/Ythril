@@ -149,7 +149,12 @@ describe('an act of Review counts in the space of its row (real routes, real Mon
     };
     it('saved to another space counts in the space of the conflict alone', async () => {
       await countsOnEveryDoor('resolve_conflict', { key: tender.key, want: write(B), refused: false,
-        seed: async () => { fs.rmSync(path.join(process.env['DATA_ROOT'], 'files', A), { recursive: true, force: true }); await seedCopy()(); },
+        // The copy that the door before this one saved is gone with its record: a name with a record is taken.
+        seed: async () => {
+          fs.rmSync(path.join(process.env['DATA_ROOT'], 'files', A), { recursive: true, force: true });
+          await at(A, 'files').deleteMany({});
+          await seedCopy()();
+        },
         args: { id: 'row', action: 'save-to-space', targetSpaceId: A } });
     });
     it('settled only in part counts: a person worked on it, and part of it is done', async () => {

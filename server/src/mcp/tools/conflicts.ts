@@ -114,7 +114,8 @@ export const resolve_conflictTool: ToolHandler = {
     + 'The action runs on the newest copy (a rename applies to it alone); each older copy is deleted (keep-local, keep-incoming), kept (keep-both) or saved under its own name (save-to-space). '
     + 'A copy that arrives while it runs stays open. An older copy that cannot be handled stays open too: the answer is then `{ status: \'partial\', olderFailed: [{ path, error }] }`, '
     + 'and the next resolution of the row only deletes what a failed deletion left. '
-    + `${RESOLVE_RIGHTS} Refused: an action that is none of ${ACTION_TEXT} (400), a save without \`targetSpaceId\` (400), a metadata conflict asked for a copy's action (400, coded as not a file copy), a path outside the space (400). `
+    + `${RESOLVE_RIGHTS} Refused: an action that is none of ${ACTION_TEXT} (400), a save without \`targetSpaceId\` (400), a metadata conflict asked for a copy's action (400, coded as not a file copy), a path outside the space (400), `
+    + 'a file that another write changes at the same moment (409 `write_race_lost`: the copy and the conflict stay, choose again). '
     + 'Same as `POST /api/conflicts/:id/resolve`.',
   mutating: true,
   inputSchema: (_s: ToolSchemas) => ({

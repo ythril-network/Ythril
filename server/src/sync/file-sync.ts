@@ -44,7 +44,10 @@ import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from
 import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
 import { TransferPlaces } from './file-tombstone-place.js';
-import { dropToldTombstoned, noteToldTombstoned, toldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
+import { dropToldTombstoned, noteToldTombstoned, toldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf, wasToldNoRecord } from './told-tombstoned.js';
+import { recordHeldFile } from './record-of-a-held-file.js';
+import { acceptArrivingPage } from './accept-page.js';
+import { LinkageCheck } from './linkage-check.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { endsTurn, refusalOf, transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { isShuttingDown } from '../lifecycle.js';
@@ -60,15 +63,16 @@ import type { RoomSide } from './waits-for-room.js';
 
 /**
  * The most files whose held bytes are looked at for a repair, per space per sync cycle: a row that names another hash than the
- * disk's, processing that never ran on a class that processes (the record is brought up to date), or no row at all (the bytes are
- * taken back and delivered again) — `repairReasonOf`. A file an earlier release pulled — bytes and row, no conversion — is repaired
+ * disk's, processing that never ran on a class that processes (the record is brought up to date), or no row at all (the peer is asked
+ * for its record, `sync/record-of-a-held-file.ts`) — `repairReasonOf`. A file an earlier release pulled — bytes and row, no conversion — is repaired
  * LAZILY, a few a cycle, never by a walk at boot: every repair is a document queued for conversion, and one cycle that queued the
  * whole backlog of a space would be a boot-sized job inside a request-sized one, with the receiver's own models (and, where
  * consented, an external one) paying for it at once. The rest wait their turn; a file is repaired once, because the repair leaves
  * it with a state that is not a reason.
  *
  * A candidate counts the moment it is looked at, whatever the verdict: one a held tombstone shadows, or that cannot be looked at,
- * cost its read too, and a space holding many of them must not pay that read for every one of them every cycle.
+ * cost its read too, and a space holding many of them must not pay that read for every one of them every cycle. The one exception is a file
+ * without a row that the peer has no record of either: that is known without a read, and it is left out before anything is counted.
  */
 export const MAX_FILE_REPAIRS_PER_CYCLE = 25;
 
@@ -119,6 +123,15 @@ async function diskStillHolds(abs: string, local: ManifestEntry | undefined): Pr
   if (!local) return !(await bytesPresent(abs));
   const stat = await statStored(abs).catch((err: unknown) => { if (isMissingPath(err)) return null; throw err; });
   return stat !== null && stat.size === local.size && stat.mtime.toISOString() === local.modifiedAt;
+}
+
+/**
+ * Whether the held file at `key` is still the one the manifest read, and no deletion covers it. A deletion that began since the cycle's
+ * first read counts as well, as it does before pulled bytes are written. The content is the one that the member `deliveredBy` offers.
+ */
+async function fileStillStands(spaceId: string, key: string, local: ManifestEntry, deliveredBy: string): Promise<boolean> {
+  const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: local.sha256, deliveredBy }]);
+  return !again.shadowed.has(key) && !again.undecided.has(key) && diskStillHolds((await heldFileAt(spaceId, local.diskPath)).abs, local);
 }
 
 /**
@@ -449,6 +462,14 @@ export async function syncFiles(
     // path of a pending delete cannot be looked at) waits for the next cycle, as a shadowed one is not fetched.
     const wanted = (a: { remote: (typeof manifest)[number]; key: string }): boolean =>
       !isInstanceLocalFile(a.key) && !unreadableHere(a.key) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) !== 'skip';
+    /**
+     * The peer's versions of this cycle that need no copy of their own here, by path and hash: an open conflict keeps the version (since an
+     * earlier cycle, or since a moment ago), or a deletion here erased it. The push below goes over another content only when it is one of
+     * these. Filled where a version ARRIVES, and nowhere where it fails to: every other way out of the loop leaves it out.
+     */
+    const theirsIsSettled = new Set<string>();
+    const versionOf = (key: string, sha256: string): string => `${sha256} ${key}`;
+
     const verdicts = await decideArrivals(spaceId, arriving.filter(wanted)
       .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256, deliveredBy: member.instanceId })));
     const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided, ...unapplied.paths]);
@@ -461,6 +482,11 @@ export async function syncFiles(
     const kept = await keptOf(arriving.filter(a => wanted(a) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) === 'conflict-copy')
       .map(a => ({ key: a.key, sha256: a.remote.sha256 })));
 
+    /** Why the record of a held file is brought up to date now, or `null`: a file without a row is left out once the peer said it has none either. */
+    const repairOf = (key: string, onDisk: ManifestEntry): ReturnType<typeof repairReasonOf> => {
+      const reason = repairReasonOf(held.get(key), onDisk.sha256, key);
+      return reason === 'missing_row' && wasToldNoRecord(member.instanceId, spaceId, key, onDisk.sha256) ? null : reason;
+    };
     // The files the skip branch below would bring up to date (held here with the peer's hash, their row stale, missing or never
     // processed) are asked the same deletion question ONCE, together, before any is repaired: a path a delete is waiting to
     // publish, or one that cannot be looked at, is not recorded again — repairing it would bring back a file the operator deleted.
@@ -469,7 +495,7 @@ export async function syncFiles(
     const repairable = arriving.filter(a => {
       const onDisk = oursMap.get(a.key);
       return onDisk && !isInstanceLocalFile(a.key) && decideFilePull(onDisk, a.remote, bases.get(a.key)) === 'skip'
-        && repairReasonOf(held.get(a.key), onDisk.sha256, a.key) !== null;
+        && repairOf(a.key, onDisk) !== null;
     });
     const repairVerdicts = repairable.length > 0
       ? await decideArrivals(spaceId, repairable.map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: oursMap.get(a.key)!.sha256, deliveredBy: member.instanceId })))
@@ -494,24 +520,28 @@ export async function syncFiles(
         // did not record, or recorded and never processed, is brought up to date from what is on disk, a few per cycle.
         // A candidate the deletion question above shadowed or could not decide is not repaired and does not use the budget.
         const reason = local && repairs < MAX_FILE_REPAIRS_PER_CYCLE && !notRepairedNow.has(key)
-          ? repairReasonOf(held.get(key), local.sha256, key) : null;
-        if (local && reason === null && (repairs >= MAX_FILE_REPAIRS_PER_CYCLE || notRepairedNow.has(key)) && repairReasonOf(held.get(key), local.sha256, key) !== null) {
+          ? repairOf(key, local) : null;
+        if (local && reason === null && (repairs >= MAX_FILE_REPAIRS_PER_CYCLE || notRepairedNow.has(key)) && repairOf(key, local) !== null) {
           leg.refused(notRepairedNow.has(key) ? 'not_now' : 'repair_budget');
         }
         if (local && reason) {
           try {
             repairs++;
             if (reason === 'missing_row') {
-              // Bytes with no row and a peer that offers the path: bytes whose record failed (today's pull takes such bytes back; an
-              // earlier release swallowed the failure and left them). A row inserted for them here would name this instance as
-              // their author and their deliverer, which a peer's file must never be (the derived-description guard and the
-              // authorless-placeholder test both read `author == this instance`). So they are taken back, and the next cycle delivers
-              // them as an ordinary arrival, with its true deliverer.
-              // Removed where the manifest found them (`heldFileAt`): `key` is the NFC row id, and on a file system that keeps a
-              // decomposed name the bytes are not at it. The record is still looked up by the same key.
-              // Until then the file is not here, whether or not the bytes could be removed.
-              leg.refused('not_now');
-              if (await removeUnrecordedBytes(spaceId, { held: local.diskPath }, null)) countFileArrival('pull', 'repaired_missing_row');
+              // Bytes with no row and a peer that offers the same content: they stay, and the peer is asked for its record. A row made up
+              // for them here would name this instance as their author and their deliverer, which a peer's file must never be (the
+              // derived-description guard and the authorless-placeholder test both read `author == this instance`).
+              // The disk is asked where the manifest found the file (`heldFileAt`): `key` is the NFC row id, and on a file system that keeps
+              // a decomposed name the bytes are not at it.
+              const recorded = await recordHeldFile({
+                member, spaceId, remoteSpaceId, networkId, key, local, opts, turn,
+                takeOver: (doc) => acceptArrivingPage(spaceId, { filemeta: [doc] },
+                  { door: 'pull', deliveredBy: member.instanceId, from: member.label ?? member.instanceId, networkId, linkage: new LinkageCheck(spaceId, member.instanceId) }),
+                stillHeld: () => fileStillStands(spaceId, key, local, member.instanceId),
+              });
+              if (recorded) await recordSyncBase(spaceId, key, member.instanceId, remote.sha256);
+              else leg.refused('not_now');   // also where the peer has no record: the next cycle knows that and leaves the file out
+              reportSpaceRecovered(REPAIR_STEP, spaceId, key);
               continue;
             }
             // A row exists, so the author and deliverer it already has stay: only its size, hash and processing are brought up to date.
@@ -524,13 +554,19 @@ export async function syncFiles(
         }
         continue;
       }
-      if (notNow.has(key)) { leg.refused('not_now'); continue; }
+      if (notNow.has(key)) {
+        if (verdicts.shadowed.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
+        leg.refused('not_now');
+        continue;
+      }
 
       let room: RoomHold | undefined;
       try {
         // `size`: of the copy that lies here. The one in the list is the peer's word.
-        const showListed = (copy: HeldCopy, size: number): Promise<void> =>
-          showHeldCopy(spaceId, key, copy, { instanceId: member.instanceId, label: member.label }, { networkId, size, sha256: remote.sha256 }, listAskedAt);
+        const showListed = async (copy: HeldCopy, size: number): Promise<void> => {
+          theirsIsSettled.add(versionOf(key, remote.sha256));
+          await showHeldCopy(spaceId, key, copy, { instanceId: member.instanceId, label: member.label }, { networkId, size, sha256: remote.sha256 }, listAskedAt);
+        };
         // The one place this entry's path meets the disk: resolved WITH the symlink check, before a byte is fetched for a path
         // the write would refuse (the key above is lexical). A file this instance holds is written where its manifest found it
         // (`heldFileAt`: the on-disk spelling, which a decomposed name keeps): at the NFC key the disk check below would find nothing,
@@ -607,6 +643,7 @@ export async function syncFiles(
           // The download took time, and a delete here may have begun since the cycle's first read: asked again, for this one path,
           // right before the bytes are written (one indexed read). Decided or not, a path a deletion covers is not written.
           const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: remote.sha256, deliveredBy: member.instanceId }]);
+          if (again.shadowed.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
           if (again.shadowed.has(key) || again.undecided.has(key)) { leg.refused('not_now'); continue; }
 
           // New here, or changed only on the peer since we last agreed: renamed over the original path (`abs`: the resolved
@@ -626,12 +663,11 @@ export async function syncFiles(
                 sizeBytes: staged.size, sha256: staged.sha256, door: 'pull', from: { instanceId: member.instanceId, instanceLabel: member.label },
               });
             } catch (err) {
-              // Bytes with no row naming them are skipped for ever by the next cycle (the same hash on both sides), and a row
-              // inserted later for them would credit this peer with a file it may never have sent. So the bytes this call wrote
-              // are removed (`removeUnrecordedBytes`, the one answer every door that writes bytes gives: it keeps them only when a
-              // live row still names the path, an overwrite, or the lookup could not say), no base is written, and the next cycle delivers the file again with
-              // its true deliverer (Q-254).
-              await removeUnrecordedBytes(spaceId, local ? { held: local.diskPath } : key, err);
+              // The bytes this call wrote at a path that held no file are removed (`removeUnrecordedBytes`, the one answer every door that
+              // writes bytes gives: it keeps them when a live row names the path, or the lookup could not say), no base is written, and the
+              // next cycle delivers the file again with its true deliverer (Q-254). Where a file stood they stay, whatever the rows say: they
+              // replaced it, so they are the only version here, and the next cycle completes their record.
+              if (!local) await removeUnrecordedBytes(spaceId, key, err);
               leg.refused('pull_failed');
               sayPullFailure(RECORD_STEP, spaceId, key, err);   // counted `record_failed` by the recorder
               continue;
@@ -668,6 +704,7 @@ export async function syncFiles(
             // With the network of this cycle and the copy's own size and hash, so the record names where it came from and what it holds.
             await recordFileConflict(spaceId, key, conflictRelPath, { instanceId: member.instanceId, label: member.label },
               { networkId, size: staged.size, sha256: staged.sha256 });
+            theirsIsSettled.add(versionOf(key, remote.sha256));
           }
         } finally {
           await staged.discard();   // every exit: shadowed, committed (nothing left), refused, failed
@@ -688,7 +725,8 @@ export async function syncFiles(
 
     // ── 3. Push our files the peer does not have, or holds only in the version we last agreed on ─
     // decideFilePush (./file-conflict.ts): a peer copy changed since that agreement is left for the peer's own pull to
-    // raise as a conflict; with no agreement recorded yet, the newer file wins as before.
+    // raise as a conflict; with no agreement recorded yet, the newer file wins, but only over a version this cycle's pull settled
+    // (`theirsIsSettled`), so that every version lies somewhere before another one replaces it.
     if (doPush) {
     const peerManifestMap = new Map(manifest.map(e => [toDocId(e.path), e]));
     // Our records up to this position went to the peer over this network. It judges the content of a file by its record, so what it answers about a file
@@ -714,6 +752,12 @@ export async function syncFiles(
       const told = toldTombstoned(member.instanceId, spaceId, localPath, offer, pos);
       const refused = wasRefusedUpload(member.instanceId, spaceId, localPath, offer);
       if (decideFilePush(localEntry, listed, bases.get(localPath), told === 'yes' || refused) === 'skip') continue;
+      // The next cycle asks for the version again, and ours goes out once it lies here. A cycle that only sends fetches nothing to wait for.
+      if (doPull && listed && listed.sha256 !== localEntry.sha256 && bases.get(localPath) === undefined
+        && !theirsIsSettled.has(versionOf(localPath, listed.sha256))) {
+        countFileArrival('pull', 'not_fetched');
+        continue;
+      }
       if (!withoutRoom.offers(localEntry.size)) continue;
       if (told === 'was') {
         // A bounded number in one cycle; the others wait for the next one. What it told is dropped, whatever comes of this offer: a file that fails each time

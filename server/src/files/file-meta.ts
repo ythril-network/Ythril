@@ -109,17 +109,24 @@ export async function fileDirPrefixFor(spaceId: string, dirPath: string): Promis
   return norm;
 }
 
+/** What a write of a person states about the file beside its size. */
+interface FileMetaWrite {
+  description?: string; tags?: string[]; properties?: Record<string, string | number | boolean>; ttlDays?: number | null; sha256?: string;
+  /** Only where no live record names other bytes at the path: there is one, and the write is refused ({@link PathHasAnotherRecord}). */
+  onlyIfFree?: boolean;
+}
+
+/** A write that takes no other file's record (`onlyIfFree`) found one at the path. Nothing was written. */
+export class PathHasAnotherRecord extends Error {
+  override readonly name = 'PathHasAnotherRecord';
+}
+
 /**
  * Create or update the metadata record for a file after a write.
  * On first write `createdAt` is set; subsequent writes update `updatedAt` and
  * `sizeBytes`.  `description`, `tags`, and `properties` are only updated when supplied.
  */
-export async function upsertFileMeta(
-  spaceId: string,
-  filePath: string,
-  sizeBytes: number,
-  opts: { description?: string; tags?: string[]; properties?: Record<string, string | number | boolean>; ttlDays?: number | null; sha256?: string } = {},
-): Promise<void> {
+export async function upsertFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite = {}): Promise<void> {
   // Refused before anything is read; the store write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'files');
   const normalised = await fileRowIdFor(spaceId, filePath);
@@ -132,6 +139,7 @@ export async function upsertFileMeta(
   // carrying nothing of the marker or of the file that was deleted (vet-privacy). The create below replaces it.
   const marker = isFeedMarker(stored);
   const existing = marker ? null : stored;
+  if (opts.onlyIfFree && existing && existing.deletedAt === undefined && existing.sha256 !== opts.sha256) throw new PathHasAnotherRecord(normalised);
 
   // The embedding is ENQUEUED after the write, for the same reason as `updateFileMeta` below.
   //

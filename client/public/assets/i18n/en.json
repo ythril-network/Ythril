@@ -1079,6 +1079,7 @@
   "conflicts.refusal.destination_exists": "Something already stands at the destination, so nothing was moved. Remove what stands there and resolve again; a move can also go to another space.",
   "conflicts.refusal.path_blocked": "A file stands where a folder of the destination path is needed; nothing was moved.",
   "conflicts.refusal.file_system_fault": "The server's storage refused the change; nothing was moved. Try again, and tell the operator if it keeps failing.",
+  "conflicts.refusal.write_race_lost": "The file was changed at the same moment, so nothing was moved. Look at the file as it is now and choose again.",
   "conflicts.refusal.space_being_deleted": "This space is being deleted, so it can no longer be changed. Nothing was changed.",
   "conflicts.refusal.space_being_wiped": "This space is being wiped; try again when the wipe has finished.",
   "conflicts.refusal.space_being_renamed": "This space is being renamed; try again when the rename has finished.",

@@ -17,18 +17,20 @@
  */
 import { sha256Hex } from '../util/sha256-hex.js';
 import { stageFileBytes, commitStagedFile, type StagedFile } from './files.js';
-import { upsertFileMeta, getFileMeta } from './file-meta.js';
+import { upsertFileMeta } from './file-meta.js';
 import { bytesShadowed } from './tombstones.js';
 import { peerFileKey, resolveSafePathChecked } from './sandbox.js';
 import { toDocId } from '../util/paths.js';
 import type { AuthorRef } from '../config/types.js';
 import { recordAndDispatchFile, type DispatchResult } from './dispatch.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
+import { recordNaming, recordStillNames } from './unrecorded-bytes.js';
+import { hashStoredFile } from './manifest.js';
+import { lstatIfPresent, stampPlaced, withPathLock, type PlacedStep } from './stored-bytes.js';
 import type { InputFormat } from './converters/pipeline.js';
 import { withRoom } from '../quota/space-room.js';
 import { fileGrowth } from './file-growth.js';
 import { emitWebhookEvent } from '../webhooks/dispatcher.js';
-import { withinWriteBound } from '../db/write-bound.js';
 
 /**
  * Are the bytes a PEER is delivering to the upload door the content a held file tombstone erased (bundle-51, Q-229)? Asked
@@ -91,22 +93,71 @@ let steps: StoreFileSteps = {};
 export function setStoreFileStepsForTest(next: StoreFileSteps | null): void { steps = next ?? {}; }
 
 /**
- * Does the live row at `key` still name the staged bytes, and does the path still resolve where they were staged for? Asked under the path
- * lock, immediately before the rename (`commitStaged`'s `stillValid`): two writers of one path each commit only while the row is THEIRS, so the
- * disk ends with the bytes of the last row write whatever the interleaving, and a delete that landed since leaves nothing to rename over.
+ * The record of a person's file at `key`: the row, the processing queue, the webhook. The one sequence for an upload and for a conflict copy
+ * that somebody keeps ({@link recordOfAKeptCopy}), so that neither can leave a part out. `placeBytes` puts an upload's staged bytes in place
+ * after the row and before the processing queue; without it the bytes lie at `key` already.
+ */
+async function recordAuthoredFile(
+  spaceId: string, key: string, sizeBytes: number, sha256: string, opts: Pick<StoreOpts, 'meta' | 'inputFormat' | 'contentType' | 'actor'> & { onlyIfFree?: boolean },
+  placeBytes?: () => Promise<boolean>,
+): Promise<DispatchResult> {
+  // The row is read BEFORE it is written and handed to the dispatcher, inside the one function both doors go through
+  // (`recordAndDispatchFile`: its docblock says why that read is the part a hand-written sequence drops).
+  const dispatched = await recordAndDispatchFile(spaceId, key, {
+    bytes: sizeBytes, inputFormat: opts.inputFormat ?? 'auto', sha256,
+    ...(opts.contentType ? { contentType: opts.contentType } : {}),
+  }, async () => {
+    await steps.beforeRow?.({ spaceId, path: key, sha256 });
+    await upsertFileMeta(spaceId, key, sizeBytes, { ...(opts.meta ?? {}), sha256, onlyIfFree: opts.onlyIfFree });
+  }, placeBytes);
+  // A write NO ONE made — a call with no actor — emits nothing, on the bus or to a webhook: the rule every record family keeps
+  // (`if (actor) emitWebhookEvent`). A person's upload and a tool call carry one. A write whose bytes a later write superseded still
+  // fires it: its row did land, as one version of the file.
+  if (opts.actor) emitWebhookEvent({ event: 'file.created', spaceId, entry: { path: key, sha256 }, ...opts.actor });
+  return dispatched;
+}
+
+/**
+ * The step of a placing that makes a kept conflict copy a person's file (`placeIfFree`, asked by `review/conflict-acts.ts`): what an upload leaves
+ * behind, done under the placing's locks before the copy's old name goes.
  *
- * A row read that fails answers `true`: this write's own row committed moments earlier, and a refusal here would leave that row over the old
- * bytes. A path that no longer resolves inside the space throws, and nothing is renamed.
+ * Hash and size are read from the file that stands at the name, under the lock, so the record names what is there. The time of the file is
+ * the time of the choice, as an upload's is the time of the upload: a deletion older than the choice does not cover it.
+ *
+ * It never removes bytes itself: a step that failed is the placing's to undo, by the answer of `namedAfter`. An upload writes its record before
+ * its bytes, so the record that is there may be an upload's: it does not name this file, and the upload takes the name. `onlyIfFree` keeps
+ * that record from being written over, whenever it came.
+ */
+export function recordOfAKeptCopy(spaceId: string, key: string, actor: Record<string, unknown>, { onlyIfFree = true } = {}): PlacedStep {
+  let kept: string | undefined;
+  return {
+    run: async (abs) => {
+      await stampPlaced(abs);
+      const { sha256, size } = await hashStoredFile(abs);
+      kept = sha256;
+      await recordAuthoredFile(spaceId, key, size, sha256, { actor, onlyIfFree });
+    },
+    namedAfter: (err) => recordNaming(spaceId, key, err, kept),
+  };
+}
+
+/**
+ * The same record for a conflict copy that somebody keeps where it lies (`keep-both` without a name): no file moves, so it takes the path lock
+ * itself. A record that is there already is of this very name, and it is brought up to date. A copy that is gone leaves no record.
+ */
+export async function recordKeptWhereItLies(spaceId: string, key: string, abs: string, actor: Record<string, unknown>): Promise<void> {
+  await withPathLock(abs, async () => {
+    if (await lstatIfPresent(abs) !== null) await recordOfAKeptCopy(spaceId, key, actor, { onlyIfFree: false }).run(abs);
+  });
+}
+
+/**
+ * Does the live row at `key` still name the staged bytes ({@link recordStillNames}), and does the path still resolve where they were staged
+ * for? Asked under the path lock, immediately before the rename (`commitStaged`'s `stillValid`), so a delete that landed since leaves nothing
+ * to rename over. A path that no longer resolves inside the space throws, and nothing is renamed.
  */
 async function rowStillNames(spaceId: string, givenPath: string, key: string, staged: StagedFile): Promise<boolean> {
-  if (await resolveSafePathChecked(spaceId, givenPath) !== staged.abs) return false;
-  let row;
-  try {
-    row = await withinWriteBound(() => getFileMeta(spaceId, key));
-  } catch {
-    return true;
-  }
-  return row?.sha256 === staged.file.sha256;
+  return await resolveSafePathChecked(spaceId, givenPath) === staged.abs && await recordStillNames(spaceId, key, staged.file.sha256);
 }
 
 /**
@@ -154,20 +205,7 @@ export async function recordStoredFile(
       return { sha256, sizeBytes, ...dispatched };
     }
     filePath = toDocId(filePath);
-    const key = filePath;
-    // The row is read BEFORE it is written and handed to the dispatcher, inside the one function both doors go through
-    // (`recordAndDispatchFile`: its docblock says why that read is the part a hand-written sequence drops).
-    const dispatched = await recordAndDispatchFile(spaceId, key, {
-      bytes: sizeBytes, inputFormat: opts.inputFormat ?? 'auto', sha256,
-      ...(opts.contentType ? { contentType: opts.contentType } : {}),
-    }, async () => {
-      await steps.beforeRow?.({ spaceId, path: key, sha256 });
-      await upsertFileMeta(spaceId, key, sizeBytes, { ...(opts.meta ?? {}), sha256 });
-    }, placeBytesAt(key));
-    // A write NO ONE made — a call with no actor — emits nothing, on the bus or to a webhook: the rule every record family keeps
-    // (`if (actor) emitWebhookEvent`). A person's upload and a tool call carry one. A write whose bytes a later write superseded still
-    // fires it: its row did land, as one version of the file.
-    if (opts.actor) emitWebhookEvent({ event: 'file.created', spaceId, entry: { path: key, sha256 }, ...opts.actor });
+    const dispatched = await recordAuthoredFile(spaceId, filePath, sizeBytes, sha256, opts, placeBytesAt(filePath));
     return { sha256, sizeBytes, ...dispatched };
   } finally {
     // Committed, the staged file is gone and this is a no-op; on every other exit (a lost race, a refused row write, a superseded commit)

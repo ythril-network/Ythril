@@ -1079,6 +1079,7 @@
   "conflicts.refusal.destination_exists": "Am Ziel liegt bereits etwas, daher wurde nichts verschoben. Entfernen Sie, was dort liegt, und lösen Sie den Konflikt erneut; ein Verschieben kann auch in einen anderen Space gehen.",
   "conflicts.refusal.path_blocked": "Wo im Zielpfad ein Ordner nötig ist, liegt eine Datei; es wurde nichts verschoben.",
   "conflicts.refusal.file_system_fault": "Der Speicher des Servers hat die Änderung abgelehnt; es wurde nichts verschoben. Versuchen Sie es erneut und melden Sie es dem Betreiber, wenn es weiter fehlschlägt.",
+  "conflicts.refusal.write_race_lost": "Die Datei wurde im selben Moment geändert, daher wurde nichts verschoben. Sehen Sie sich an, was jetzt in der Datei steht, und wählen Sie erneut.",
   "conflicts.refusal.space_being_deleted": "Dieser Space wird gerade gelöscht und kann nicht mehr geändert werden. Es wurde nichts geändert.",
   "conflicts.refusal.space_being_wiped": "Dieser Space wird gerade geleert; versuchen Sie es nach Abschluss des Leerens erneut.",
   "conflicts.refusal.space_being_renamed": "Dieser Space wird gerade umbenannt; versuchen Sie es nach Abschluss der Umbenennung erneut.",

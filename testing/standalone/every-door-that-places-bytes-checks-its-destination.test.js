@@ -71,6 +71,8 @@ const NOT_PLACING = Object.freeze({
   hashStagedChunks: 'reads staged chunks, writes nothing', discardStagedChunks: 'removes staged chunks', UploadPartsDoNotFit: 'an error class',
   dropIdleUploads: 'removes staged uploads that nobody continues', stagedUploadsRoot: 'names the folder of a space\'s staged uploads, writes nothing',
   deleteStoredIfPresent: 'removes bytes; a delete places nothing', recordStoredFile: 'records the row of bytes already placed by the caller',
+  recordOfAKeptCopy: 'the step a placing runs to record the file it placed; the placing itself is placeIfFree\'s',
+  recordKeptWhereItLies: 'records a copy at the name it has already; no file moves',
   peerBytesShadowed: 'a question about a tombstone, writes nothing',
   ensureSpaceFilesDir: 'creates a space\'s own root, a path the instance names, never a caller\'s',
   removeTree: 'removes a tree; a delete places nothing',
