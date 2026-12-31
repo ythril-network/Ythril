@@ -24,13 +24,12 @@ import assert from 'node:assert/strict';
 import { mongoSkipReason, TEST_MONGO_PORT } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
+import { socketsTo } from '../_shared/process-sockets.mjs';
 
 const skip = await mongoSkipReason();
 
 /** Sockets this process holds to the test Mongo: what keeps a process alive after its tests. */
-function mongoSockets() {
-  return process._getActiveHandles().filter(h => h?.constructor?.name === 'Socket' && h.remotePort === TEST_MONGO_PORT);
-}
+const mongoSockets = () => socketsTo(TEST_MONGO_PORT);
 
 describe('a failed harness setup leaves no connection open', { skip }, () => {
   it('openPushDoor rejects, and afterwards the process holds no socket to the test Mongo', async () => {

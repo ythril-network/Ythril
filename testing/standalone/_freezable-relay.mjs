@@ -34,7 +34,7 @@
  */
 import { MongoClient } from 'mongodb';
 import { startTcpRelay } from './_tcp-relay.mjs';
-import { testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
+import { closeWithinBound, testMongoUri, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
 import { settleWithin, eventually } from './_write-faults.mjs';
 
 /** How long an operation through a frozen relay must stay unsettled for the freeze to count, ms. */
@@ -88,7 +88,7 @@ export async function assertRelayFreezes(relay, { recoveryMs = RECOVERY_MS } = {
     // Thawed BEFORE the client closes: closing ends the client's sessions with a command to the store, which a frozen
     // relay holds for the whole connect timeout (5 s) - a failed guard would otherwise take that long to say so.
     relay.thaw();
-    await client.close(true).catch(() => {});
+    await closeWithinBound(client).catch(() => {});
   }
 }
 

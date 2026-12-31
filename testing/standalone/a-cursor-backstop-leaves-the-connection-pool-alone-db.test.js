@@ -30,7 +30,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoClient } from 'mongodb';
-import { openTestMongo, closeTestMongo, mongoSkipReason } from './_mongo-harness.mjs';
+import { openTestMongo, closeTestMongo, closeWithinBound, mongoSkipReason } from './_mongo-harness.mjs';
 import { startFreezableRelay } from './_freezable-relay.mjs';
 import { withCollectionAsView } from './_write-faults.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
@@ -81,7 +81,7 @@ describe('the client backstop of a stalled housekeeping read leaves the pool alo
       await waitFor(() => cleared > 0, 25_000, 50, undefined, { what: 'the monitor to notice the frozen store and clear the pool' });
     } finally {
       relay.thaw();
-      await client.close(true).catch(() => {});
+      await closeWithinBound(client).catch(() => {});
       await relay.close();
     }
     assert.ok(cleared >= 1, 'no connectionPoolCleared was counted for a store that stopped answering: the listener counts nothing');

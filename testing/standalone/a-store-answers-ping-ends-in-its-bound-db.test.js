@@ -25,7 +25,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { MongoClient } from 'mongodb';
-import { mongoSkipReason } from './_mongo-harness.mjs';
+import { closeWithinBound, mongoSkipReason } from './_mongo-harness.mjs';
 import { startFreezableRelay } from './_freezable-relay.mjs';
 import { holdsWithin, waitFor } from '../_shared/wait-for.mjs';
 import { createStoreAnswers, STORE_PING_MS } from '../../server/dist/db/store-answers.js';
@@ -56,7 +56,7 @@ describe('storeAnswers against a frozen store', { skip }, () => {
 
   after(async () => {
     relay?.thaw();
-    await client?.close(true).catch(() => {});
+    if (client) await closeWithinBound(client).catch(() => {});
     await relay?.close();
   });
 
