@@ -1,5 +1,5 @@
 /**
- * The content of a file is refused only by a deletion that refuses its record too.
+ * Another member's deletion that lets the record of a file in lets its content in too; what was deleted here stays deleted.
  *
  * ## The rule
  *
@@ -8,10 +8,12 @@
  * of the content, so the row alone cannot say which content it stands for; who brings it can.
  *
  * Everything else stays refused: bytes with no record, bytes over a placeholder that arriving bytes made, bytes of a member that neither delivered nor
- * wrote the record, and what was deleted on this instance, whoever sends it again. For that last one the record can stand without its content, and the log
- * names the path once. A deletion made here is about the file it was made for: a new file at the same path has its content.
+ * wrote the record, and what was deleted on this instance, whoever sends it again, an entry that never had its content included. For that last one the
+ * record can stand without its content, and the log names the path once. A deletion made here is about the file it was made for: a file whose record says
+ * that it was made later has its content.
  *
- * A deletion that the file has passed is not sent to members any more, and the record is offered to them again with the content.
+ * A deletion that the file has passed is not sent to members any more, and the record is offered to them again with the content. A file that is uploaded
+ * here, or moved here, at a path that another member had deleted has passed that deletion as well.
  *
  * The sender's half: "that file was deleted" is an answer about content whose record is there. Given before the record arrived it is not kept, and the
  * content is offered again. Kept, it ends after a day or a day and a half.
@@ -28,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { build, peerToken } from './_push-door.mjs';
-import { openPullDoor, PEER, PEER_AUTHOR, LATERAL } from './_pull-door.mjs';
+import { openPullDoor, PEER, PEER_AUTHOR, LATERAL, peerSide } from './_pull-door.mjs';
 import { openByteDoor, USER_TOKEN } from './_byte-door.mjs';
 import { postWhole, postInHalves } from './_byte-door-uploads.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
@@ -44,7 +46,7 @@ const HOUR = 3_600_000;
 const THIRD = { instanceId: 'a-third-instance', instanceLabel: 'Third' };
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-let door, bytes, tombs, memory;
+let door, bytes, tombs, memory, cascade;
 
 const row = (p) => door.coll(S, 'files').findOne({ _id: p, deletedAt: { $exists: false } });
 const deletion = (p, extra) => ({ _id: `held-${p}`, spaceId: S, path: p, deletedAt: HELD_AT, positionAt: HELD_AT, ...extra });
@@ -56,6 +58,13 @@ const deleteEntryHere = (p, extra = {}) =>
 /** The record of the file at version 7, delivered by the fake peer through the push door, which is what proves its deliverer. */
 const deliverRecord = (p, extra = {}) =>
   door.push('/batch-upsert', { filemeta: [build.filemeta(S, p, 7, { author: PEER_AUTHOR, sizeBytes: CONTENT.length, ...extra })] }, { spaceId: S, token: peerToken(PEER) });
+/** A deletion of version 500 that another member sends, by itself unless a case says otherwise. */
+const deliverDeletion = async (p, extra = {}) => {
+  const tombstones = [{ _id: `sent-${p}`, spaceId: S, path: p, deletedAt: HELD_AT, issuer: LATERAL, rowSeq: 500, ...extra }];
+  const answer = await door.push('/file-tombstones', { spaceId: S, tombstones }, { spaceId: S, token: peerToken(LATERAL) });
+  assert.equal(answer.code, 200, JSON.stringify(answer.body));
+  return door.coll(S, 'file_tombstones').findOne({ path: p });
+};
 /** The same record as another member passed it on. */
 const recordFrom = (p, extra) => door.coll(S, 'files').insertOne(build.filemeta(S, p, 7, { author: PEER_AUTHOR, deliveredBy: PEER, sizeBytes: CONTENT.length, ...extra }));
 
@@ -80,12 +89,13 @@ const atEvery = (doors, stored) => Object.fromEntries(Object.keys(doors).map(nam
 /** What stands at the path before the content comes: `version` of the live row, or none. A row that is not there would let a case pass for another reason. */
 const assertStands = async (p, version) => assert.equal((await row(p))?.seq, version, `fixture: the record at ${p} is not the one of this case`);
 
-describe('the content of a file is refused only with its record', { skip }, () => {
+describe('the content of a file whose path has a held deletion', { skip }, () => {
   before(async () => {
     door = await openPullDoor({ suite: 'contentrec', spaces: [S], files: true, lateral: true, type: 'closed', direction: 'both', meta: { [S]: { suppressEmbeddings: true } } });
     bytes = await openByteDoor();
     tombs = await import('../../server/dist/files/tombstones.js');
     memory = await import('../../server/dist/sync/told-tombstoned.js');
+    cascade = { ...await import('../../server/dist/files/delete-cascade.js'), ...await import('../../server/dist/files/move-cascade.js') };
   });
   after(async () => { await door?.close(); });
   beforeEach(async () => {
@@ -102,10 +112,7 @@ describe('the content of a file is refused only with its record', { skip }, () =
     await door.seedPeerRecords(S, 'filemeta', [record]);
     await door.sync();
     assert.equal(door.localFileExists(S, p), true, 'fixture: the content did not arrive ahead of its record');
-    const answer = await door.push('/file-tombstones', { spaceId: S, tombstones: [{ _id: 'later-page', spaceId: S, path: p, deletedAt: HELD_AT, issuer: LATERAL, rowSeq: 500 }] },
-      { spaceId: S, token: peerToken(LATERAL) });
-    assert.equal(answer.code, 200, JSON.stringify(answer.body));
-    assert.equal((await door.coll(S, 'file_tombstones').findOne({ path: p }))?.contentHash, sha(CONTENT), 'fixture: the deletion did not erase the new content');
+    assert.equal((await deliverDeletion(p))?.contentHash, sha(CONTENT), 'fixture: the deletion did not erase the new content');
     door.state.records[S] = { filemeta: [{ ...record, pos: Date.now() * 1000 }] };
     await door.sync();
     assert.deepEqual({ version: (await row(p))?.seq, content: door.localFileExists(S, p) }, { version: 7, content: true });
@@ -120,6 +127,14 @@ describe('the content of a file is refused only with its record', { skip }, () =
     },
     'the entry that was deleted here had a higher version than the new file': {
       version: 7, set: async (p) => { await deleteEntryHere(p, { rowSeq: 500 }); await deliverRecord(p, { createdAt: LATER }); },
+    },
+    'a member sent an old deletion of this instance back, and it had been of another file': {
+      version: 7,
+      set: async (p) => {
+        const held = await deliverDeletion(p, { issuer: door.instanceId });
+        assert.deepEqual([held?.issuer, held?.issuedHere, held?.contentHash], [door.instanceId, undefined, undefined], 'fixture: the deletion that came back is not held, or as one made here');
+        await deliverRecord(p, { createdAt: EARLIER });
+      },
     },
   };
   const REFUSED = {
@@ -140,6 +155,14 @@ describe('the content of a file is refused only with its record', { skip }, () =
     },
     'the entry was deleted on this instance while its content was missing, and the record came again': {
       version: 7, set: async (p) => { await hold(p); await deleteEntryHere(p, { rowSeq: 7 }); await deliverRecord(p, { createdAt: EARLIER }); },
+    },
+    'the entry was deleted on this instance while its content was missing, and only the content comes': {
+      set: async (p) => {
+        await deliverRecord(p);
+        await cascade.deleteFileCascade(S, p);
+        const { issuedHere, rowSeq, contentHash } = await door.coll(S, 'file_tombstones').findOne({ path: p }) ?? {};
+        assert.deepEqual({ issuedHere, rowSeq, contentHash }, { issuedHere: true, rowSeq: 7, contentHash: undefined }, 'fixture: not the deletion of an entry without content');
+      },
     },
     'its author deleted it, which refuses the record as well': { set: async (p) => { await hold(p, { issuer: PEER }); await deliverRecord(p); } },
   };
@@ -249,6 +272,63 @@ describe('the content of a file is refused only with its record', { skip }, () =
       await DOORS['an upload in one body'](p);
       assert.deepEqual(await served(), [p]);
     });
+
+    /** What a member gets that asks this instance for its deletions and its records of files, as a member that takes both from here does. */
+    const given = async () => ({
+      deletions: (await door.pull('/file-tombstones', { spaceId: S })).tombstones.map(t => t.path).sort(),
+      records: (await door.pull('/filemeta', { spaceId: S })).items.map(f => f._id).sort(),
+    });
+
+    it('a member that asks gets the record and not the deletion, when both came from the member above this instance', async () => {
+      const p = 'from-above.txt';
+      await hold(p, { issuer: THIRD.instanceId, storedVia: PEER });
+      await deliverRecord(p, { author: THIRD });
+      assert.deepEqual(await given(), { deletions: [p], records: [p] }, 'fixture: the deletion is not sent before the content came');
+      assert.equal(await DOORS['an upload in one body'](p), true, 'the content was not stored');
+      assert.deepEqual(await given(), { deletions: [], records: [p] });
+    });
+
+    it('a member that asks gets the record and not the deletion, when a new file was uploaded here', async () => {
+      const p = 'uploaded-here.txt';
+      await deliverDeletion(p);
+      const made = await postWhole(bytes, { space: S, path: p, content: CONTENT, token: USER_TOKEN });
+      assert.ok([201, 202].includes(made.code), JSON.stringify(made));
+      const { author, seq } = await row(p);
+      assert.deepEqual([author.instanceId, seq > 500], [door.instanceId, true], 'fixture: not a file of this instance above the deleted version');
+      assert.deepEqual(await given(), { deletions: [], records: [p] });
+    });
+
+    /** What stands today at an instance that was away while its parent took another member's file, with a lower version, at the path. */
+    for (const [which, lateral] of Object.entries({ 'only takes files': false, 'passes files on': true })) {
+      it(`after its time away an instance that ${which} has the new content beside the record with the higher version`, async () => {
+        const p = `while-away-${lateral}.txt`, next = 'what the other member put there';
+        const parentHolds = async (seq, author, content) => {
+          const record = build.filemeta(S, p, seq, { author, sizeBytes: content.length, sha256: sha(content), pos: Date.now() * 1000 });
+          await door.mongo.col(`${peerSide(S)}_files`).replaceOne({ _id: p }, { ...record, deliveredBy: author.instanceId }, { upsert: true });
+          door.state.records[S] = { filemeta: [record] };
+          door.seedPeerFile(S, p, content);
+        };
+        door.configure({ type: 'braintree', myParentInstanceId: PEER, direction: 'pull', lateral });
+        await parentHolds(500, THIRD, CONTENT);
+        await door.sync();
+        await assertStands(p, 500);
+        await door.seedPeerFileTombstones(S, [deletion(p, { issuer: THIRD.instanceId, rowSeq: 500, contentHash: sha(CONTENT) })]);
+        await parentHolds(7, PEER_AUTHOR, next);
+        for (let i = 0; i < 2; i++) await door.sync();
+        const { seq, sha256 } = await row(p) ?? {};
+        assert.deepEqual({ seq, sha256 }, { seq: 500, sha256: sha(next) });
+      });
+    }
+
+    it('a member that asks gets the record and not the deletion, when a file was moved to the path here', async () => {
+      const p = 'moved-here.txt', source = 'before-the-move.txt';
+      await deliverDeletion(p);
+      door.writeLocalFile(S, source, CONTENT);
+      await recordFrom(source, { sha256: sha(CONTENT) });
+      await cascade.moveFileCascade(S, source, p);
+      assert.ok((await row(p))?.seq > 500, 'fixture: the file did not move above the deleted version');
+      assert.deepEqual(await given(), { deletions: [source], records: [p] });
+    });
   });
 
   describe('a member answers the sender that the content was deleted', () => {
@@ -329,8 +409,7 @@ describe('the content of a file is refused only with its record', { skip }, () =
       await assertStands(p, 7);
       assert.equal(door.localFileExists(S, p), true, 'fixture: the member\'s file is not here');
       door.state.records[S] = { filemeta: [] };
-      const { deleteFileCascade } = await import('../../server/dist/files/delete-cascade.js');
-      await deleteFileCascade(S, p);
+      await cascade.deleteFileCascade(S, p);
       assert.ok((await door.coll(S, 'files').findOne({ _id: p }))?.deletedAt, 'fixture: the deletion left no record of the file');
       await door.sync();   // the member is told of the deletion before it makes the file again
       door.seedPeerFile(S, p, content);

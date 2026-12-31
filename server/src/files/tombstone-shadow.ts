@@ -239,11 +239,11 @@ const madeHere = (t: Pick<HeldFileTombstone, 'issuedHere' | 'issuer'>, self: str
 
 /**
  * Does the held deletion `t` refuse the CONTENT of the file whose record stands here, when the member `from` brings it? THE one answer, for a file's own
- * bytes, for its sidecars and for what this instance sends on: the content of a file is refused only by a deletion that refuses its record too.
+ * bytes, for its sidecars and for what this instance sends on: another member's deletion that lets the record in lets its content in too.
  *
  * Another member's deletion does not refuse the version of a file that its proven author delivers, so the record lands beside it. The content passes when
  *  - **a record with a version stands here** (`recordStands`);
- *  - **the deletion was not made here** (`madeHere`): what a person deleted on this instance does not come back from a member;
+ *  - **the deletion was not made here** (`madeHere`): what a person deleted on this instance does not come back from a member, also when its record does;
  *  - **`from` delivered this record, or is its author.** An arriving record carries no hash of the content, so the record alone cannot say which content it
  *    stands for. Who delivered it can, and so can its author, when another member had passed the record on first;
  *  - **the deletion does not refuse the record from `from`** ({@link heldTombstoneRefuses}).
@@ -259,22 +259,48 @@ export function deletionSpeaksAgainstRecordHere(
   return !from || (row.deliveredBy !== from && author !== from) || heldTombstoneRefuses(t, author, from);
 }
 
-/** Was this deletion made here for an entry that had a version and no content? The only one that is asked about bytes without a hash of its own. */
-export const deletesEntryWithoutContent = (t: Pick<HeldFileTombstone, 'issuer' | 'issuedHere' | 'contentHash' | 'rowSeq'>, self: string): boolean =>
-  madeHere(t, self) && !erasedContent(t) && typeof t.rowSeq === 'number';
+/**
+ * Has the file that stands here passed the held deletion `t`, so that no member may be sent it? Yes for a deletion that a member would take the new file
+ * away for, although it is about another one. Asked of the record; whether the bytes are here is the caller's to look up (`withoutReplaced`).
+ *  - **one that names no version, of a file that was CREATED AGAIN here since** ({@link createdAgainSince});
+ *  - **one that lets the content of a member's file pass** ({@link deletionSpeaksAgainstRecordHere}, asked for the member that delivered the record);
+ *  - **one whose version is below the record's, by another author than the deletion's issuer**: a file that was uploaded or moved here to the path lies
+ *    above every deletion held for it. The record replaces at a member what the deletion is about. A newer version by the issuer is no such case: a member
+ *    sees by itself that it is one ({@link isNewerVersionByTheIssuer}). An ARRIVING newer version ends the deletion instead (`supersedeFileTombstones`).
+ */
+export function passedByTheFileHere(
+  t: Pick<HeldFileTombstone, 'issuer' | 'storedVia' | 'issuedHere' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined, self: string,
+): boolean {
+  if (!recordStands(row)) return false;
+  return createdAgainSince(t, row) || !deletionSpeaksAgainstRecordHere(t, row, { from: row.deliveredBy, self })
+    || (typeof t.rowSeq === 'number' && isNewerCopy(row.seq, t.rowSeq) && !isNewerVersionByTheIssuer(t, row));
+}
 
 /**
- * Was the entry that stands here deleted on this instance while its content was missing, and has it come again? Such a deletion names no content, so no
- * comparison of bytes finds it ({@link erasedBy}), and its content would come back although a person deleted the entry.
+ * Was this deletion made here for an entry that had a version and no content? The only one that is asked about bytes without a hash of its own.
  *
- * The deletion is about the file it was made for: a row at or below the version it names, without content, that was not made after it. A new file at the
- * same path has its content, also with a lower version (two members' counters are not one clock), and a deletion that names no version refuses none: what
- * it deleted had no record. Times that cannot be compared count as the deleted file.
+ * By the mark alone, never by the issuer: every deletion of this instance that names a version carries the mark. One without it that names this instance came
+ * back from a member, which has no hash to send, so it says nothing about whether the file had content.
+ */
+export const deletesEntryWithoutContent = (t: Pick<HeldFileTombstone, 'issuedHere' | 'contentHash' | 'rowSeq'>): boolean =>
+  isIssuedHere(t) && !erasedContent(t) && typeof t.rowSeq === 'number';
+
+/**
+ * Is content that arrives now that of an entry a person deleted here while its content was missing? Such a deletion names no content, so no comparison of
+ * bytes finds it ({@link erasedBy}), and the content would come back: as a file without a record, or beside the record when that comes again.
+ *
+ * The deletion is about the file it was made for. That is what comes when no live record stands here, because the deletion took the record away, and when one
+ * stands at or below the version the deletion names, without content, that was not made after it. A file that was made after the deletion has its content once
+ * its record is here, also with a lower version (two members' counters are not one clock). An older file that a member moved to the path keeps the time it was
+ * made, and has its content from its next version on. A deletion that names no version refuses none: what it deleted had no record. Times that cannot be
+ * compared count as the deleted file.
  */
 export function deletedHereWithoutContent(
-  t: Pick<HeldFileTombstone, 'issuer' | 'issuedHere' | 'contentHash' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined, self: string,
+  t: Pick<HeldFileTombstone, 'issuedHere' | 'contentHash' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined,
 ): boolean {
-  return deletesEntryWithoutContent(t, self) && recordStands(row) && typeof row.sha256 !== 'string' && !isNewerCopy(row.seq, t.rowSeq) && !createdAfter(t, row);
+  if (!deletesEntryWithoutContent(t)) return false;
+  if (row === undefined || row.deletedAt !== undefined) return true;
+  return recordStands(row) && typeof row.sha256 !== 'string' && !isNewerCopy(row.seq, t.rowSeq) && !createdAfter(t, row);
 }
 
 /** A peer's deletion that was noted before its file was removed, and is not published yet, as {@link notedDeletionEnded} reads it. */

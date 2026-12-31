@@ -8,8 +8,11 @@
  * on this instance, by its mark or by its issuer; the member that brings the content delivered the record or wrote it; and the deletion does not refuse
  * the record from that member (`heldTombstoneRefuses`). Anything missing is a refusal.
  *
- * A deletion made here of an entry that had no content names none (`deletedHereWithoutContent`). It refuses the content of that entry when it comes again,
- * and of no other file: not of one that was made after it, not of a later version, and not where it names no version at all.
+ * A deletion made here of an entry that had no content names none (`deletedHereWithoutContent`). It refuses the content of that entry, whether its record
+ * comes again or not, and of no other file: not of one whose record says that it was made after the deletion, not of a later version, and not where the
+ * deletion names no version at all.
+ *
+ * Which deletions are not sent to members is a question of its own (`passedByTheFileHere`): the ones a member would take the new file away for.
  *
  * ## What it prevents
  *
@@ -28,7 +31,8 @@ const DELETED = '2026-09-01T00:00:00.000Z', EARLIER = '2026-08-01T00:00:00.000Z'
 let loaded;
 before(async () => { loaded = await loadDistModule('../../server/dist/files/tombstone-shadow.js', import.meta.url); });
 const speaks = (t, row, from) => needModule(loaded, ['deletionSpeaksAgainstRecordHere'], 'the question for the content of a file').deletionSpeaksAgainstRecordHere(t, row, { from, self: HERE });
-const ownEntry = (t, row) => needModule(loaded, ['deletedHereWithoutContent'], 'the entry that was deleted here without its content').deletedHereWithoutContent(t, row, HERE);
+const ownEntry = (t, row) => needModule(loaded, ['deletedHereWithoutContent'], 'the entry that was deleted here without its content').deletedHereWithoutContent(t, row);
+const passed = (t, row) => needModule(loaded, ['passedByTheFileHere'], 'the deletions that a file here is past').passedByTheFileHere(t, row, HERE);
 
 /** Another member's deletion, and the live record that the member P wrote and delivered: the pair whose content passes. */
 const deletion = { issuer: Q, rowSeq: 500, contentHash: HASH, deletedAt: DELETED };
@@ -55,7 +59,8 @@ describe('does a held deletion refuse the content of the record that stands here
     ['another member passed the record on, its author brings the content', deletion, { ...record, deliveredBy: Q }, false],
     ['the member brings the content of a record that another one wrote and delivered', deletion, { ...record, author: { instanceId: Q }, deliveredBy: Q }, true],
     ['the deletion came from the member as this instance\'s parent, and so did the record', { ...deletion, issuer: T, storedVia: P }, { ...record, author: { instanceId: T } }, false],
-    ['the deletion came from another parent', { ...deletion, issuer: T, storedVia: Q }, { ...record, author: { instanceId: T } }, true],
+    ['the deletion came from the member as this instance\'s parent, and another one wrote and delivered the record', { ...deletion, issuer: T, storedVia: P }, { ...record, author: { instanceId: Q }, deliveredBy: Q }, true],
+    ['the deletion came from another parent',{ ...deletion, issuer: T, storedVia: Q }, { ...record, author: { instanceId: T } }, true],
     ['a deletion that names no version', { ...deletion, rowSeq: undefined }, record, false],
   ];
   for (const [what, t, row, refused] of CHANGED) {
@@ -73,15 +78,39 @@ describe('the entry that was deleted here while its content was missing', () => 
   const CASES = [
     ['the entry comes again', own, record, true],
     ['an earlier version of it comes', { ...own, rowSeq: 9 }, record, true],
-    ['the deletion carries no mark, only this instance as its issuer', { ...own, issuedHere: undefined }, record, true],
+    ['no record stands: the deletion took it away', own, undefined, true],
+    ['only the record that a soft delete flagged is left', own, { ...record, deletedAt: DELETED }, true],
+    ['a member sent the deletion back: it names this instance and carries no mark', { ...own, rowSeq: 500, issuedHere: undefined }, record, false],
+    ['a member sent it back, and no record stands', { ...own, issuedHere: undefined }, undefined, false],
+    ['a row that arriving bytes made stands there', own, { ...record, seq: 0, sha256: HASH }, false],
     ['a later version of it comes', own, { ...record, seq: 8 }, false],
     ['the file was made after the deletion, with a lower version', { ...own, rowSeq: 500 }, { ...record, createdAt: LATER }, false],
     ['the deletion names no version: what was deleted had no record', { ...own, rowSeq: undefined }, record, false],
     ['the record has its content already', own, { ...record, sha256: HASH }, false],
     ['the deletion names the content: the other question answers', { ...own, contentHash: HASH }, record, false],
     ['another member deleted it', { ...own, issuer: Q, issuedHere: undefined }, record, false],
-    ['no record stands', own, undefined, false],
+    ['the deletion names no version, and no record stands', { ...own, rowSeq: undefined }, undefined, false],
     ['the time of the record cannot be read: it counts as the deleted one', own, { ...record, createdAt: 'yesterday' }, true],
   ];
   for (const [what, t, row, refused] of CASES) it(`${refused ? 'refused' : 'not refused'}: ${what}`, () => assert.equal(ownEntry(t, row), refused));
+});
+
+describe('is the file that stands here past a deletion, so that no member is sent it', () => {
+  const madeHere = { seq: 501, author: { instanceId: HERE }, createdAt: EARLIER };
+  const own = { ...deletion, issuer: HERE, issuedHere: true };
+  const CASES = [
+    ['a member\'s file whose content the deletion lets pass', deletion, record, true],
+    ['a file uploaded here at the path that another member had deleted', deletion, madeHere, true],
+    ['a member\'s file that was moved to the path here', deletion, { ...madeHere, author: { instanceId: P }, deliveredBy: '' }, true],
+    ['a member\'s file that was moved here to a path that had been deleted here', own, { ...madeHere, author: { instanceId: P }, deliveredBy: '' }, true],
+    ['a file of this instance at the version the deletion names', deletion, { ...madeHere, seq: 500 }, false],
+    ['a file made here again after its own deletion: a member sees by itself that it is newer', own, madeHere, false],
+    ['the deletion names no version, and another member wrote the file here', { ...deletion, rowSeq: undefined, issuer: P }, { ...madeHere, createdAt: LATER }, false],
+    ['the deletion names no version, and its issuer made the file after it', { ...own, rowSeq: undefined }, { ...madeHere, createdAt: LATER }, true],
+    ['a deletion made here, beside the record a member sent again', own, record, false],
+    ['no record', deletion, undefined, false],
+    ['a record that a soft delete flagged', deletion, { ...madeHere, deletedAt: DELETED }, false],
+    ['a row that arriving bytes made', deletion, { ...record, seq: 0 }, false],
+  ];
+  for (const [what, t, row, isPast] of CASES) it(`${isPast ? 'not sent' : 'sent'}: ${what}`, () => assert.equal(passed(t, row), isPast));
 });
