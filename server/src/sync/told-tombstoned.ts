@@ -65,7 +65,7 @@ export interface UploadAnswerMemory {
   /** Did `peerId` give that answer to exactly this offer of `path`? One given to another offer is forgotten here. */
   ask(peerId: string, spaceId: string, path: string, offer: string): Answered;
   /** Forget what `peerId` answered about `path`. */
-  drop(peerId: string, spaceId: string, path: string): void;
+  forget(peerId: string, spaceId: string, path: string): void;
   /** Forget everything remembered. For tests. */
   clear(): void;
 }
@@ -105,7 +105,7 @@ export function uploadAnswerMemory(countsFor: (key: string) => number = () => In
       if (answer.offer !== offer) { answers.delete(key); return 'no'; }
       return clock() - answer.at < countsFor(key) ? 'yes' : 'was';
     },
-    drop: (peerId, spaceId, path) => { answers.delete(keyOf(peerId, spaceId, path)); },
+    forget: (peerId, spaceId, path) => { answers.delete(keyOf(peerId, spaceId, path)); },
     clear: () => { answers.clear(); },
   };
 }
@@ -128,7 +128,7 @@ export function toldTombstoned(peerId: string, spaceId: string, path: string, of
 }
 
 /** Forget what `peerId` told about `path`, for a file that is asked about again. */
-export function dropToldTombstoned(peerId: string, spaceId: string, path: string): void { told.drop(peerId, spaceId, path); }
+export function dropToldTombstoned(peerId: string, spaceId: string, path: string): void { told.forget(peerId, spaceId, path); }
 
 /** Forget everything told. For tests. */
 export function forgetToldTombstoned(): void { told.clear(); }
