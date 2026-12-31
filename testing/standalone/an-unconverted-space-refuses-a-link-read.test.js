@@ -14,12 +14,11 @@
  *
  * ## The reason it cannot just be left to sort itself out
  *
- * No start converts a space from 7.0 on: a start names the one that still holds links in the arrays and **deliberately goes on**,
- * because one such space must not stop an instance. That is exactly why this
- * is needed — the space survives the boot, and without a refusal it goes on to answer *"no links"* to
- * every traversal, every backlink scan and every delete guard. Each of them reads an empty result as a
- * fact about the data. Nothing logs, nothing disagrees, and the delete guard is the dangerous one: it
- * stops refusing deletes it should refuse.
+ * No start converts a space from 7.0 on, and a start ends over an unconverted one that still holds links in the
+ * arrays. A row that a hand adds to the settings file is the way such a space comes into a running server.
+ * Without a refusal it answers *"no links"* to every traversal, every backlink scan and every delete guard. Each
+ * of them reads an empty result as a fact about the data. Nothing logs, nothing disagrees, and the delete guard
+ * is the dangerous one: it stops refusing deletes it should refuse.
  *
  * ## An explicit `false` is refused as firmly as an absent flag
  *
@@ -60,6 +59,8 @@ describe('an unconverted space is refused, and the refusal is usable', () => {
       assert.ok(refusal, `${what}: a space with no converted links must not read as a space with no links`);
       assert.match(refusal, /legacy-space/, 'the refusal must name the space, or it cannot be acted on');
       assert.match(refusal, /links:convert/, 'the refusal must name the command that fixes it');
+      // A start of 6.5 loses links while something else is left to settle, so only the last line of a start may send anybody there.
+      assert.match(refusal, /only when that line names it/, 'the refusal sends its reader to 6.5 before a start has said that this is the step');
     });
   }
 
@@ -86,8 +87,8 @@ describe('the assertion THROWS rather than returning the reason', () => {
     const at = src.indexOf('export function assertLinkRecords');
     assert.ok(at > 0, 'assertLinkRecords is gone — re-anchor this case rather than deleting it');
     const body = src.slice(at, src.indexOf('\n}', at));
-    assert.match(body, /throw new Error\(/,
-      'assertLinkRecords no longer throws, so every reader gets an empty result where it should get an error');
+    assert.match(body, /throw new SpaceLinksNotReadable\(/,
+      'assertLinkRecords no longer throws the refusal that every door answers with 409: a reader gets an empty result, or an internal error');
     assert.match(body, /linkConversionRefusal\(/,
       'assertLinkRecords must ask the same function this file exercises, not a second copy of the rule');
   });

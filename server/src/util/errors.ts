@@ -1,6 +1,7 @@
 /** Typed error classes for structured error handling across the codebase. */
 import { peerText, NAME_QUOTED } from '@ythril-network/schema/internal';
 import { StoreTimeout } from '../db/write-timeout.js';
+import { SPACE_NOT_ASKED_CODE } from '../config/types-space-acts.js';
 
 /**
  * What a door says when a record, a path or a space the caller NAMED is not there: `Fact 'abc' not found`, `File 'a.txt' not found in space
@@ -98,6 +99,16 @@ export class ValidationError extends Error {
  */
 export class RequestRefusal extends RangeError {
   override name = 'RequestRefusal';
+}
+
+/**
+ * The links of a space were not read, because it is not marked as converted: an answer could leave out links from before 5.0 (`assertLinkRecords`). In a
+ * running server that is a space which was added to the settings file by hand and which no reload has found free of such links. So every door answers it as
+ * it answers a write of that space (`spaceActAnswer`).
+ */
+export class SpaceLinksNotReadable extends Error {
+  override readonly name = 'SpaceLinksNotReadable';
+  readonly code = SPACE_NOT_ASKED_CODE;
 }
 
 /** The code a door puts on the 503 for {@link PositionClockUnusable}. A constant, never a literal at a site. */

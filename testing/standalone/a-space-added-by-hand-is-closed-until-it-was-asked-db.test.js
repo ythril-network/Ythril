@@ -60,17 +60,27 @@ function namedAsHoldingOldLinks(id, { answer, errors }) {
 }
 
 /**
- * The doors that write a space, by the caller, each with the status of its refusal. Under strict linkage a deletion reads first what points at the
- * record, so the refused link read answers it (400); without strict linkage it reaches the write, which is refused as every other write.
+ * The doors that write a space or read its links, by the caller, each with the status of its refusal. Under strict linkage a deletion reads first what
+ * points at the record, and without it the deletion reaches the write: a client gets the same status and code either way.
  */
 const doors = (id, strictLinkage) => ({
   'save_fact': [() => s.door.mcp('save_fact', { space: id, fact: 'late', type: 'note' }), 409],
-  'delete_fact': [() => s.door.mcp('delete_fact', { space: id, id: FACT }), strictLinkage ? 400 : 409],
+  'delete_fact': [() => s.door.mcp('delete_fact', { space: id, id: FACT }), 409],
+  'graph_traverse': [() => s.door.mcp('graph_traverse', { space: id, startId: ENTITY }), 409],
   'graph_merge': [() => s.door.mcp('graph_merge', { space: id, survivorId: OTHER_ENTITY, absorbedId: ENTITY }), 409],
   'write_file': [() => s.door.mcp('write_file', { space: id, path: 'late.md', content: 'late' }), 409],
   'the REST door of facts': [() => s.door.rest('POST', `/api/brain/spaces/${id}/facts`, { fact: 'late', type: 'note' }), 409],
+  'the REST door that deletes a fact': [() => s.door.rest('DELETE', `/api/brain/spaces/${id}/facts/${FACT}`), 409],
+  'the REST door that deletes an entity': [() => s.door.rest('DELETE', `/api/brain/spaces/${id}/entities/${ENTITY}`), 409],
+  'the REST door of a walk': [() => s.door.rest('POST', `/api/brain/spaces/${id}/traverse`, { startId: ENTITY }), 409],
   'a push of an administrator': [() => s.door.push('/facts', build.fact(id, 'pushed-1', 50), { spaceId: id, token: ADMIN_TOKEN }), 409],
   'a push of a peer': [() => s.door.push('/facts', build.fact(id, 'pushed-2', 51), { spaceId: id, token: PEER_TOKEN }), 423],
+  // Without strict linkage nothing stands in the way of a deletion, so its preview reads no link.
+  ...(strictLinkage ? {
+    'delete_entity_preview': [() => s.door.mcp('delete_entity_preview', { space: id, id: ENTITY }), 409],
+    'the REST door of a deletion\'s preview': [() => s.door.rest('GET', `/api/brain/spaces/${id}/entities/${ENTITY}/cascade-preview`), 409],
+    'the REST door of a deletion with what points at it': [() => s.door.rest('DELETE', `/api/brain/spaces/${id}/entities/${ENTITY}?cascadeToken=any`), 409],
+  } : {}),
 });
 
 describe('a space added to the settings file by hand', { skip }, () => {
@@ -96,12 +106,12 @@ describe('a space added to the settings file by hand', { skip }, () => {
       for (const [door, [write, status]] of Object.entries(doors(id, id === 'marked'))) {
         const answer = await write();
         const said = `${answer.text ?? ''} ${JSON.stringify(answer.body)}`;
-        const forThisReason = status === 409 ? answer.body?.code === NOT_ASKED : status !== 400 || said.includes('no converted link records');
+        // A member's sender keeps what it holds at `space_held`; every other caller reads the reason and the space, and no door says that a later try is useless.
+        const forThisReason = status === 423 ? answer.body?.code === 'space_held'
+          : answer.body?.code === NOT_ASKED && answer.body.retryable !== false && said.includes(`'${id}'`);
         if ((answer.status ?? answer.code) !== status || !forThisReason) wrong.push(`${door}: ${answer.status ?? answer.code}, not ${status}: ${said}`);
       }
       assert.deepEqual(wrong, [], `a door of '${id}' answers otherwise`);
-      const read = await s.door.mcp('graph_traverse', { space: id, startId: ENTITY });
-      assert.equal(read.isError, true, `'${id}' answers a link read as if it had no links: ${read.text}`);
       assert.deepEqual(await s.held(id), before[id], `a record or a collection of '${id}' was changed`);
       assert.equal(heard.audited[id], 409, `the audit log says of '${id}': ${JSON.stringify(heard.audited)}`);
     }
