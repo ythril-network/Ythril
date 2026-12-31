@@ -232,6 +232,29 @@ describe('the pull keeps what nothing names, and says what it refuses', { skip }
       assert.equal(await counted('repaired_missing_row'), repaired, 'a deleted file is counted as completed');
     });
 
+    it('that a person deletes stay deleted although the member still offers them, and another version of the member arrives', async () => {
+      const file = ['deleted-for-good.html', 'a file without a record that a person deletes'];
+      const LATER = 'what the member wrote afterwards';
+      await recordsLost([file]);
+      hold(file);
+      door.state.record = NO_ANSWER['an error'];
+      await door.sync();
+      assert.equal(await rowOf(file[0]), null, 'fixture: the file has its record');
+      assert.ok(onDisk(file[0]), 'fixture: the file is not there');
+      await deletePath(S, file[0]);
+      assert.equal(onDisk(file[0]), false, 'fixture: the file was not deleted');
+      door.state.record = null;
+      for (const cycle of [1, 2]) {
+        await door.sync();
+        assert.equal(onDisk(file[0]), false, `cycle ${cycle}: the deleted file is back`);
+        assert.equal(await rowOf(file[0]), null, `cycle ${cycle}: a record names the deleted file`);
+      }
+      assert.deepEqual(downloaded(), [], 'the deleted content was fetched');
+      door.seedPeerFile(S, file[0], LATER);
+      await door.sync();
+      assert.equal(onDisk(file[0]) && readLocal(file[0]), LATER, 'the deletion keeps away a version that it did not erase');
+    });
+
     it('whose record is not taken, because an earlier file of that name was deleted here, are recorded as arrived from the member', async () => {
       const [P, content] = ['name-used-before.html', 'a new file under the name of one that was deleted here'];
       const { instanceId, instanceLabel } = door.config();
