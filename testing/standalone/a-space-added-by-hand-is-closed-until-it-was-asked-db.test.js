@@ -18,6 +18,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
@@ -53,7 +54,7 @@ function namedAsHoldingOldLinks(id, { answer, errors }) {
   assert.ok(answer.body.error.includes(id), `the answer does not name '${id}': ${answer.body.error}`);
   assert.match(answer.body.error, /before 5\.0/, `the answer gives no reason: ${answer.body.error}`);
   assert.match(answer.body.error, /start this version again/, `the answer names no step: ${answer.body.error}`);
-  for (const text of [...errors, answer.body.error]) assert.ok(!text.includes('6.5'), `a sentence sends the space to a start that clears its links: ${text}`);
+  for (const text of [...errors, answer.body.error]) assert.ok(!/(?<![\d.])6\.5(?!\d)/.test(text),`a sentence sends the space to a start that clears its links: ${text}`);
   // That start can also find every old list converted by then and serve the space, so no sentence says that it ends.
   for (const text of [line, answer.body.error]) assert.match(text, /if it ends, its last line says what to do/, text);
 }
@@ -159,6 +160,15 @@ describe('a space added to the settings file by hand', { skip }, () => {
       assert.deepEqual(spooled(), [], `${size} body was spooled`);
       assert.deepEqual(entriesOf(s.loader), [], 'an act was registered');
     }
+    // The answer waits for no byte of the body: only the headers are sent.
+    const unsent = http.request(`${s.door.baseUrl}/api/admin/spaces/no-import/import`, { method: 'POST',
+      headers: { Authorization: `Bearer ${s.door.adminKey}`, 'Content-Type': 'application/json', 'Content-Length': 1000 } });
+    let status;
+    unsent.on('response', res => { res.resume(); status = res.statusCode; });
+    unsent.on('error', () => {});
+    unsent.flushHeaders();
+    try { await waitFor(() => status !== undefined, 30_000, 20, undefined, { what: 'the answer to an import whose body was not sent' }); } finally { unsent.destroy(); }
+    assert.equal(status, 409);
     assert.deepEqual(await s.held('no-import'), before);
     await s.dropLists('no-import');
     assert.equal((await s.reload()).status, 200);

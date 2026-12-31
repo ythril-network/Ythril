@@ -17,6 +17,7 @@ import path from 'path';
 import { getDb } from '../db/mongo.js';
 import { getConfig, saveConfig, getDataRoot, mutateConfig, reloadConfig } from '../config/loader.js';
 import { closedUnderNewId } from '../config/edit-by-another-hand.js';
+import { whileARenameMoves } from './owed-inits.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { rereadPositionClocks } from '../util/position-clock.js';
 import type { Config, SpaceConfig } from '../config/types.js';
@@ -639,7 +640,7 @@ async function renameOnce(ctx: SpaceActBodyContext): Promise<SpaceActBodyOutcome
     if (refusal) return { refusal };
   }
   try {
-    return { renamed: await renameSpaceInner(oldId, newId, ctx.fileTree, entry.id) };
+    return { renamed: await whileARenameMoves(oldId, newId, () => renameSpaceInner(oldId, newId, ctx.fileTree, entry.id)) };
   } catch (err) {
     // A rename refused and moved fully back is over: its act ends as a refusal (the entry leaves, nothing is retried behind the caller's back, the space
     // takes writes again) and the caller's door answers `refusal` as it answered the failure. One that left something moved is thrown as it is: its act
@@ -695,6 +696,10 @@ export async function renameSpaceAct(oldId: string, body: unknown): Promise<Rena
     return { status: 500, error: msg };
   }
 }
+
+/** A resume's step on the files tree, with the bound an act's has: the acts wait for the resumes, so a stuck mount would hold every one of them for good. */
+export const resumedFileTree = (spaceId: string) => <T>(fn: () => Promise<T>): Promise<T> =>
+  withinFsBound(fn, spaceActKnob('SPACE_ACT_FS_MS'), `the file tree of '${spaceId}', in a resume`);
 
 async function renameSpaceInner(
   oldId: string, newId: string, fileTree: <T>(fn: () => Promise<T>) => Promise<T>, entryId: string,

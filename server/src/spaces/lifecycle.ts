@@ -17,7 +17,7 @@ import type { Config, SpaceConfig, FactDoc } from '../config/types.js';
 import type { ParsedSpaceMeta } from './body-schemas.js';
 import { VECTOR_INDEXED_COLLECTIONS, dropCollectionSearchIndexes } from './vector-index.js';
 import { spaceActKnob } from './space-act-contract.js';
-import { withinFsBound, withinTimeBound } from '../util/time-bound.js';
+import { withinTimeBound } from '../util/time-bound.js';
 import { isNamespaceExists } from '../db/namespace-answers.js';
 import { startInBackground } from '../util/background-work.js';
 import { armSearchIndexPresence, reconcileSpaceSearchIndexes, forgetSpaceSearchIndexWaiters } from './search-index-presence.js';
@@ -27,7 +27,7 @@ import {
   runSpaceAct, registerOwnSpaceAct, releaseSpaceActWaiter, defineSpaceActBody, spaceActRunning, spaceOfAct, SpaceActsClosedError, canonicalWipeTypes,
   type SpaceActRequest, type SpaceRoundSettled, type SpaceActBodyContext, type SpaceActBodyOutcome,
 } from './space-act-runner.js';
-import { moveSpaceData, applySpaceRenameToConfig } from './rename.js';
+import { moveSpaceData, applySpaceRenameToConfig, resumedFileTree } from './rename.js';
 import { withIdClaimedForCreate, spaceIdConfiguredOrRetired } from './space-id-claim.js';
 import { clearSpaceOp, dropUnworkableSpaceOp, isWorkableSpaceOp, keepMovedRename, markSpaceOp, ownSpaceOp, refuseWhileRenameHeld, refuseWipeWhileRenameStands, renameBeginsToMove, renameMayNotCommit, renameNames, renameTakesAway, nextSpaceOp, spaceOpUnderWay } from './space-op-marker.js';
 import { endOrHoldRename, type ResumeResult } from './held-rename.js';
@@ -66,7 +66,7 @@ import { CREATOR_GRANT_OPERATION } from '../audit/middleware.js';
 import { raiseFileFeedFloorToHead, dropFileFeedFloor } from '../files/file-feed-floor.js';
 import { convertedKeyOf } from '../brain/converted-values.js';
 import { announceSpaceMetaStored } from './meta-stored-listeners.js';
-import { askSpacesNotAsked, auditAddedSpaces, failureOfAddedSpaces, initsDue, initsLanded, initsLeftOut, initsOfEndedRenamesDue, leaveOutWhatARenameTakes, markSpacesOwedInit, spacesOwedInit, type KeptClosed, type OwedInitPass } from './owed-inits.js';
+import { askSpacesNotAsked, auditAddedSpaces, failureOfAddedSpaces, initsDue, initsLanded, initsLeftOut, initsOfEndedRenamesDue, leaveOutWhatARenameTakes, markSpacesOwedInit, spacesOwedInit, whileARenameMoves, type KeptClosed, type OwedInitPass } from './owed-inits.js';
 import { closedNoLonger, closedUnderNewId, closeUntilAsked, spaceNotAskedYet } from '../config/edit-by-another-hand.js';
 
 /**
@@ -1155,10 +1155,6 @@ async function resumeEverySpaceOp(): Promise<ResumeResult> {
   }
 }
 
-/** A resume's step on the files tree, with the bound an act's has: the acts wait for the resumes, so a stuck mount would hold every one of them for good. */
-const resumedFileTree = (spaceId: string) => <T>(fn: () => Promise<T>): Promise<T> =>
-  withinFsBound(fn, spaceActKnob('SPACE_ACT_FS_MS'), `the file tree of '${spaceId}', in a resume`);
-
 async function resumePendingSpaceOp(): Promise<ResumeResult> {
   const cfg = getConfig();
   const op = nextSpaceOp(cfg);
@@ -1203,33 +1199,36 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
       mutateConfig(fresh => { begins = renameBeginsToMove(fresh, { type: 'rename', spaceId: fromId, newId: toId }); });
       if (!begins) return await resumePendingSpaceOp();
       const keepMarker = (fresh: Config): void => { keepMovedRename(fresh, { ...op, newId: toId }); };
-      const errors = await moveSpaceData(fromId, toId, resumedFileTree(fromId)).catch((err: unknown) => { mutateConfig(keepMarker); throw err; });
-      if (errors.length > 0) {
-        mutateConfig(keepMarker);
-        log.error(`Could not complete pending rename ${peerText(target)}; marker kept for the next space op or restart. Errors: ${peerList(errors, '; ')}`);
-        return { completed: false, reason: errors.join('; ') };
-      }
-      // While the marker still says it: an init walk that runs now looks for it only when it is through, and would count the old id as done.
-      leaveOutWhatARenameTakes();
-      // Re-resolve inside the write. The space was looked up before `moveSpaceData`, which renames
-      // every collection and takes seconds; a config reload in that window replaces cfg.spaces and
-      // leaves it orphaned, so committing it would move the data, clear the marker, and keep the OLD
-      // id — the same silent half-rename this recovery path exists to repair. This one runs ON the
-      // reload path, so a reload is not just possible here, it is nearby by construction.
-      let taken = false;
-      mutateConfig(fresh => {
-        // And again in the commit: the move took seconds, and the config was read from the file again.
-        if (renameMayNotCommit(fresh, { type: 'rename', spaceId: fromId, newId: toId })) { taken = true; return; }
-        const live = fresh.spaces.find(sp => sp.id === fromId);
-        if (live) applySpaceRenameToConfig(fresh, live, fromId, toId);
-        clearSpaceOp(fresh, op);
+      return await whileARenameMoves(fromId, toId, async () => {
+        const errors = await moveSpaceData(fromId, toId, resumedFileTree(fromId)).catch((err: unknown) => { mutateConfig(keepMarker); throw err; });
+        if (errors.length > 0) {
+          mutateConfig(keepMarker);
+          log.error(`Could not complete pending rename ${peerText(target)}; marker kept for the next space op or restart. Errors: ${peerList(errors, '; ')}`);
+          return { completed: false, reason: errors.join('; ') };
+        }
+        // While the marker still says it: an init walk that runs now looks for it only when it is through, and would count the old id as done.
+        leaveOutWhatARenameTakes();
+        // Re-resolve inside the write. The space was looked up before `moveSpaceData`, which renames
+        // every collection and takes seconds; a config reload in that window replaces cfg.spaces and
+        // leaves it orphaned, so committing it would move the data, clear the marker, and keep the OLD
+        // id — the same silent half-rename this recovery path exists to repair. This one runs ON the
+        // reload path, so a reload is not just possible here, it is nearby by construction.
+        let taken = false, committed = false;
+        mutateConfig(fresh => {
+          // And again in the commit: the move took seconds, and the config was read from the file again.
+          if (renameMayNotCommit(fresh, { type: 'rename', spaceId: fromId, newId: toId })) { taken = true; return; }
+          const live = fresh.spaces.find(sp => sp.id === fromId);
+          if (live) { applySpaceRenameToConfig(fresh, live, fromId, toId); committed = true; }
+          clearSpaceOp(fresh, op);
+        });
+        if (taken) return await endOrHoldRename({ ...op, newId: toId }, true);
+        // Only for a commit of this write, as an act's: a row of the new id that another hand wrote is closed because nobody asked it.
+        if (committed) closedUnderNewId(fromId, toId);
+        // The id the space now carries owes the sweep what the old one did (a pass that ran under the old id writes nothing under the new).
+        announceSpaceMetaStored(toId);
+        log.info(`Completed interrupted rename ${peerText(target)}`);
+        return { completed: true };
       });
-      if (taken) return await endOrHoldRename({ ...op, newId: toId }, true);
-      closedUnderNewId(fromId, toId);
-      // The id the space now carries owes the sweep what the old one did (a pass that ran under the old id writes nothing under the new).
-      announceSpaceMetaStored(toId);
-      log.info(`Completed interrupted rename ${peerText(target)}`);
-      return { completed: true };
     } else {
       const errors = await dropSpaceData(op.spaceId, resumedFileTree(op.spaceId));
       if (errors.length > 0) {

@@ -82,8 +82,9 @@ export interface KeptClosed { spaceId: string; renamedTo?: string; cause?: unkno
  * Each is owed an init from here, because a write of the server can have taken it in before the reload looked, which then does not find it as added;
  * `notOwedAnInit` names those that the reload initialises by itself.
  *
- * A deletion that stands is finished whatever its space holds, so that one is not asked. A rename that stands brings together what lies under its two ids,
- * so a space it names is asked under both ({@link holdsUnder}). A store that does not answer is asked once and not once per space.
+ * A deletion that stands is finished whatever its space holds, so that one is not asked. A rename that stands, or whose data moves in this process, brings
+ * together what lies under its two ids, so a space it names is asked under both ({@link holdsUnder}). A store that does not answer is asked once and not
+ * once per space.
  */
 export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promise<KeptClosed[]> {
   const kept: KeptClosed[] = [];
@@ -107,7 +108,8 @@ export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promi
         rename = now;
         holds = await holdsUnder(id, rename);
       }
-      if (!holds) { openAsked(id); continue; }
+      // Closed no longer under this id: opened, or renamed away while it was asked. A further rename can bring it back, closed, so it is met again.
+      if (!holds) { openAsked(id); seen.delete(id); continue; }
     } catch (err) {
       if (isStoreSide(err)) storeDown = err;
       stays.cause = err;
@@ -124,12 +126,26 @@ const nextNotAsked = (seen: ReadonlySet<string>): string | undefined => spacesNo
 /** The two ids of a rename. */
 interface Renaming { spaceId: string; newId: string }
 
-/** The rename that stands and names `id`, as the old id or as the new one. */
+/** The renames whose data moves in this process right now, whatever `config.json` says: another hand can take the marker and the act out of the file. */
+const moving = new Set<Renaming>();
+
+/**
+ * Run the move of a rename, to its commit or its end without one. Meanwhile the question takes `spaceId` and `newId` as under a rename. `move` closes
+ * the new id itself ({@link closedUnderNewId}) before it ends, so no look falls between the two.
+ */
+export async function whileARenameMoves<T>(spaceId: string, newId: string, move: () => Promise<T>): Promise<T> {
+  const rename = { spaceId, newId };
+  moving.add(rename);
+  try { return await move(); } finally { moving.delete(rename); }
+}
+
+/** The rename that stands, or whose data moves, and names `id`, as the old id or as the new one. */
 function renameNaming(id: string): Renaming | undefined {
+  const names = (spaceId: string, newId: string): boolean => spaceId === id || newId === id;
   for (const op of standingSpaceOps(getConfig()).filter(isWorkableSpaceOp)) {
-    if (op.type === 'rename' && op.newId && (op.spaceId === id || op.newId === id)) return { spaceId: op.spaceId, newId: op.newId };
+    if (op.type === 'rename' && op.newId && names(op.spaceId, op.newId)) return { spaceId: op.spaceId, newId: op.newId };
   }
-  return undefined;
+  return [...moving].find(r => names(r.spaceId, r.newId));
 }
 
 /**

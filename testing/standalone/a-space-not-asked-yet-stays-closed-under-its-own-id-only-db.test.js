@@ -74,6 +74,67 @@ async function madeAnew(id) {
   await s.served(id, 'made anew');
 }
 
+/** One question, as a reload puts it; answers the ids that stay closed. */
+const ask = async () => (await (await import('../../server/dist/spaces/owed-inits.js')).askSpacesNotAsked([])).map(k => k.spaceId);
+/** A resume of the rename of `from` to `to`, as a start or the next space operation runs it. */
+async function resume(from, to) {
+  const { resumeStandingSpaceOps } = await import('../../server/dist/spaces/lifecycle.js');
+  s.loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: from, newId: to, startedAt: AT }; });
+  return resumeStandingSpaceOps();
+}
+/**
+ * `during` runs while the move of `collection` by what `begin` starts stands: before it has moved (`asked`) or after (`moved`). Answers what `begin`
+ * answers once the move went on.
+ */
+async function whileAMoveStands(collection, { once }, begin, during) {
+  const proto = Object.getPrototypeOf(s.db.collection('x'));
+  const real = proto.rename;
+  const gate = deferred();
+  let parked = false;
+  proto.rename = async function held(...args) {
+    if (parked || this.collectionName !== collection) return real.apply(this, args);
+    parked = true;
+    const moved = once === 'moved' ? await real.apply(this, args) : undefined;
+    gate.arrive(); await gate.promise;
+    return moved ?? real.apply(this, args);
+  };
+  let moving;
+  try {
+    moving = begin();
+    await Promise.race([gate.reached, moving.then(() => assert.fail(`'${collection}' was never moved`))]);
+    await during();
+  } finally { gate.release(); proto.rename = real; }
+  return moving;
+}
+/** `work` while the database moves no collection whose name begins with `prefix`. */
+async function withNoMoveOf(prefix, work) {
+  const proto = Object.getPrototypeOf(s.db.collection('x'));
+  const real = proto.rename;
+  proto.rename = function refused(...args) {
+    return this.collectionName.startsWith(prefix) ? Promise.reject(new MongoNetworkError('lost')) : real.apply(this, args);
+  };
+  try { return await work(); } finally { proto.rename = real; }
+}
+/** A served space that holds a link in an old list, which only a question meets. */
+async function servedWithOldList(id) {
+  await s.edit(file => { file.spaces.push(byHand(id)); });
+  await reloadsWhole();
+  await s.plantOldList(id);
+}
+/** Another hand puts the row of `to` in the place of the row of `from` and takes the marker out. */
+const handWritesOver = (from, to) => s.edit(file => {
+  file.spaces = file.spaces.map(x => (x.id === from ? byHand(to, { completeLinkage: true }) : x));
+  delete file.pendingSpaceOp;
+});
+/** No rename is remembered for `id`: asked again it opens, although an old list lies under `other`, the second id of that rename. */
+async function forgotten(id, other, when) {
+  await s.plantOldList(other);
+  (await import('../../server/dist/config/edit-by-another-hand.js')).closeUntilAsked(id);
+  const kept = await ask();
+  assert.ok(!kept.includes(id), `'${id}' ${when}: the rename is still remembered, the question reads '${other}' as well`);
+  for (const name of [`${other}_facts`, `${other}_entities`]) await s.db.collection(name).drop();
+}
+
 describe('the place of a space that was not asked yet', { skip }, () => {
   before(async () => { s = await openEditedServer({ name: 'notasked' }); });
   after(async () => { await s?.close(); });
@@ -275,6 +336,112 @@ describe('the place of a space that was not asked yet', { skip }, () => {
     s.closed('mute-one', 'after a question that failed');
     s.closed('mute-two', 'after a question that was not made');
     await reloadsWhole();
+  });
+
+  /**
+   * A rename whose data moves in this process counts like one whose marker stands. Another hand takes the marker, and the entry of the act, out of the
+   * file while one collection has moved and the list lies under the id that nobody named any more.
+   */
+  it('is not opened under either id while a rename of it moves its data, although another hand took the rename out of the file', async () => {
+    await addClosed('mid');
+    const renamed = await whileAMoveStands('mid_facts', { once: 'moved' }, () => rename('mid', 'mid-to'), async () => {
+      await s.edit(file => { delete file.pendingSpaceOp; delete file.pendingSpaceActs; });
+      s.loader.reloadConfig();
+      const kept = await ask();
+      assert.ok(kept.includes('mid'), `the question opened a space under a rename that moves: ${kept}`);
+      keptFromServing('mid');
+    });
+    assert.equal(renamed.status, 200, renamed.text);
+    s.closed('mid-to', 'after its rename');
+    await s.dropLists('mid-to');
+    await reloadsWhole();
+    await s.served('mid-to', 'after its lists were gone');
+  });
+
+  it('is not opened while a resumed rename moves its data, although another hand wrote the new id over the old one', async () => {
+    await servedWithOldList('res');
+    await whileAMoveStands('res_facts', { once: 'asked' }, () => resume('res', 'res-to'), async () => {
+      await handWritesOver('res', 'res-to');
+      s.loader.reloadConfig();
+      const kept = await ask();
+      assert.ok(kept.includes('res-to'), `the question opened a space under a rename that moves: ${kept}`);
+      keptFromServing('res-to');
+    });
+    await reloadsSettled();
+    await s.dropLists('res-to');
+    await reloadsWhole();
+    await s.served('res-to', 'after its lists were gone');
+  });
+
+  it('stays closed under an id that another hand wrote while a resumed rename moved the data, which that resume did not commit', async () => {
+    await servedWithOldList('over');
+    await whileAMoveStands('over_facts', { once: 'asked' }, () => resume('over', 'over-to'), () => handWritesOver('over', 'over-to'));
+    s.closed('over-to', 'after the resume of a rename that a hand had finished');
+    await reloadsSettled();
+    s.closed('over-to', 'after the reload that the edit was owed, its old list still there');
+    await s.dropLists('over-to');
+    await reloadsWhole();
+    await s.served('over-to', 'after its lists were gone');
+  });
+
+  it('is forgotten as renaming once the rename is over, however it ended', async () => {
+    await s.edit(file => { file.spaces.push(byHand('done'), byHand('back'), byHand('threw'), byHand('held')); });
+    await reloadsWhole();
+
+    assert.equal((await rename('done', 'done-to')).status, 200);
+    await forgotten('done-to', 'done', 'after a commit');
+
+    const fault = failTheCommitOf('back-to');
+    try { assert.notEqual((await rename('back', 'back-to')).status, 200); } finally { fault.lift(); }
+    await forgotten('back', 'back-to', 'after a rename that was moved back');
+
+    const refused = await withNoMoveOf('threw_', () => rename('threw', 'threw-to'));
+    assert.equal(refused.status, 503, refused.text);
+    await forgotten('threw', 'threw-to', 'after a thrown error');
+
+    // A resume that throws keeps its marker for the next attempt, which names both ids by itself; another hand then takes the marker out.
+    const kept = await withNoMoveOf('held_', () => resume('held', 'held-to'));
+    assert.equal(kept.completed, false);
+    s.loader.mutateConfig(cfg => { delete cfg.pendingSpaceOp; });
+    await forgotten('held', 'held-to', 'after a resume that threw');
+  });
+
+  it('is asked again in the same walk when it got its old id back meanwhile', { timeout: 60_000 }, async () => {
+    await s.edit(file => { file.spaces.push(byHand('swing-a')); });
+    const turns = [['swing-a_memories', 'swing-a', 'swing-b'], ['swing-b_memories', 'swing-b', 'swing-a']];
+    const proto = Object.getPrototypeOf(s.db.collection('x'));
+    const real = proto.findOne;
+    let turn = 0; let renaming = false;
+    // The next turn waits for this one: the rename reads the new id itself.
+    proto.findOne = async function held(...args) {
+      if (!renaming && this.collectionName === turns[turn]?.[0]) {
+        renaming = true;
+        const renamed = await rename(turns[turn][1], turns[turn][2]);
+        assert.equal(renamed.status, 200, renamed.text);
+        renaming = false; turn++;
+      }
+      return real.apply(this, args);
+    };
+    let answer;
+    try { answer = await s.reload(); } finally { proto.findOne = real; }
+    assert.equal(turn, 2, 'the space was not renamed there and back while it was asked');
+    assert.equal(answer.status, 200, answer.text);
+    await s.served('swing-a', 'after the reload that asked it, which holds nothing old');
+  });
+
+  /** A list that moves on between two reads of the question is met by the order old, new, old only. */
+  it('is not opened when a list moves to the new id while it is asked under an unfinished rename', async () => {
+    await s.plantOldList('on-a');
+    await s.edit(file => {
+      file.spaces.push(byHand('on-a', { completeLinkage: true }));
+      file.pendingSpaceOp = { type: 'rename', spaceId: 'on-a', newId: 'on-b', startedAt: AT };
+    });
+    const answer = await atTheFirstReadOf('on-a_memories', () => s.db.collection('on-a_facts').rename('on-b_facts'), () => s.reload());
+    assert.equal(answer.status, 500, `the reload applied although the list lies under the new id: ${answer.text}`);
+    keptFromServing('on-a');
+    await s.dropLists('on-a', 'on-b_facts');
+    await reloadsWhole();
+    await s.served('on-b', 'after its rename was finished');
   });
 
   it('is taken by the built-in space that a reload lists again, which is served at once when it holds nothing old', async () => {

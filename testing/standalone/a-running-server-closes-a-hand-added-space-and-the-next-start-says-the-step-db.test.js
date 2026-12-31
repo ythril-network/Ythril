@@ -64,7 +64,8 @@ describe('a space with old links added to the settings file of a running server'
       assert.equal(running.child.exitCode, null, 'the running server ended over an edit of its settings file');
     } finally { await running.stop(); }
     assert.match(said, /start this version again/, `the line names no step: ${said}`);
-    assert.ok(!said.includes('6.5'), `the line names a start that would clear the links: ${said}`);
+    // The version alone: a log line begins with its time, and 07:21:46.517 holds "6.5" too.
+    assert.doesNotMatch(said, /(?<![\d.])6\.5(?!\d)/, `the line names a start that would clear the links: ${said}`);
     assert.deepEqual(await records(), before, 'the running server changed records of the space');
     assert.ok(rowOf(OLD), 'the row is not in the settings file any more');
 
