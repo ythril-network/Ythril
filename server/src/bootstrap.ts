@@ -104,7 +104,8 @@ export async function startConfiguredInstanceServices(): Promise<void> {
     // Complete any space rename/delete interrupted by a crash BEFORE initAllSpaces()
     // — otherwise init could recreate empty collections under the pre-rename id. The start has
     // tried it already, before it asked its spaces for old link lists (`index.ts`): this takes up
-    // again what could not be finished there, and pays the inits that a finished rename left out.
+    // again what could not be finished there. A rename that is finished leaves no init out here:
+    // no space is owed one before initAllSpaces() below, which takes every space of the settings file.
     await reconcilePendingSpaceOp();
     await initAllSpaces();
 

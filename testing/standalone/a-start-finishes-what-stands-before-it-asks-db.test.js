@@ -12,10 +12,13 @@
  * | what stands | what the start does |
  * | --- | --- |
  * | the built-in space is not in the settings file and holds a list | writes its row, without the mark, and ends with the step on 6.5 |
- * | the same, and the settings file cannot be written | ends, says to make the file writable, and names no start of 6.5 as a step |
+ * | the same, and the settings file cannot be written | ends, says to repair that, and names no start of 6.5 as a step |
  * | an interrupted rename or deletion | finishes it first; a renamed space is then asked under its new id, a deleted one is no space any more |
- * | a rename that is held, or that cannot be finished, with a list under one of its two ids | clears nothing, and ends with the two ids and the reason |
- * | the same without a list | starts; beside a space with a list it is named, and the step on 6.5 is held back until it is settled |
+ * | the built-in space holds a list, and the settings file reserves its id | ends, says what to take out of the file, and nowhere to purge the space |
+ * | a rename that is held, or that cannot be finished, with a list under one of its two ids | clears nothing, and ends with the two ids and the reason; no line of the log gives a step by hand |
+ * | the same, and the cause outside is repaired | the next start finishes it, every list still there, and says the step on 6.5 |
+ * | the same without a list | starts; beside a space with a list it is named, and the step on 6.5 is held back until it is finished or ended |
+ * | a deletion that cannot be finished, of a space without a list | starts |
  * | a registered deletion of a space with a list | ends as for any other space |
  * | data of 4.x, started for the first time | ends, and says that no link was converted or removed: its facts have today's collection name by then |
  *
@@ -98,13 +101,33 @@ function endedOver(run, ...ids) {
   for (const id of ids) assert.ok(last.includes(`'${id}'`), `the last line does not name '${id}': ${last}`);
   return last;
 }
-/** The line sends to the settling of a rename, and neither to 6.5 nor to a backup. */
-function saysToSettleTheRename(last) {
-  assert.match(last, /rename/);
-  assert.match(last, /06-spaces-api\.md/, `the line does not say where the way out is: ${last}`);
-  assert.match(last, /start this version again/);
-  assert.doesNotMatch(last, /6\.5/, `6.5 would go on with the rename or drop it: ${last}`);
+/** The whole sentence for a space that 6.5 would take for converted: true for each cause, with the cause, one step, and the reason to keep off 6.5. */
+function saysWhyTheRowIsNotWritten(last, cause) {
+  const sentence = /Links in lists from before 5\.0 in a space that 6\.5 would take for converted, because its row could not be written into the settings file: 'general' \((.*)\)\. Repair what the reason names and start this version again\. Do not start this data on 6\.5 before that: it would clear the lists\./.exec(last);
+  assert.ok(sentence, `the line does not hold the sentence: ${last}`);
+  assert.match(sentence[1], cause, `the line does not say what keeps the row out of the file: ${last}`);
+  assert.doesNotMatch(last, START_ON_6_5, `the start on 6.5 clears these lists: ${last}`);
+}
+/** The words that an admin has to end a rename by hand, and the exception for a start that says to leave the entry. */
+const END_IT = /removed the entry of this rename from "pendingSpaceOp"/;
+const UNLESS_THE_LINE_SAYS_SO = /while the last line of a start says to leave the entry, leave it\)/;
+
+/** The line says to repair what the rename met and to start this version again, and gives no other step: neither one by hand, nor 6.5, nor a backup. */
+function saysToRepairAndLeaveTheEntry(last) {
+  assert.match(last, /A rename or a deletion could not be finished, and links from before 5\.0 can depend on it: rename of '/);
+  assert.match(last, /Repair what the reason names and start this version again\. Until then leave "pendingSpaceOp" in config\.json as it is, and do not start this data on 6\.5\./);
+  assert.match(last, /06-spaces-api\.md, "A rename or a deletion that could not be finished"/, `the line does not say where more stands: ${last}`);
+  assert.doesNotMatch(last, START_ON_6_5, `6.5 would go on with the rename or drop it: ${last}`);
+  assert.doesNotMatch(last, END_IT, `the start after that would ask one id alone, and clear the only copy of a link: ${last}`);
   assert.doesNotMatch(last, /backup/, `a restore does not end a rename: ${last}`);
+}
+/** No line of the whole start gives a step by hand that can lose a link, and the one that says how to end a rename says when not to. */
+function saysNoStepByHand(run) {
+  const lines = run.said().split('\n');
+  const ending = lines.filter(l => /pendingSpaceOp/.test(l) && /remove/.test(l));
+  assert.ok(ending.length > 0, 'fixture: the line on the held rename is not in the log');
+  for (const line of ending) assert.match(line, UNLESS_THE_LINE_SAYS_SO, `the line says to remove the entry, against the last one: ${line}`);
+  for (const line of lines) assert.doesNotMatch(line, /renameCollection|\$merge|\bdrop\(|[Mm]erge that collection|purge/, 'a step by hand while a list can depend on the rename');
 }
 
 describe('a start finishes what stands before it asks (the real entry process)', { skip }, () => {
@@ -141,14 +164,32 @@ describe('a start finishes what stands before it asks (the real entry process)',
     try {
       await started(async (run) => {
         const last = endedOver(run, 'general');
-        assert.match(last, /settings file/);
-        assert.match(last, /writable/);
-        assert.match(last, /start this version again/);
-        assert.doesNotMatch(last, START_ON_6_5, `the start on 6.5 clears these lists: ${last}`);
+        saysWhyTheRowIsNotWritten(last, /config\.json\.tmp/);
         assert.deepEqual(await held('general'), data);
         assert.equal(fs.readFileSync(CONFIG, 'utf8'), file, 'fixture: the settings file was written');
       });
     } finally { fs.rmSync(`${CONFIG}.tmp`, { recursive: true }); }
+  });
+
+  it('the same with a settings file that reserves the id for another kind of entry: what to take out of the file, and nowhere to purge the space', T, async () => {
+    await facts('general');
+    await entity('general');
+    settings({ general: false, retiredSpaceIds: ['general'] });
+    const [data, file] = [await held('general'), fs.readFileSync(CONFIG, 'utf8')];
+    await started(async (run) => {
+      const last = endedOver(run, 'general');
+      saysWhyTheRowIsNotWritten(last, /its id stands in "retiredSpaceIds" of config\.json, which reserves it: take it out there/);
+      assert.doesNotMatch(last, /writable/, `the file can be written, and the line blames it: ${last}`);
+      assert.doesNotMatch(run.said(), /purge/, 'a purge of the id deletes the records whose links are asked for');
+      assert.deepEqual(await held('general'), data);
+      assert.equal(fs.readFileSync(CONFIG, 'utf8'), file);
+    });
+    // The step works.
+    settings({ general: false });
+    await started(async (run) => {
+      assert.match(endedOver(run, 'general'), START_ON_6_5);
+      assert.deepEqual(await held('general'), data);
+    });
   });
 
   it('an interrupted rename of a marked and of an unmarked space with lists: both are finished, and stop the start under their new ids', T, async () => {
@@ -179,7 +220,8 @@ describe('a start finishes what stands before it asks (the real entry process)',
     settings({ spaces: [space('held-old', MARKED), space('held-new', MARKED)], pendingSpaceOp });
     const [data, rows] = [await held('held-old', 'held-new'), saved().spaces];
     await started(async (run) => {
-      saysToSettleTheRename(endedOver(run, 'held-old', 'held-new'));
+      saysToRepairAndLeaveTheEntry(endedOver(run, 'held-old', 'held-new'));
+      saysNoStepByHand(run);
       assert.match(run.lastLine(), /given to another space/, 'the line does not say why the rename could not be finished');
       assert.deepEqual(await held('held-old', 'held-new'), data, 'the only copy of a link was cleared');
       assert.deepEqual([saved().spaces, saved().pendingSpaceOp], [rows, pendingSpaceOp]);
@@ -207,7 +249,7 @@ describe('a start finishes what stands before it asks (the real entry process)',
     });
   });
 
-  it('a held rename without lists beside a space with one: the rename is named, and the start on 6.5 is not', T, async () => {
+  it('a held rename without lists beside a space with one: the rename is named with a way out that works, and the start on 6.5 is not', { timeout: 4 * START_MS }, async () => {
     await facts('held-new', { list: [] });
     await entity('held-old');
     await facts('has-a-list');
@@ -216,10 +258,64 @@ describe('a start finishes what stands before it asks (the real entry process)',
     const data = await held('has-a-list', 'held-old', 'held-new');
     await started(async (run) => {
       const last = endedOver(run, 'has-a-list', 'held-old', 'held-new');
-      saysToSettleTheRename(last);
+      assert.match(last, /A rename could not be finished: 'held-old' to 'held-new' \(/);
+      assert.match(last, /Neither id holds a link from before 5\.0\. It has to be finished or ended before the next step/);
+      assert.match(last, END_IT, `the rename cannot be finished, and the line does not say how it is ended: ${last}`);
+      assert.doesNotMatch(last, /leave "pendingSpaceOp" in config\.json as it is/, 'the line forbids the only step it names');
+      assert.doesNotMatch(last, START_ON_6_5, `6.5 would go on with the rename or drop it: ${last}`);
       assert.match(last, /it then says the step for these/, `the operator of the space with the list is left without a step: ${last}`);
       assert.deepEqual(await held('has-a-list', 'held-old', 'held-new'), data);
       assert.deepEqual([savedRow('has-a-list'), saved().pendingSpaceOp], [space('has-a-list'), pendingSpaceOp]);
+    });
+    // Without the space with the list the same instance starts, and with it the step that the line names leads to the next one.
+    settings({ spaces: [space('held-old', MARKED), space('held-new', MARKED)], pendingSpaceOp });
+    await started(async (run) => { assert.ok(run.listened(), `an instance without a list was not served:\n${run.said().slice(-1500)}`); });
+    settings({ spaces: [space('held-old', MARKED), space('held-new', MARKED), space('has-a-list')] });
+    await started(async (run) => { assert.match(endedOver(run, 'has-a-list'), START_ON_6_5); });
+  });
+
+  it('a deletion that fails each time, of a marked space without a list: the server starts', T, async () => {
+    await facts('stays-marked', { list: [] });
+    settings({ spaces: [space('stays-marked', MARKED)], pendingSpaceOp: { type: 'delete', spaceId: 'stays-marked', startedAt: AT } });
+    // The folder of the chunked uploads is a file, which fails for every user.
+    const chunks = path.join(process.env['DATA_ROOT'], '.chunks');
+    fs.rmSync(chunks, { recursive: true, force: true });
+    fs.mkdirSync(process.env['DATA_ROOT'], { recursive: true });
+    fs.writeFileSync(chunks, '');
+    try {
+      await started(async (run) => {
+        assert.match(run.said(), /Could not complete pending delete/, 'fixture: the deletion was finished');
+        assert.ok(run.listened(), `an instance without a list was not served:\n${run.said().slice(-1500)}`);
+        assert.equal(saved().pendingSpaceOp?.spaceId, 'stays-marked');
+      });
+    } finally { fs.rmSync(chunks, { recursive: true, force: true }); }
+  });
+
+  it('a rename whose folder cannot be moved, with a list: after the repair the next start finishes it, every list still there, and says the step on 6.5', T, async () => {
+    const [from, to] = ['blocked-old', 'blocked-new'];
+    await facts(from);
+    await entity(from);
+    const pendingSpaceOp = rename(from, to);
+    settings({ spaces: [space(from, MARKED)], pendingSpaceOp });
+    const files = path.join(process.env['DATA_ROOT'], 'files');
+    fs.mkdirSync(path.join(files, from), { recursive: true });
+    fs.writeFileSync(path.join(files, from, 'a.txt'), 'a file of the space');
+    // What stands under the new name is a file, so the folder cannot be moved there.
+    fs.writeFileSync(path.join(files, to), '');
+    await started(async (run) => {
+      const last = endedOver(run, from, to);
+      saysToRepairAndLeaveTheEntry(last);
+      assert.match(last, /Could not move files directory/, `the line does not say what to repair: ${last}`);
+      assert.deepEqual([await listIn(`${to}_facts`, from), saved().pendingSpaceOp?.newId], [[ENTITY], to]);
+    });
+    fs.rmSync(path.join(files, to));
+    await started(async (run) => {
+      const last = endedOver(run, to);
+      assert.match(last, START_ON_6_5);
+      assert.ok(!last.includes(`'${from}'`), `the space is named by an id it no longer has: ${last}`);
+      assert.deepEqual([saved().pendingSpaceOp, savedRow(from)], [undefined, undefined], 'the rename was not finished after its cause was repaired');
+      assert.deepEqual([await listIn(`${to}_facts`, from), await db.collection(`${to}_entities`).countDocuments({ _id: ENTITY })], [[ENTITY], 1], 'a list or what it names is gone');
+      assert.equal(fs.readFileSync(path.join(files, to, 'a.txt'), 'utf8'), 'a file of the space');
     });
   });
 
@@ -231,7 +327,7 @@ describe('a start finishes what stands before it asks (the real entry process)',
     const data = await held('stuck-old', 'stuck-new');
     await started(async (run) => {
       const last = endedOver(run, 'stuck-old', 'stuck-new');
-      saysToSettleTheRename(last);
+      saysToRepairAndLeaveTheEntry(last);
       assert.match(last, /Could not rename collection stuck-old_entities/, `the line does not say why the rename could not be finished: ${last}`);
       assert.deepEqual(await held('stuck-old', 'stuck-new'), data);
       assert.deepEqual([savedRow('stuck-old'), saved().pendingSpaceOp], [space('stuck-old', MARKED), rename('stuck-old', 'stuck-new')]);

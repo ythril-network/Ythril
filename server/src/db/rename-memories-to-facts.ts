@@ -74,7 +74,8 @@ export async function renameMemoriesToFacts(): Promise<RenameOutcome> {
       out.conflicts.push(from);
       log.warn(`Rename skipped: both ${from} (${oldCount} documents) and ${to} exist. `
         + 'A previous migration did not finish, or one was created by hand. Merge them and remove '
-        + `${from} — this instance is serving ${to} and cannot see the other. ${MERGE_STEPS_AT}`);
+        + `${from}, unless the last line of this start names a rename or a deletion that is not finished, which comes first. `
+        + `This instance is serving ${to} and cannot see the other. ${MERGE_STEPS_AT}`);
       continue;
     }
 

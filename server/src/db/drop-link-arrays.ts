@@ -48,11 +48,14 @@
  * `general` is asked also when the settings file does not list it, because the start adds it right afterwards and marks it as converted, on 6.5
  * as here. When it holds such a list, its row is written now, without the mark: then it is an ordinary space to convert, there and here.
  *
- * ## A rename that is not finished
+ * ## A rename or a deletion that is not finished
  *
- * The start has tried to finish it before this walk. One that stands all the same is asked under both its ids, whether they are listed or marked, and
- * nothing is cleared or marked under them one by one: a link of the one can lie under the other, where no question about a single space finds it.
- * When no rename that names a listed space holds an old list, the space gets the mark it lacks; its lists are cleared by the start after the rename.
+ * The start has tried to finish them before this walk. Every entry that stands all the same is answered (`unfinished`), one that waits behind another
+ * included, with why it stands and whether a list can depend on it; no later step is said before they are over (`db/old-link-lists.ts`).
+ *
+ * A rename is asked under both its ids, whether they are listed or marked, and nothing is cleared or marked under them one by one: a link of the one can
+ * lie under the other, where no question about a single space finds it. When no rename that names a listed space holds an old list, the space gets the
+ * mark it lacks; its lists are cleared by the start after the rename. A deletion is asked by the step of its space, as any space.
  *
  * ## A marked space
  *
@@ -78,12 +81,13 @@ import { getConfig } from '../config/loader.js';
 import type { Config, PendingSpaceOp } from '../config/types.js';
 import { holdsUnsettledListedLinks, listsAnUnmergedFact } from '../brain/listed-links.js';
 import type { ResumeResult } from '../spaces/held-rename.js';
+import { isRetiredSpaceId } from '../spaces/retired-space-id.js';
 import { isWorkableSpaceOp, nextSpaceOp, standingSpaceOps, whyARenameIsHeld } from '../spaces/space-op-marker.js';
 import { updateSpace } from '../spaces/spaces.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
-import { ARRAYS_BY_SUFFIX, formerFactsWithLinks, holdsOldList, servedRecordsHoldLinks, type SpacesNotToServe } from './old-link-lists.js';
+import { ARRAYS_BY_SUFFIX, formerFactsWithLinks, holdsOldList, servedRecordsHoldLinks, type SpacesNotToServe, type UnfinishedOperation } from './old-link-lists.js';
 import { MERGE_STEPS_AT, NEW_SUFFIX, OLD_SUFFIX } from './rename-memories-to-facts.js';
 import { outsideWriteBound } from './write-bound.js';
 
@@ -91,6 +95,9 @@ export { ARRAYS_BY_SUFFIX };
 
 /** The step a failed clear is counted and said under. */
 const LINK_ARRAY_DROP_STEP = declareStep('Link array drop');
+
+/** Why the start cannot write the row of `general` into a settings file that reserves its id, and what lets it. */
+const ID_IS_RESERVED = 'its id stands in "retiredSpaceIds" of config.json, which reserves it: take it out there';
 
 export interface LinkArrayDropOutcome extends SpacesNotToServe {
   /** Records cleared, per collection. Absent means the collection had none left. */
@@ -127,7 +134,7 @@ function whatAStartAsks(cfg: { spaces: Config['spaces']; pendingSpaceOp?: Pendin
 }
 
 /** Why `op` still stands, as a clause: it is held, or the start's resume (`resumed`) stopped at it or at an operation before it. */
-function whyItStands(cfg: Config, op: StandingRename, resumed: ResumeResult | undefined): string {
+function whyItStands(cfg: Config, op: PendingSpaceOp, resumed: ResumeResult | undefined): string {
   if (op.newIdTaken) return `it was interrupted after part of its data had moved, and ${whyARenameIsHeld(op)}`;
   const at = nextSpaceOp(cfg);
   if (!resumed || resumed.completed || !at) return 'it was interrupted';
@@ -145,7 +152,7 @@ function whyItStands(cfg: Config, op: StandingRename, resumed: ResumeResult | un
  */
 export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayDropOutcome> {
   const out: LinkArrayDropOutcome = {
-    cleared: {}, unconverted: [], markStays: [], mergeFirst: [], notAsked: [], movingWithLists: [], movingNotAsked: [], moving: [], markedNotAsked: [], failed: [],
+    cleared: {}, unfinished: [], unconverted: [], markStays: [], mergeFirst: [], notAsked: [], markedNotAsked: [], failed: [],
   };
   const db = getDb();
   const cfg = getConfig();
@@ -154,7 +161,8 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
   // Read before the walk, which changes the marks and can end before it came to every space.
   const alone = steps.filter(s => !s.rename && renamesOf(s.id).length === 0).map(s => ({ id: s.id, marked: s.completeLinkage === true }));
   const answered = new Set<string>();
-  const clean = new Set<StandingRename>();
+  /** The renames that were asked under both ids, by the answer. */
+  const [clean, holding] = [new Set<StandingRename>(), new Set<StandingRename>()];
 
   /*
    * Each space is a walk step and each of its collections a unit (`eachUnit`): a collection that cannot be cleared is
@@ -165,8 +173,7 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
     if (space.rename) {
       const { spaceId, newId } = space.rename;
       const holds = await outsideWriteBound(() => holdsOldList(spaceId)) || await outsideWriteBound(() => holdsOldList(newId));
-      if (!holds) clean.add(space.rename);
-      (holds ? out.movingWithLists : out.moving).push({ spaceId, newId, reason: whyItStands(cfg, space.rename, resumed) });
+      (holds ? holding : clean).add(space.rename);
       return;
     }
     // Asked with its renames, which come first in the walk.
@@ -182,7 +189,10 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
       if (mergeFirst || holds) {
         // Named before the file is written, as below. Called here because the lifecycle module reaches this one.
         (holds ? out.unconverted : out.mergeFirst).push(space.id);
-        if (!cfg.spaces.some(s => s.id === space.id)) (await import('../spaces/lifecycle.js')).listGeneralSpace();
+        if (cfg.spaces.some(s => s.id === space.id)) return;
+        // The refusal of a reserved id says to purge what it still holds: here that is the links.
+        if (isRetiredSpaceId(space.id, cfg)) throw new Error(ID_IS_RESERVED);
+        (await import('../spaces/lifecycle.js')).listGeneralSpace();
         return;
       }
       // Null for `general` when it is not listed: the start that adds it marks it.
@@ -224,9 +234,24 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
   out.markStays = [...out.unconverted, ...out.mergeFirst].flatMap(spaceId => { const reason = whyFailed(spaceId); return reason === undefined ? [] : [{ spaceId, reason }]; });
   out.notAsked = alone.filter(s => !s.marked && !answered.has(s.id)).map(s => whyNotAsked(s.id));
   out.markedNotAsked = alone.filter(s => s.marked && !answered.has(s.id)).map(s => whyNotAsked(s.id));
-  const said = [...out.movingWithLists, ...out.moving];
-  out.movingNotAsked = renames.filter(op => !said.some(r => r.spaceId === op.spaceId && r.newId === op.newId))
-    .map(op => ({ ...whyNotAsked(op.spaceId), newId: op.newId }));
+  const unfinished = (op: PendingSpaceOp): UnfinishedOperation => {
+    const why = whyItStands(cfg, op, resumed);
+    if (!isWorkableSpaceOp(op)) return { kind: 'neither', ids: [], reason: why, mayHoldLists: true };
+    const andNotAsked = (whyNot: string): string => `${why}; and it is not known whether links from before 5.0 are left under it: ${whyNot}`;
+    const rename = renames.find(r => r === op);
+    if (rename) {
+      const asked = clean.has(rename) || holding.has(rename);
+      return { kind: 'rename', ids: [rename.spaceId, rename.newId], reason: asked ? why : andNotAsked(whyNotAsked(rename.spaceId).reason), mayHoldLists: !clean.has(rename) };
+    }
+    const { spaceId } = op;
+    const deleted = (mayHoldLists: boolean, reason = why): UnfinishedOperation => ({ kind: 'deletion', ids: [spaceId], reason, mayHoldLists });
+    // Asked with the renames that name its space, else by the step of its space, which one that the file does not list has not.
+    const moves = renamesOf(spaceId);
+    if (moves.length > 0) return deleted(moves.some(r => !clean.has(r)));
+    if (answered.has(spaceId)) return deleted([...out.unconverted, ...out.mergeFirst].includes(spaceId));
+    return deleted(true, andNotAsked(alone.some(s => s.id === spaceId) ? whyNotAsked(spaceId).reason : 'the settings file does not list its space'));
+  };
+  out.unfinished = standingSpaceOps(cfg).map(unfinished);
 
   const total = Object.values(out.cleared).reduce((a, b) => a + b, 0);
   if (total > 0) log.info(`drop-link-arrays: cleared the retired link arrays off ${total} record(s)`);
@@ -237,7 +262,8 @@ export async function dropLinkArrays(resumed?: ResumeResult): Promise<LinkArrayD
   if (out.mergeFirst.length > 0) {
     log.error(`${out.mergeFirst.length} space(s) hold facts with links under the collection name from before 5.0 (<space>${OLD_SUFFIX}), or list a link to a `
       + `fact that is only there: ${peerList(out.mergeFirst)}. No link was converted or removed. `
-      + `Merge that collection into <space>${NEW_SUFFIX}, remove it and start again; the start then says what is left to convert. ${MERGE_STEPS_AT}`);
+      + (out.unfinished.length > 0 ? 'The start ends, and its last line says what to do first.'
+        : `Merge that collection into <space>${NEW_SUFFIX}, remove it and start again; the start then says what is left to convert. ${MERGE_STEPS_AT}`));
   }
   return out;
 }

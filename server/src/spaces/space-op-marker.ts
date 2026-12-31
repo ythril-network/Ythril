@@ -235,8 +235,12 @@ export function markerStanding(op: PendingSpaceOp): SpaceActStanding {
   return { entryId: '', kind: op.type, types: 'all', state: 'running', ...(op.newId ? { newId: op.newId } : {}) };
 }
 
-/** How an admin ends one held rename: its own entry only, since another operation can stand behind it. */
-export const END_A_HELD_RENAME = 'removed the entry of this rename from "pendingSpaceOp" in config.json (an entry under its "behind" is another operation and takes its place)';
+/**
+ * How an admin ends one held rename: its own entry only, since another operation can stand behind it. A start that ends because a link from before 5.0 can
+ * depend on the rename (`db/old-link-lists.ts`) logs this too, and its last line says to leave the entry: the exception keeps the two from contradicting.
+ */
+export const END_A_HELD_RENAME = 'removed the entry of this rename from "pendingSpaceOp" in config.json (an entry under its "behind" is another operation and takes its place; '
+  + 'while the last line of a start says to leave the entry, leave it)';
 
 /** What made an interrupted rename impossible to finish, as a clause of a sentence. */
 export const whyARenameIsHeld = (op: PendingSpaceOp): string =>
