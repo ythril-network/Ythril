@@ -120,10 +120,10 @@ one of them holds a link in a list, a new space with that id, a join that brings
 the way out, and nothing of that id is changed. [First setup](11-setup-api.md#complete-setup-json) is refused the same way over a database whose
 space `general` holds such a list.
 
-**A space without the mark that is added to `config.json` while the server runs is refused rather than answered**, until the next start asks it. A
-walk along its links, a search that expands along them and the check for what still points at an entity return an error naming the space and the
-way out. Answering with an empty link set would be a lie every reader believes, which is the one outcome worse than an error. A `filter` over
-`links` lists the link records that are stored, and there are none yet for what the old lists hold.
+**A space that is added to `config.json` while the server runs is refused rather than answered** until a reload has asked it
+([Admin API](12-admin-api.md#reload-config)). A walk along its links, a search that expands along them and the check for what still points at an
+entity return an error naming the space and the way out. Answering with an empty link set would be a lie every reader believes, which is the one
+outcome worse than an error. A `filter` over `links` lists the link records that are stored, and there are none yet for what the old lists hold.
 
 **There is no way to turn a converted space back.** It was an ordinary reversible setting while the arrays
 existed and both shapes could be read; with one shape left, turning it off would mean "read my links from a

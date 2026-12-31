@@ -205,9 +205,9 @@ export const RDF_REFUSAL_CODES = [
   'rdf_base_frozen', 'rdf_base_needed', 'rdf_base_unchanged', 'rdf_rebase_pending', 'rdf_rebase_alone', 'rdf_not_a_layer_field',
   'rdf_bad_format', 'rdf_bad_edge_details', 'rdf_format_not_acceptable', 'rdf_export_busy', 'rdf_export_incomplete',
   'view_sparql_not_construct', 'view_sparql_invalid', 'view_construct_too_large', 'sparql_too_much_read', 'sparql_answer_too_large',
-  // A save of the setting while an act holds the space, and an id that became personal views: every door answers these.
+  // A save of the setting while an act holds the space or nobody has checked it yet, and an id that became personal views: every door answers these.
   'space_retired', 'space_being_deleted', 'space_being_wiped', 'space_being_renamed', 'space_being_restored', 'space_being_migrated',
-  'space_being_rdf_imported', 'space_being_imported',
+  'space_being_rdf_imported', 'space_being_imported', 'space_being_checked',
   // A save of type relations that contradict (a cycle, a disjointness, a dangling target, ...; drive DR3): worded from its `causes`, `declaration-refusal-words.ts`.
   TYPE_RELATION_REFUSED,
 ] as const;

@@ -231,7 +231,7 @@ describe('the Files page — a refused file act says why', () => {
   });
 
   it('the remedy codes are all codes the server answers', () => {
-    const codes = new Set(serverCodes());
+    const codes = new Set([...serverCodes(), ...serverWriteClosedCodes()]);
     for (const code of FILE_REFUSALS_WITH_REMEDY) expect(codes.has(code), code).toBe(true);
   });
 

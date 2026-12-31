@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { aliasLiterals, readClientSource, readRepoSource } from './server-source';
 import { trackedAppSources } from './tracked-sources';
+import { RDF_REFUSAL_CODES } from '../core/rdf-names';
 import { actRowView } from '../core/space-act-view';
 import { actSetVariant } from '../pages/settings/act-set-progress.component';
 
@@ -48,7 +49,10 @@ function serverActKinds(): { kinds: string[]; instanceWideKinds: string[]; insta
     .map(m => /writeRefusalCode:\s*'([a-z_]+)'/.exec(m[2]!)?.[1])
     .filter((c): c is string => !!c);
   if (writeClosedCodes.length !== kinds.length) throw new Error(`${kinds.length} act kinds but ${writeClosedCodes.length} write-refusal codes - a kind without one cannot be read here`);
-  return { kinds, instanceWideKinds, instanceWideCodes, writeClosedCodes };
+  // One more code closes a space with no act behind it: nobody has asked the space yet for links from before 5.0.
+  const notAsked = /\bSPACE_NOT_ASKED_CODE = '([a-z_]+)'/.exec(src)?.[1];
+  if (!notAsked) throw new Error('SPACE_NOT_ASKED_CODE not found in types-space-acts.ts: the code moved or its spelling changed');
+  return { kinds, instanceWideKinds, instanceWideCodes, writeClosedCodes: [...writeClosedCodes, notAsked] };
 }
 
 /**
@@ -142,6 +146,10 @@ describe('every write-closed code has its sentence under every refusal prefix (b
     const classified = [...setOf('FILE_REFUSALS_WITH_REMEDY'), ...setOf('FILE_REFUSALS_THAT_STATE_A_FACT')];
     expect(classified.length, 'codes the file screens classify').toBeGreaterThanOrEqual(5);
     expect(writeClosedCodes.filter(c => !classified.includes(c)), 'write-closed codes in neither toast set').toEqual([]);
+  });
+
+  it('the RDF screens word every write-closed code (one that is not in their list is shown in the server\'s English)', () => {
+    expect(writeClosedCodes.filter(c => !(RDF_REFUSAL_CODES as readonly string[]).includes(c)), 'write-closed codes missing in RDF_REFUSAL_CODES').toEqual([]);
   });
 });
 

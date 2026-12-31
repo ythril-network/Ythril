@@ -44,8 +44,8 @@ const FACT = 'FILE_REFUSALS_THAT_STATE_A_FACT';
 /** The codes a module spells in its answers. */
 const serverCodes = (src) => [...new Set([...stripComments(src).matchAll(/code: '([a-z_]+)'/g)].map(m => m[1]))].sort();
 
-/** The codes the space write gate refuses a write with while a space act holds the space, one per act kind. */
-const writeClosedCodes = (src) => [...new Set([...stripComments(src).matchAll(/writeRefusalCode:\s*'([a-z_]+)'/g)].map(m => m[1]))].sort();
+/** The codes the space write gate refuses a write with: one per act kind that can hold the space, and the one of a space nobody has asked yet for old links. */
+const writeClosedCodes = (src) => [...new Set([...stripComments(src).matchAll(/(?:writeRefusalCode:|\bSPACE_NOT_ASKED_CODE =)\s*'([a-z_]+)'/g)].map(m => m[1]))].sort();
 
 /**
  * The members of `export const <name>: ReadonlySet<string> = new Set([ ... ])`, each a string literal or a module `const` that
@@ -83,6 +83,7 @@ describe('the client sorts every file act code into exactly one toast set', () =
   it('finds the server codes and the remedy set (the reads themselves still work)', () => {
     assert.ok(answered.length >= 8, `only ${answered.length} codes read from ${ANSWERS}`);
     assert.ok(writeClosed.length >= 3, `only ${writeClosed.length} write-refusal codes read from ${SPACE_ACT_KINDS}`);
+    assert.ok(writeClosed.includes('space_being_checked'), `the code of a space nobody has asked yet was not read from ${SPACE_ACT_KINDS}`);
     assert.ok(setMembers(store, REMEDY).length >= 4, `${REMEDY} was read as nearly empty`);
   });
 
