@@ -88,24 +88,25 @@ or filter the `links` collection directly.
 A start first finishes the deletions and renames that were interrupted. Then it asks every space whether a record still holds a link in a list. A
 space that is not marked as converted and holds none is marked. Over one that holds a link the start ends with exit code 1 before the server takes
 a request. No link is converted or removed, and **the last line in the log** (`FATAL`) names every such space, the reason and what to do. It names
-the start on 6.5 only when nothing else is left to do, because that start loses links in every other case. So do what the line says, start 7.0
+the start on 6.5 only when nothing else is left to do, because that start can lose links in every other case. So do what the line says, start 7.0
 again and read the next line:
 
 | The last line names | What to do |
 | --- | --- |
-| Links in lists from before 5.0 | Start this data on the latest 6.5 release until its log says `Link conversion: <space> converted`, then start 7.0 again; or run `npm run links:convert` from a source checkout of this version |
+| Links in lists from before 5.0 | Start this data on the latest 6.5 release until its log says `Link conversion: <space> converted`, then start 7.0 again; or run `npm run links:convert` from a source checkout of this version. The log can say it only at a second start of 6.5; when that one does not say it either, open an issue |
 | Facts under the collection name from before 5.0 (`<space>_memories` beside `<space>_facts`) that hold links, or that a list of the space links to while `<space>_facts` does not have them | [Merge the two](#facts-in-two-collections), then start 7.0 again |
 | A space that the database could not read | Repair what the database reports, then start 7.0 again; the next start asks again |
-| A rename that is not finished | [Settle which data belongs to which id](06-spaces-api.md#a-rename-that-could-not-be-finished), then start 7.0 again. Do not start the data on 6.5 before that: it goes on with such a rename or forgets it |
-| A space that 6.5 would take for converted, because the settings file could not be written | Make `config.json` writable, then start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
+| A rename or a deletion that could not be finished, and that such links can depend on | Repair what the reason names, then start 7.0 again. Until then [leave `pendingSpaceOp` in `config.json` as it is](06-spaces-api.md#a-rename-or-a-deletion-that-could-not-be-finished), and do not start the data on 6.5 |
+| The same, and that its spaces hold no such link | Finish it as above. A rename that cannot be finished can be [ended](06-spaces-api.md#rename-a-space) instead; the line says how |
+| A space that 6.5 would take for converted, because its row could not be written into the settings file | Repair what the reason names, then start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
 
 - **A space that is marked as converted** is asked as well. When a record lists a link that has no link record, was not removed and names a record
   that exists, nothing is cleared, the space loses its mark, and the start ends over it as over any other. A fact that is only in
   `<space>_memories` counts as one that exists.
-- **A marked space that cannot be read, and an unfinished rename without such a list,** do not end the start by themselves. The last line names them
-  when another space has to go to 6.5.
-- **A space whose deletion is registered and not yet done** ends the start as any other. The start on 6.5 deletes it, or, when its log says that the
-  conversion failed, one more start of 6.5 converts it.
+- **A marked space that cannot be read, and an unfinished rename or deletion without such a list,** do not end the start by themselves. The last line
+  names them when they come before the step of another space.
+- **A deletion or a restore that is only registered changes no step.** Its space ends the start as any other. The start on 6.5 deletes it, or, when
+  its log says that the conversion failed, one more start of 6.5 converts it.
 - **`general` is asked also when `config.json` does not list it.** When it holds such a list, the start adds it there without the mark, so that 6.5
   converts it.
 - **Data of 4.x that was started on 7.0 directly** can no longer be read by 4.x: the start gives its collections of facts their name of today before
@@ -140,10 +141,11 @@ A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`
 both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. [The start ends](#data-from-before-50)
 when the older one holds a link and the space is not marked as converted, and, marked or not, when a chrono entry or a file of the space lists a link
 to a fact that is only in the older one. `npm run links:convert` leaves such a space as it is, unless it is marked, and names it. To bring the facts over
-**with their links**, do this for each such space, while no restore or import stands on the instance:
+**with their links**, do this for each such space, while no restore or import stands on the instance, and not while the last line of a start names
+[a rename or a deletion that could not be finished](06-spaces-api.md#a-rename-or-a-deletion-that-could-not-be-finished), which comes first:
 
 1. In `mongosh` on Ythril's database, look at `db.getCollection("ythril_counters").findOne({ _id: "<space>" })`. While it says
-   `positionsOwed: "carry"` and the server runs, leave it running: it is still giving the served facts their place in the sync, and facts that
+   `positionsOwed: "carry"`, leave the server running if it runs: it is still giving the served facts their place in the sync, and facts that
    are copied before that has ended can stay unsent to an instance that lacks them. When the start ends, no server can finish that; go on. Then
    stop the server if it runs, and leave the database running. Make a copy of the database (`mongodump`).
 2. Copy the facts, in `mongosh` on Ythril's database. A fact that is in both collections stays as it is in `<space>_facts` and takes over
@@ -163,9 +165,9 @@ to a fact that is only in the older one. `npm run links:convert` leaves such a s
    ```
 
 3. Drop the old collection: `db.getCollection("<space>_memories").drop()`.
-4. Start **this version, not 6.5**: a start of 6.5 clears the lists of a space that is marked as converted without asking what they hold, so the
-   links you just copied would be lost. When one of them is left to convert, this start ends, its last line names the space, and the way out above
-   converts it, also when that is a start on 6.5.
+4. Start the server **with this version, not 6.5**: a start of 6.5 clears the lists of a space that is marked as converted without asking what they
+   hold, so the links you just copied would be lost. When one of them is left to convert, this start ends, its last line names the space, and the way
+   out above converts it, also when that is a start on 6.5.
 
 A fact or a link that was deleted from `<space>_facts` and is still in the older collection can come back.
 
