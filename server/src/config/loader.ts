@@ -812,7 +812,6 @@ export function startConfigWatcher(
 ): void {
   if (_configWatchActive) return;
   _configWatchActive = true;
-  configFile.record();
 
   // Judged on the file as it is now, not on the stat a poll delivered: see `configChangeVerdict`. Also run by `judgeOwedChange` when a
   // write of ours lands after the watcher skipped a change for it.
@@ -869,6 +868,9 @@ export function startConfigWatcher(
   _judgeChange = judge;
   _configWatchListener = listener;
   fs.watchFile(CONFIG_PATH, { interval: intervalMs, persistent: false }, listener);
+  // Once as the watching begins, and by the same verdict: an edit that nobody has read yet is not taken for known. A process that has read no file
+  // yet (a first run) has nothing to judge against and takes what is there for known.
+  if (configFile.lastKnown()) judge(); else configFile.record();
 }
 
 /**

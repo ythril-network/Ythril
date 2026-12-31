@@ -53,7 +53,8 @@ import { SERVER_VERSION } from '../util/server-version.js';
 import { log, peerText } from '../util/log.js';
 import { settledWithin } from '../util/time-bound.js';
 import { runSpaceAct, releaseSpaceActWaiter, spaceActAnswerMs, spaceActClosedAnswer } from '../spaces/space-act-runner.js';
-import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
+import { SPACE_ACT_KINDS, SPACE_NOT_ASKED_CODE } from '../config/types-space-acts.js';
+import { spaceWriteClosedNow } from '../spaces/space-write-gate.js';
 import { ImportBusyError, ensureSpoolRoot, holdImportDoor, indexSpool, registerImport, removeSpool, spoolPathOf, takeImportResult } from '../spaces/import-act.js';
 import { importTotals, type ImportResult } from '../sync/space-import.js';
 import { UploadGone, UploadStalled, UploadTooSlow, uploadReadable } from '../util/upload-reader.js';
@@ -304,6 +305,14 @@ spaceTransferRouter.post('/:spaceId/import', globalRateLimit, requireAdminMfaSco
   if (!(encoding in INFLATERS)) {
     closeUnreadBody(req, res);
     res.status(415).json({ error: `Content-Encoding '${peerText(encoding)}' is not one an import inflates (gzip, deflate, br).` });
+    return;
+  }
+  // A space that nobody has asked for links from before 5.0 takes no records: the write gate's own answer, before the body is spooled and an act is
+  // registered. A space that an act holds is answered below as before, and its import waits.
+  const closed = spaceWriteClosedNow(spaceId);
+  if (closed?.body.code === SPACE_NOT_ASKED_CODE) {
+    closeUnreadBody(req, res);
+    res.status(closed.status).json(closed.body);
     return;
   }
   // One import at a time, instance-wide, held from before the body is spooled until the door answered (`holdImportDoor`). An act already

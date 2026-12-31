@@ -20,10 +20,15 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import { createRequire } from 'node:module';
 import { mongoSkipReason } from './_mongo-harness.mjs';
-import { NOT_ASKED, byHand, openEditedServer, saved, savedRow } from './_edit-by-hand.mjs';
+import { NOT_ASKED, byHand, openEditedServer, reloadsSettled, saved, savedRow } from './_edit-by-hand.mjs';
 import { failTheCommitOf } from './_refused-rename.mjs';
+import { deferred } from './_space-act-harness.mjs';
 
+// The driver that the server loads: the server knows a failure of the store by the class of its error, not by a name.
+const { MongoNetworkError } = createRequire(path.resolve('server/package.json'))('mongodb');
 const skip = await mongoSkipReason();
 const AT = '2026-12-01T00:00:00.000Z';
 
@@ -42,6 +47,26 @@ async function reloadsWhole() {
   assert.equal(answer.status, 200, answer.text);
 }
 const rename = (id, newId) => s.door.rest('PATCH', `/api/spaces/${id}/rename`, { newId });
+/** Nobody opened `id`: it takes no write, for the rename that stands over it, and carries no mark, so no link of it is read. */
+function keptFromServing(id) {
+  assert.notEqual(s.refusalOf(id), null, `'${id}' takes writes`);
+  assert.notEqual(s.loader.getConfig().spaces.find(x => x.id === id)?.completeLinkage, true, `'${id}' was marked`);
+}
+/** `work`, with `change` made at the first read of `collection` and before that read reaches the database. */
+async function atTheFirstReadOf(collection, change, work) {
+  const proto = Object.getPrototypeOf(s.db.collection('x'));
+  const real = proto.findOne;
+  let made = false;
+  proto.findOne = async function held(...args) {
+    if (!made && this.collectionName === collection) { made = true; await change(); }
+    return real.apply(this, args);
+  };
+  try {
+    const answer = await work();
+    assert.ok(made, `'${collection}' was never read`);
+    return answer;
+  } finally { proto.findOne = real; }
+}
 /** A space made through the door under `id` takes writes: no mark of an earlier one closes it. */
 async function madeAnew(id) {
   const made = await s.door.rest('POST', '/api/spaces', { id, label: 'Made anew', meta: { suppressEmbeddings: true } });
@@ -154,6 +179,102 @@ describe('the place of a space that was not asked yet', { skip }, () => {
       await s.served(to, 'after its rename was finished');
       assert.ok(!waits(from));
     }
+  });
+
+  /** A rename that comes to stand between two reads of a reload's question, with the list moved to the id that was not being asked. */
+  it('is not opened when a rename of it begins while it is asked and its list moves to the new id', async () => {
+    await s.plantOldList('fwd-a');
+    await s.edit(file => { file.spaces.push(byHand('fwd-a', { completeLinkage: true })); });
+    const answer = await atTheFirstReadOf('fwd-a_memories', async () => {
+      s.loader.mutateConfig(cfg => { cfg.pendingSpaceOp = { type: 'rename', spaceId: 'fwd-a', newId: 'fwd-b', startedAt: AT }; });
+      await s.db.collection('fwd-a_facts').rename('fwd-b_facts');
+    }, () => s.reload());
+    assert.equal(answer.status, 500, `the reload applied although the list lies under the new id: ${answer.text}`);
+    keptFromServing('fwd-a');
+    assert.ok(savedRow('fwd-a') && !savedRow('fwd-b'), 'the rename went on over an old list');
+    await s.dropLists('fwd-a', 'fwd-b_facts');
+    await reloadsWhole();
+    await s.served('fwd-b', 'after its rename was finished');
+  });
+
+  it('is not opened when a list moves back to the old id while it is asked under an unfinished rename', async () => {
+    await s.plantOldList('rev-b');
+    await s.edit(file => {
+      file.spaces.push(byHand('rev-a', { completeLinkage: true }));
+      file.pendingSpaceOp = { type: 'rename', spaceId: 'rev-a', newId: 'rev-b', startedAt: AT };
+    });
+    const answer = await atTheFirstReadOf('rev-b_memories', () => s.db.collection('rev-b_facts').rename('rev-a_facts'), () => s.reload());
+    assert.equal(answer.status, 500, `the reload applied although the list lies under the old id again: ${answer.text}`);
+    keptFromServing('rev-a');
+    await s.dropLists('rev-a');
+    await reloadsWhole();
+    await s.served('rev-b', 'after its rename was finished');
+  });
+
+  it('stays on the new id when another hand finished a rename in the file while the data moved', async () => {
+    await s.edit(file => { file.spaces.push(byHand('gives')); });
+    await reloadsWhole();
+    await s.plantOldList('gives');
+    const proto = Object.getPrototypeOf(s.db.collection('x'));
+    const real = proto.rename;
+    const gate = deferred();
+    let parked = false;
+    proto.rename = async function held(...args) {
+      if (!parked && this.collectionName.startsWith('gives_')) { parked = true; gate.arrive(); await gate.promise; }
+      return real.apply(this, args);
+    };
+    let renaming;
+    try {
+      renaming = rename('gives', 'given');
+      await Promise.race([gate.reached, renaming.then(a => assert.fail(`the rename answered ${a.status} without moving a collection`))]);
+      await s.edit(file => {
+        file.spaces = file.spaces.map(x => (x.id === 'gives' ? byHand('given', { completeLinkage: true }) : x));
+        delete file.pendingSpaceOp;
+      });
+    } finally { gate.release(); proto.rename = real; }
+    const renamed = await renaming;
+    assert.equal(renamed.status, 200, renamed.text);
+    s.closed('given', 'after the rename that a hand had finished');
+    await reloadsSettled();
+    s.closed('given', 'after the reload that the edit was owed, its old list still there');
+    await s.dropLists('given');
+    await reloadsWhole();
+    await s.served('given', 'after its lists were gone');
+  });
+
+  it('does not keep the stored metas of the other spaces from being announced', async () => {
+    const { onSpaceMetaStored } = await import('../../server/dist/spaces/meta-stored-listeners.js');
+    const announced = [];
+    onSpaceMetaStored(id => announced.push(id));
+    await addClosed('held-back');
+    assert.ok(announced.includes('home'), `a reload that keeps a space closed announces no meta: ${JSON.stringify(announced)}`);
+    await s.dropLists('held-back');
+    await reloadsWhole();
+  });
+
+  it('is no matter to a space that is made under an id that stood closed', async () => {
+    const { closeUntilAsked } = await import('../../server/dist/config/edit-by-another-hand.js');
+    closeUntilAsked('reused');
+    await madeAnew('reused');
+  });
+
+  it('asks a database that does not answer once, and not once for each space', async () => {
+    await s.edit(file => { file.spaces.push(byHand('mute-one'), byHand('mute-two')); });
+    const proto = Object.getPrototypeOf(s.db.collection('x'));
+    const real = proto.findOne;
+    const asked = [];
+    proto.findOne = function scripted(...args) {
+      if (!this.collectionName.startsWith('mute-')) return real.apply(this, args);
+      asked.push(this.collectionName);
+      return Promise.reject(new MongoNetworkError('lost'));
+    };
+    let answer;
+    try { answer = await s.reload(); } finally { proto.findOne = real; }
+    assert.equal(answer.status, 503, answer.text);
+    assert.equal(asked.length, 1, `the dead store was asked ${asked.length} times: ${asked}`);
+    s.closed('mute-one', 'after a question that failed');
+    s.closed('mute-two', 'after a question that was not made');
+    await reloadsWhole();
   });
 
   it('is taken by the built-in space that a reload lists again, which is served at once when it holds nothing old', async () => {

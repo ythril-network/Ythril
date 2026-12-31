@@ -4,7 +4,7 @@
  * ## The question it answers
  *
  * "May this space be served, and has everything of that edit come into effect?" A server serves only spaces whose links are records. A start asks every
- * space for links in the form from before 5.0; a row that somebody adds to the file of a running server is the one way in that no start sees.
+ * space for links in the form from before 5.0; a row that somebody adds to the file after that question is the one way in that no start sees.
  *
  * ## What it prevents
  *
@@ -15,8 +15,13 @@
  *   finds nothing to reload: the new space would never be initialised and a changed schedule never armed. Such a call owes the edit a reload.
  * - **A reload that causes the next one.** A reload reads the file through the same function; its own first read is no debt.
  *
- * In memory only: a start asks every space, so what a restart forgets it also does. A process that never watched the file (a script, a test that loads
- * the config alone) closes no space and owes no reload. One that has stopped watching is shutting down: it still closes, and reloads no more.
+ * ## Two things, not one
+ *
+ * **Closing** begins with the start's question about every space ({@link closedFromNowOn}), which is before anything watches the file. **Watching**
+ * ({@link reloadsBegin}) is what can run a reload; an edit that a read took in before that is owed one, which is asked for as the watching begins.
+ *
+ * In memory only: a start asks every space, so what a restart forgets it also does. A process that neither asked nor watched (a script, a test that
+ * loads the config alone) closes no space and owes no reload. One that has stopped watching is shutting down: it still closes, and reloads no more.
  *
  * It knows neither spaces nor the database, so the loader can import it; who asks a space is `askSpacesNotAsked` (`spaces/lifecycle.ts`).
  */
@@ -61,7 +66,7 @@ export function unmarkSpacesNotAsked(config: Config): void {
 export function takeInFile(read: Config, held: Config | null, foreign: boolean): void {
   const isTheReloads = ownReadDue;
   ownReadDue = false;
-  if (!held || !everWatched) return;
+  if (!held || !closing) return;
   const marked = new Map(held.spaces.map(s => [s.id, s.completeLinkage === true]));
   for (const space of read.spaces) if (marked.get(space.id) === true) space.completeLinkage = true;
   if (!foreign) return;
@@ -81,17 +86,29 @@ const FLUSH_WAIT_MS = 30_000;
 
 /** The reload that the watcher runs, which reports its own failure; `null` while nobody watches the file. */
 let watcher: (() => Promise<void>) | null = null;
-let everWatched = false;
+/** A space that another hand adds is closed from here on; never unset. */
+let closing = false;
+/** A reload was asked for while no watcher stood. */
+let owed = false;
 /** Reloads asked for that have not begun to read the file: the next edit is theirs as well. */
 let toBegin = 0;
 /** A reload has begun, and the next read of the file is its own. */
 let ownReadDue = false;
 
-/** The file is watched from now on: the watcher's reloads, and those that an edit is owed, run `reload`. */
-export function reloadsBegin(reload: () => Promise<void>): void { watcher = reload; everWatched = true; }
+/** A space that another hand adds is closed from now on: a start says so before its question about every space, which would not meet the new one. */
+export function closedFromNowOn(): void { closing = true; }
+
+/** The file is watched from now on: the watcher's reloads, and those that an edit is owed, run `reload`. One that is owed already is asked for now. */
+export function reloadsBegin(reload: () => Promise<void>): void {
+  watcher = reload;
+  closedFromNowOn();
+  if (!owed) return;
+  owed = false;
+  askForReload();
+}
 
 /** The watching stopped: no reload begins for it any more, one that was asked for and has not begun included. */
-export function reloadsEnd(): void { watcher = null; }
+export function reloadsEnd(): void { watcher = null; owed = false; }
 
 /** Run `reload` with its own first read of the file marked as such. */
 async function begun<T>(reload: () => Promise<T>): Promise<T> {
@@ -110,10 +127,11 @@ export function runConfigReload<T>(reload: () => Promise<T>): Promise<T> {
 
 /**
  * Ask for a reload that nobody awaits: the watcher found the file changed, or a write of the server took an edit in. One that has not begun yet covers
- * it. Nothing is asked for while nobody watches the file.
+ * it. While nobody watches the file it is remembered, for a watching that begins.
  */
 export function askForReload(): void {
-  if (!watcher || toBegin > 0) return;
+  if (!watcher) { owed = true; return; }
+  if (toBegin > 0) return;
   toBegin++;
   // Queued on the lock in this turn, as the reload door's are. The lock never lets one reload's failure stop the next; the failure is handled inside.
   holdInBackground('config-reload', null, reloadLock.run(RELOAD_KEY, watchedReload));

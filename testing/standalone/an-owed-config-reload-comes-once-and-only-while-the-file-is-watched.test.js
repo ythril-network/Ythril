@@ -132,4 +132,24 @@ describe('an edit that a call of the loader took in', () => {
     assert.equal(reloads, 0);
     assert.equal(codeOf('later'), 'space_being_checked');
   });
+
+  it('judges the file as the watching begins: an edit that nobody read is reloaded, and an unchanged file is not', async () => {
+    const begin = () => loader.startConfigWatcher(() => { reloads++; loader.reloadConfig(); }, 50);
+    // What the cases above left owed is paid first, so that the reload counted below can come from the look at the file alone.
+    begin();
+    await settled();
+    loader.stopConfigWatcher();
+
+    reloads = 0;
+    begin();
+    await settled();
+    assert.equal(reloads, 0, 'a file that nobody changed was reloaded when the watching began');
+    loader.stopConfigWatcher();
+
+    edit(file => file.spaces.push(row('unread', { completeLinkage: true })));
+    begin();
+    await settled();
+    assert.equal(reloads, 1, 'an edit that nobody had read was taken for known when the watching began');
+    assert.equal(codeOf('unread'), 'space_being_checked');
+  });
 });

@@ -7,6 +7,7 @@ import { createApp } from './app.js';
 import { startConfiguredInstanceServices } from './bootstrap.js';
 import { markListening } from './util/after-listening.js';
 import { startChunkCleanup } from './files/chunk-cleanup-job.js';
+import { closedFromNowOn } from './config/edit-by-another-hand.js';
 import { log, redactSecrets, peerText } from './util/log.js';
 import { envInt, assertNumericEnvOrExit } from './config/env-num.js';
 import { assertNoRemovedEnvVarsOrExit } from './config/env-removed.js';
@@ -220,6 +221,8 @@ async function main(): Promise<void> {
     const { resumeStandingSpaceOps } = await import('./spaces/lifecycle.js');
     const { dropLinkArrays } = await import('./db/drop-link-arrays.js');
     const { refusalToStart } = await import('./db/old-link-lists.js');
+    // The question meets the spaces that are listed now. One that another hand adds from here on is closed until a reload has asked it.
+    closedFromNowOn();
     const refusal = refusalToStart(await dropLinkArrays(await resumeStandingSpaceOps()));
     if (refusal !== null) {
       console.error(redactSecrets(`  ${YELLOW}✗ FATAL${RESET}  ${refusal}`));

@@ -872,8 +872,6 @@ async function commitRename(oldId: string, newId: string): Promise<SpaceConfig> 
     if (!getConfig().spaces.some(s => s.id === newId)) throw new Error(unknownSpaceSentence(oldId));
     throw new Error(`Space '${newId}' already exists`);
   }
-  // Only now, with the write done: one that failed leaves the space under its old id, closed or not as it was.
-  closedUnderNewId(oldId, newId);
   if (!renamed) {
     // The physical move succeeded, so treat an already-committed config as success rather than
     // failing a rename that has, in fact, happened.
@@ -882,6 +880,9 @@ async function commitRename(oldId: string, newId: string): Promise<SpaceConfig> 
     log.info(`Renamed space '${peerText(oldId)}' → '${peerText(newId)}' (config already committed)`);
     return committed;
   }
+  // Only now, with the write done: one that failed leaves the space under its old id, closed or not as it was. And only for a commit of this write: a
+  // row of the new id that another hand wrote is closed because nobody asked it, whatever the old id was.
+  closedUnderNewId(oldId, newId);
   log.info(`Renamed space '${peerText(oldId)}' → '${peerText(newId)}'`);
   // A restamp that was owed (or running, under the old id, whose marker write finds no such space) is owed to the new id: the sweep looks again.
   announceSpaceMetaStored(newId);

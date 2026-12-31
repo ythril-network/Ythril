@@ -83,7 +83,7 @@ export interface KeptClosed { spaceId: string; renamedTo?: string; cause?: unkno
  * `notOwedAnInit` names those that the reload initialises by itself.
  *
  * A deletion that stands is finished whatever its space holds, so that one is not asked. A rename that stands brings together what lies under its two ids,
- * so a space it names is asked under both. A store that does not answer is asked once and not once per space.
+ * so a space it names is asked under both ({@link holdsUnder}). A store that does not answer is asked once and not once per space.
  */
 export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promise<KeptClosed[]> {
   const kept: KeptClosed[] = [];
@@ -96,19 +96,23 @@ export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promi
     if (!cfg.spaces.some(s => s.id === id)) { closedNoLonger(id); continue; }
     if (!notOwedAnInit.includes(id)) markSpacesOwedInit([id]);
     if (deletionStands(id) || standingSpaceOps(cfg).some(op => op.type === 'delete' && op.spaceId === id)) continue;
-    const rename = standingSpaceOps(cfg).filter(isWorkableSpaceOp).find(op => op.type === 'rename' && (op.spaceId === id || op.newId === id));
-    const stays: KeptClosed = { spaceId: id, ...(rename?.newId && rename.newId !== id ? { renamedTo: rename.newId } : {}) };
+    let rename = renameNaming(id);
+    const stays: KeptClosed = { spaceId: id };
     try {
       if (storeDown !== undefined) throw storeDown;
-      const holds = await outsideWriteBound(async () => {
-        for (const asked of rename?.newId ? [rename.spaceId, rename.newId] : [id]) if (await holdsOldList(asked)) return true;
-        return false;
-      });
+      let holds = await holdsUnder(id, rename);
+      // An answer opens only what it is still about: a rename that names the space now and did not when the question began can have moved a list
+      // past it. Looked for in the turn that opens the space, with nothing awaited between.
+      for (let now = renameNaming(id); !holds && now && (now.spaceId !== rename?.spaceId || now.newId !== rename?.newId); now = renameNaming(id)) {
+        rename = now;
+        holds = await holdsUnder(id, rename);
+      }
       if (!holds) { openAsked(id); continue; }
     } catch (err) {
       if (isStoreSide(err)) storeDown = err;
       stays.cause = err;
     }
+    if (rename && rename.newId !== id) stays.renamedTo = rename.newId;
     kept.push(stays);
     log.error(`${whyKeptClosed([stays])}${stays.cause === undefined ? '' : ` ${peerText(stays.cause)}`}`);
   }
@@ -116,6 +120,28 @@ export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promi
 }
 
 const nextNotAsked = (seen: ReadonlySet<string>): string | undefined => spacesNotAskedYet().find(id => !seen.has(id));
+
+/** The two ids of a rename. */
+interface Renaming { spaceId: string; newId: string }
+
+/** The rename that stands and names `id`, as the old id or as the new one. */
+function renameNaming(id: string): Renaming | undefined {
+  for (const op of standingSpaceOps(getConfig()).filter(isWorkableSpaceOp)) {
+    if (op.type === 'rename' && op.newId && (op.spaceId === id || op.newId === id)) return { spaceId: op.spaceId, newId: op.newId };
+  }
+  return undefined;
+}
+
+/**
+ * Does `id` hold a link in an old list; with a rename, does either of its ids? Asked old, new, old: the data moves one way or back while this reads, and
+ * what left one id before its read arrived under the other, which is read after that.
+ */
+function holdsUnder(id: string, rename: Renaming | undefined): Promise<boolean> {
+  return outsideWriteBound(async () => {
+    for (const asked of rename ? [rename.spaceId, rename.newId, rename.spaceId] : [id]) if (await holdsOldList(asked)) return true;
+    return false;
+  });
+}
 
 /** The space holds nothing old: the row is looked up again by its id and marked, and the space is closed no longer. A save that fails closes it again. */
 function openAsked(id: string): void {
@@ -146,7 +172,7 @@ export function whyKeptClosed(kept: readonly KeptClosed[]): string {
   const notAnswered = kept.filter(k => k.cause !== undefined);
   return [
     ...(holding.length > 0 ? [`Links in lists from before 5.0 in ${named(holding)}: no writes are taken there and no links are read. `
-      + 'Stop this server and start this version again; it ends, and its last line says what to do.'] : []),
+      + 'Stop this server and start this version again; if it ends, its last line says what to do.'] : []),
     ...(notAnswered.length > 0 ? [`${named(notAnswered)} could not be asked for links from before 5.0, or the answer could not be stored: `
       + 'no writes are taken there and no links are read. Repair what is reported; the next reload and the next start ask again.'] : []),
   ].join(' ');

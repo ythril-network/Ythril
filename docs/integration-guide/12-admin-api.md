@@ -51,7 +51,7 @@ space takes no writes (`409`, `code: "space_being_checked"`) and answers no read
 reload asks its collections. A space that holds no such links is marked, initialised and served by that same reload. One that holds them, or that
 could not be asked, stays closed: the reload answers `500` with its id and the reason (`503` when the database did not answer), the server log
 names the step, its `space.reload_added` row has the status `409` (or that of the failure), and every later reload asks it again. For a space that
-holds them, stop the server and start the same version again: it ends, and its last line says what to do. When the edit also names a rename that
+holds them, stop the server and start the same version again: if it ends, its last line says what to do. When the edit also names a rename that
 is not finished, the rename goes on only when neither of its two ids holds such links. An edit that a write of the server took in before the watcher looked
 is reloaded as well; nobody has to change the file again.
 

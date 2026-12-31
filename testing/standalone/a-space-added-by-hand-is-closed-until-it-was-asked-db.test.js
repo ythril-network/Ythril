@@ -25,7 +25,9 @@ import { ENTITY, FACT, NOT_ASKED, OTHER_ENTITY, byHand, openEditedServer, saved,
 import { ADMIN_TOKEN, PEER_TOKEN, build } from './_push-door.mjs';
 import { auditRowsOf } from './_audit-rows.mjs';
 import { logLinesDuring } from './_log-lines.mjs';
-import { metricSample, netFixture } from './_space-act-harness.mjs';
+import { deferred, entriesOf, metricSample, netFixture } from './_space-act-harness.mjs';
+import { SPOOL_DIR_NAME, exportText, fact, paddedFacts, postBody } from './_import-door.mjs';
+import { waitFor } from '../_shared/wait-for.mjs';
 
 // The driver that the server loads: the server knows a failure of the store by the class of its error, not by a name.
 const { MongoNetworkError } = createRequire(path.resolve('server/package.json'))('mongodb');
@@ -52,6 +54,8 @@ function namedAsHoldingOldLinks(id, { answer, errors }) {
   assert.match(answer.body.error, /before 5\.0/, `the answer gives no reason: ${answer.body.error}`);
   assert.match(answer.body.error, /start this version again/, `the answer names no step: ${answer.body.error}`);
   for (const text of [...errors, answer.body.error]) assert.ok(!text.includes('6.5'), `a sentence sends the space to a start that clears its links: ${text}`);
+  // That start can also find every old list converted by then and serve the space, so no sentence says that it ends.
+  for (const text of [line, answer.body.error]) assert.match(text, /if it ends, its last line says what to do/, text);
 }
 
 /**
@@ -130,6 +134,54 @@ describe('a space added to the settings file by hand', { skip }, () => {
     assert.deepEqual(third.audited, { unmarked: 200 });
     await s.served('unmarked', 'after its lists were gone');
     assert.equal(await metricSample(PENDING), 0);
+  });
+
+  it('is described by the admin guide with the step that the server names', () => {
+    const guide = fs.readFileSync(path.resolve('docs/integration-guide/12-admin-api.md'), 'utf8').replace(/\s+/g, ' ');
+    assert.match(guide, /start the same version again: if it ends, its last line says what to do/);
+  });
+
+  it('takes no import: the door refuses it before it reads the body, and an import behind an act of a space waits as before', { timeout: 120_000 }, async () => {
+    await s.plantOldList('no-import');
+    await s.edit(file => { file.spaces.push(byHand('no-import')); });
+    assert.equal((await s.reload()).status, 500);
+    const send = (id, body) => postBody(`${s.door.baseUrl}/api/admin/spaces/${id}/import`, body,
+      { headers: { Authorization: `Bearer ${s.door.adminKey}` } });
+    const spool = path.join(process.env['DATA_ROOT'], SPOOL_DIR_NAME);
+    const spooled = () => (fs.existsSync(spool) ? fs.readdirSync(spool) : []);
+    const before = await s.held('no-import');
+
+    for (const [size, body] of [['a small', exportText({ facts: [fact('imported', 1)] })], ['a big', exportText({ facts: paddedFacts(16, 1 << 20) })]]) {
+      const answer = await send('no-import', body);
+      assert.equal(answer.status, 409, `${size} body: ${answer.status} ${answer.text ?? answer.error}`);
+      assert.equal(answer.json.code, NOT_ASKED, answer.text);
+      assert.ok(answer.json.error.includes('no-import'), answer.text);
+      assert.deepEqual(spooled(), [], `${size} body was spooled`);
+      assert.deepEqual(entriesOf(s.loader), [], 'an act was registered');
+    }
+    assert.deepEqual(await s.held('no-import'), before);
+    await s.dropLists('no-import');
+    assert.equal((await s.reload()).status, 200);
+
+    // A space that an act holds: the import is not refused, it waits behind the act.
+    const proto = Object.getPrototypeOf(s.db.collection('x'));
+    const real = proto.deleteMany;
+    const gate = deferred();
+    proto.deleteMany = async function parked(...args) {
+      if (this.collectionName.startsWith('no-import_')) { gate.arrive(); await gate.promise; }
+      return real.apply(this, args);
+    };
+    let wiped, imported;
+    try {
+      wiped = s.door.rest('POST', '/api/admin/spaces/no-import/wipe', { confirm: true });
+      await Promise.race([gate.reached, wiped.then(a => assert.fail(`the wipe answered ${a.status} without deleting`))]);
+      imported = send('no-import', exportText({ facts: [fact('imported', 1)] }));
+      await waitFor(() => entriesOf(s.loader).some(e => e.kind === 'import'), 30_000, 20, undefined, { what: 'the import to queue behind the wipe' });
+    } finally { gate.release(); proto.deleteMany = real; }
+    assert.equal((await wiped).status, 200);
+    const answer = await imported;
+    assert.ok([200, 202].includes(answer.status), `${answer.status} ${answer.text}`);
+    await waitFor(async () => (await s.db.collection('no-import_facts').countDocuments({ _id: 'imported' })) === 1, 30_000, 50, undefined, { what: 'the queued import to land' });
   });
 
   it('is closed by facts with links under the collection name from before 5.0 as well', async () => {
