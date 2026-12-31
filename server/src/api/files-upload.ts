@@ -47,7 +47,7 @@ import { sendCaughtFailure } from './send-failure.js';
 import { RequestRefusal } from '../util/errors.js';
 import { refusePeerWrite, refusePeerFileDoor } from './sync/_shared.js';
 import { createHash } from 'node:crypto';
-import { decidePeerCopy, hasOpenCopy, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, type HeldCopy } from '../sync/file-agreement.js';
+import { decidePeerCopy, heldConflictCopies, openCopyMayHold, recordFileConflict, recordSyncBase, showHeldCopy, type HeldCopy } from '../sync/file-agreement.js';
 import { conflictCopyPath } from '../sync/file-conflict.js';
 import { bytesPresent, writeStored } from '../files/stored-bytes.js';
 import { storedAbsOf } from '../files/held-spelling.js';
@@ -131,15 +131,17 @@ async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: 
 }
 
 /**
- * What a peer's version of the file at `key` becomes here, as {@link decidePeerCopy} reads it from the file's record. While a conflict of the file is
- * open the file itself says whether it holds that version: a choice that stopped before its version was in place (`files/chosen-version.ts`) left
- * a record that names it, over a file that is still ours. A look that took too long keeps the version beside ours, which loses neither.
+ * What a peer's version of the file at `key` becomes here, as {@link decidePeerCopy} reads it from the file's record. Where the record names a version
+ * that a copy in an open conflict holds, the file itself says whether it is that version: a choice that stopped before its version was in place
+ * (`files/chosen-version.ts`) left such a record over a file that is still ours. Asked wherever the peer's bytes would take the file's place. A look
+ * that took too long keeps the version beside ours, which loses neither.
  */
-async function decideCopyByTheFile(spaceId: string, key: string, sha256: string, peerId: string, size: number): ReturnType<typeof decidePeerCopy> {
+async function decideCopyByTheFile(spaceId: string, key: string, sha256: string, peerId: string): ReturnType<typeof decidePeerCopy> {
   const decided = await decidePeerCopy(spaceId, key, sha256, peerId);
-  if (!decided.sameBytes || !await hasOpenCopy(spaceId, key)) return decided;
+  const { action, sameBytes, ours } = decided;
+  if (!ours || !(sameBytes || action === 'replace') || !await openCopyMayHold(spaceId, key, ours.sha256)) return decided;
   const holdsIt = await withinTheLook(`the look at a file in conflict in space ${spaceId}`,
-    async () => !await bytesPresent(await storedAbsOf(spaceId, key)) || await storedHashOf(spaceId, key, size) === sha256);
+    async () => !await bytesPresent(await storedAbsOf(spaceId, key)) || await storedHashOf(spaceId, key, ours.sizeBytes) === ours.sha256);
   return holdsIt ? decided : { action: 'conflict-copy', sameBytes: false };
 }
 
@@ -156,7 +158,7 @@ async function answeredPeerCopy(
   writeCopy: (copy: string, abs: string) => Promise<void>, bytes: { size: number; networkId: string | undefined },
 ): Promise<boolean> {
   const { key } = fileKeyOf(spaceId, filePath);
-  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256, from.instanceId, bytes.size);
+  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256, from.instanceId);
   // The same bytes go on as an arrival always did: re-sending them is how a file whose processing failed or never ran is processed again.
   if (action === 'write' || action === 'replace' || sameBytes) return false;
   if (action === 'skip') {
@@ -191,7 +193,7 @@ async function growthBesideOurs(
   spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,
 ): Promise<Growth | undefined> {
   const { key } = fileKeyOf(spaceId, filePath);
-  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256 ?? '', from.instanceId, size);
+  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256 ?? '', from.instanceId);
   if (sameBytes) return undefined;
   if (action === 'skip') return { files: 0 };
   if (action !== 'conflict-copy') return undefined;

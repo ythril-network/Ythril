@@ -91,8 +91,9 @@ export interface StoredFileTombstone extends FileTombstoneDoc {
   origin?: 'own' | 'relayed';
   /**
    * `true` on a PENDING tombstone whose act could not read the file row it erases (the read failed), so it names no `rowSeq` for a reason other than
-   * "the path had no row". Never on the wire (`WIRE` lists the wire fields) and never hashed (file tombstones are not read by `brain/merkle.ts`);
-   * dropped when the row is published. `covers` never lets another publication cover a tombstone carrying it.
+   * "the path had no row", or could not look at the listed file of a path without a row, so it names no `contentHash`. Never on the
+   * wire (`WIRE` lists the wire fields) and never hashed (file tombstones are not read by `brain/merkle.ts`); dropped when the row is
+   * published. `covers` never lets another publication cover a tombstone carrying it.
    */
   versionUnknown?: true;
   /**

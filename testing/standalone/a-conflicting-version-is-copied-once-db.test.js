@@ -13,8 +13,9 @@
  *  5. The version the member holds NOW is the one the conflict shows as the incoming one (`showHeldCopy`), also when the member went back to one that
  *     is kept here already: its copy takes the first place again, whatever stands at the path. Two versions the member offers at once keep their places, and
  *     a list the member was asked for before the newest copy came changes nothing.
- *  6. While a conflict of the file is open, the file on the disk says which version is ours, not its record: a choice that stopped before its version
- *     was in place leaves a record that names that version, over a file that is still ours.
+ *  6. While a copy in an open conflict holds the version that the file's record names, the file on the disk says which version is ours, not the record: a
+ *     choice that stopped before its version was in place leaves a record that names that version, over a file that is still ours. A record that names
+ *     no copy is taken at its word, as without a conflict.
  *
  * Run: node --test testing/standalone/a-conflicting-version-is-copied-once-db.test.js   (requires a prior build of server/)
  */
@@ -227,6 +228,36 @@ describe('a conflicting version is stored beside the local file once', { skip },
     const shown = await door.coll(S, 'conflicts').findOne({ _id: idOf(S, FILE, LATERAL) });
     assert.ok(shown, 'no open conflict names the version of the other member');
     assert.deepEqual([shown.conflictPath, read(shown.conflictPath)], [answer.body.conflict?.path, THERE]);
+  });
+
+  /** `text` from a second member, for `FILE`. */
+  const fromAnother = async (text) => {
+    door.configure({ lateral: true });
+    const answer = await bytes.post({ space: S, path: FILE, bytes: Buffer.from(text), token: peerToken(LATERAL) });
+    assert.ok([200, 201, 202].includes(answer.code), JSON.stringify(answer.body));
+    return answer;
+  };
+  for (const [which, unset] of [['', null], [' (an earlier release recorded that copy without its hash)', { sha256: '', size: '' }]]) {
+    it(`the record names the version kept for one member${which}, and another member that agreed on that version sends the next one: ours stays, and the next one is kept beside it`, async () => {
+      await differ();
+      await door.sync();
+      await recordNames(THERE);
+      await door.coll(S, 'files').updateOne({ _id: FILE }, { $set: { [`syncBase.${LATERAL}`]: door.sha256Of(THERE) } });
+      if (unset) await door.coll(S, 'conflicts').updateOne({ _id: idOf(S, FILE, PEER) }, { $unset: unset });
+      const answer = await fromAnother(NEXT);
+      assert.equal(read(FILE), HERE, 'the version of the other member took the place of ours');
+      assert.equal(answer.body.conflict?.path && read(answer.body.conflict.path), NEXT, `the next version is not kept beside ours: ${JSON.stringify(answer.body)}`);
+    });
+  }
+
+  it('a damaged file takes the version that its record names, also while a conflict with another version is open', async () => {
+    await differ();
+    await door.sync();
+    door.writeLocalFile(S, FILE, 'x'.repeat(HERE.length));
+    const answer = await fromAnother(HERE);
+    assert.equal(read(FILE), HERE, 'the damaged file stays');
+    assert.equal(answer.body.conflict, undefined, 'a version that is no other one is kept as a conflict');
+    assert.deepEqual(texts(), [THERE]);
   });
 
   const SPELLED = ['caf\u00e9.txt', 'cafe\u0301.txt'];

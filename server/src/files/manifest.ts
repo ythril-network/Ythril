@@ -309,18 +309,23 @@ export async function storedHashOf(spaceId: string, key: string, size: number): 
 
 /**
  * The sha256 of the file at each of `keys` as the last manifest listed it, while the file on the disk is still the one that was read. A key that no
- * manifest listed, or whose file is gone or has changed since, is left out: "not known". No file is read. A failure of the database is thrown, and so
- * is a failure to look at a file.
+ * manifest listed, or whose file is gone or has changed since, is left out: "not known". One whose file could not be looked at stands in `unlooked` with
+ * the failure, which says nothing of the others. No file is read. A failure of the database is thrown.
  */
-export async function listedHashesOf(spaceId: string, keys: readonly string[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  if (keys.length === 0) return out;
+export async function listedHashesOf(spaceId: string, keys: readonly string[]): Promise<{ hashes: Map<string, string>; unlooked: Map<string, unknown> }> {
+  const hashes = new Map<string, string>(), unlooked = new Map<string, unknown>();
+  if (keys.length === 0) return { hashes, unlooked };
   const cached = await readStoredById<HashCacheDoc>(spaceCollection(spaceId, 'fileHashes'), keys.flatMap(cacheKeysOf), { size: 1, mtimeMs: 1, sha256: 1 });
   for (const [relPath, entry] of cached) {
-    const onDisk = await lstatIfPresent(path.join(spaceFilesRoot(spaceId), relPath));
-    if (onDisk?.isFile() && isStillTheFiles(entry, onDisk)) out.set(toDocId(relPath), entry.sha256);
+    try {
+      const onDisk = await lstatIfPresent(path.join(spaceFilesRoot(spaceId), relPath));
+      if (onDisk?.isFile() && isStillTheFiles(entry, onDisk)) hashes.set(toDocId(relPath), entry.sha256);
+    } catch (err) {
+      if (!isFileSystemError(err)) throw err;
+      unlooked.set(toDocId(relPath), err);
+    }
   }
-  return out;
+  return { hashes, unlooked };
 }
 
 /**

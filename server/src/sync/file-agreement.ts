@@ -83,25 +83,28 @@ export async function agreedVersions(
 /**
  * What a peer's copy of the file at `key` (resolved key, never the peer's spelling) with `incomingSha256` becomes here, read from the
  * live row: `write` (no live file), `skip` (the same bytes, or the agreed version while ours moved on), `replace` (ours is still the
- * agreed version) or `conflict-copy`. A row deleted here, or one with no hash recorded, is no live copy to keep.
+ * agreed version) or `conflict-copy`. A row deleted here, or one with no hash recorded, is no live copy to keep. `ours` is the version the live row
+ * names.
  */
 export async function decidePeerCopy(
   spaceId: string, key: string, incomingSha256: string, peerId: string,
-): Promise<{ action: FilePullAction; sameBytes: boolean }> {
+): Promise<{ action: FilePullAction; sameBytes: boolean; ours?: { sha256: string; sizeBytes: number } }> {
   const row = await col<SyncedFileMeta>(spaceCollection(spaceId, 'files')).findOne(
     asFilter<SyncedFileMeta>({ ...LIVE_FILE_ROW, _id: toDocId(key) }),
-    { projection: { sha256: 1, [syncBasePath(peerId)]: 1 } },
+    { projection: { sha256: 1, sizeBytes: 1, [syncBasePath(peerId)]: 1 } },
   );
   const live = row && typeof row.sha256 === 'string' ? { path: key, sha256: row.sha256 } : undefined;
   const base = row?.syncBase?.[peerId];
   const action = decideFilePull(live, { path: key, sha256: incomingSha256 }, typeof base === 'string' ? base : undefined);
-  return { action, sameBytes: live?.sha256 === incomingSha256 };
+  return { action, sameBytes: live?.sha256 === incomingSha256, ...(row && live ? { ours: { sha256: live.sha256, sizeBytes: row.sizeBytes } } : {}) };
 }
 
-/** Does an open conflict, with any peer, hold a copy beside the file at `key`? */
-export async function hasOpenCopy(spaceId: string, key: string): Promise<boolean> {
-  return await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
-    .findOne(asFilter<ConflictDoc>({ originalPath: key, conflictPath: { $type: 'string' } }), { projection: { _id: 1 } }) !== null;
+/** Does an open conflict of the file at `key`, with any peer, hold a copy of the version `sha256`? A copy that was recorded without its hash may. */
+export async function openCopyMayHold(spaceId: string, key: string, sha256: string): Promise<boolean> {
+  const mayBe = { $in: [sha256, null] };
+  return await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts')).findOne(asFilter<ConflictDoc>({
+    originalPath: key, conflictPath: { $type: 'string' }, $or: [{ sha256: mayBe }, { olderCopies: { $elemMatch: { sha256: mayBe } } }],
+  }), { projection: { _id: 1 } }) !== null;
 }
 
 /**

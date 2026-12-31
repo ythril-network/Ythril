@@ -575,27 +575,38 @@ function earlierVersionsOf(spaceId: string, path: string, erased: string, agreed
 const VERSION_READ_STEP = declareStep('File tombstone version read');
 
 /**
- * The file rows of `ids` (a row's id is its path), with what a tombstone records of the version it erases, and whether they were READ:
- * `known: false` is a read that failed, which is not "the path has no row" and is said apart (`versionUnknown` on the tombstone, so
- * {@link covers} never takes it for a delete of nothing).
+ * The file rows of `ids` (a row's id is its path), with what a tombstone records of the version it erases, and the paths of which that is `unknown`: a
+ * read or a look that failed, which is not "the path has no row" and is said apart (`versionUnknown` on the tombstone, so {@link covers} never takes it
+ * for a delete of nothing). A look that fails at one file takes nothing from the others.
  *
  * A file can lie here without a row, and a member can offer the same content under a row of its own. Its deletion names the hash that the last
  * manifest listed ({@link listedHashesOf}): without one it would keep nothing away, and the next cycle would fetch the file again.
  */
-async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ rows: Map<string, ErasedRow>; known: boolean }> {
-  try {
-    const rows = await readStoredById<ErasedRow>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1, syncBase: 1 });
-    for (const [key, sha256] of await listedHashesOf(spaceId, ids.filter(id => !rows.has(id)))) rows.set(key, { sha256 });
-    return { rows, known: true };
-  } catch (err) {
+async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ rows: Map<string, ErasedRow>; unknown: ReadonlySet<string> }> {
+  const notRead = (paths: readonly string[], err: unknown): ReadonlySet<string> => {
     // Never the act's failure. The stamps are what a tombstone KNOWS of the version it erases, and a bare tombstone shadows
     // less (the stated limit of one held from before this release) and deletes exactly as it did. A store that is down fails
     // the write that follows, which is where the act answers it: failing here instead put a READ before the write and kept
     // the one failure the doors are held to (a failed bulk write, `a-store-failure-answers-alike-on-every-door-db`) from
     // ever being met. Said through the shared reporter for every status (once per window), and the tombstones it stamps say their
     // version is unknown, not absent.
-    reportReadBeforeAnAnswer(VERSION_READ_STEP, spaceId, err, { count: ids.length, when: 'next write' });
-    return { rows: new Map(), known: false };
+    reportReadBeforeAnAnswer(VERSION_READ_STEP, spaceId, err, { count: paths.length, when: 'next write' });
+    return new Set(paths);
+  };
+  let rows: Map<string, ErasedRow>;
+  try {
+    rows = await readStoredById<ErasedRow>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1, syncBase: 1 });
+  } catch (err) {
+    return { rows: new Map(), unknown: notRead(ids, err) };
+  }
+  const withoutRow = ids.filter(id => !rows.has(id));
+  try {
+    const { hashes, unlooked } = await listedHashesOf(spaceId, withoutRow);
+    for (const [key, sha256] of hashes) rows.set(key, { sha256 });
+    const [failure] = unlooked.values();
+    return { rows, unknown: unlooked.size > 0 ? notRead([...unlooked.keys()], failure) : new Set() };
+  } catch (err) {
+    return { rows, unknown: notRead(withoutRow, err) };
   }
 }
 
@@ -650,7 +661,7 @@ export async function writePendingFileTombstones(
   // version and content hash of each file ROW. The hash is the row's, never the bytes' — the bytes may be the next thing
   // to go, and a row hash costs no read of them. A path with no row (derived sidecar, an orphan) is stamped with the issuer, and with
   // the hash the last manifest listed when there is one: a version and a hash nobody knows are not guessed.
-  const { rows, known } = await readFileRows(spaceId, unique);
+  const { rows, unknown } = await readFileRows(spaceId, unique);
   const issuer = authorRef().instanceId;
   const pending: PendingFileTombstones = { spaceId, generation, docs: unique.map((p): StoredFileTombstone => {
     const row = rows.get(p);
@@ -662,8 +673,8 @@ export async function writePendingFileTombstones(
       // This instance's own act: the local mark "issued here" (`sync/issued-here.ts`), which no arrival carries and no peer's text can set.
       ...issuedHereStamp(),
       ...(typeof row?.seq === 'number' ? { rowSeq: row.seq } : {}),
-      // The read failed: no row means nothing was read, and the tombstone says so (`covers`).
-      ...(!known ? { versionUnknown: true as const } : {}),
+      // The read or the look failed: nothing is known of what it erases, and the tombstone says so (`covers`).
+      ...(unknown.has(p) ? { versionUnknown: true as const } : {}),
       ...(erased !== undefined ? { contentHash: erased } : {}),
       ...(earlier.length > 0 ? { alsoErases: earlier } : {}),
     };

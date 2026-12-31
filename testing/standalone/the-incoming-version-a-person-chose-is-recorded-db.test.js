@@ -16,7 +16,7 @@
  *  - A stop between the record and the placing: the same choice finishes it, with the analysis; every other choice leaves a record of the
  *    file that stays.
  *  - Where the file had been deleted here, both of these leave no record: none names a file that is not there.
- *  - A copy that cannot be read holds up no choice that only deletes it.
+ *  - A copy whose content is damaged holds up no choice that only deletes it. One that could not be read this time does, since the record may name it.
  *  - A stop between the placing and the closing: the same choice closes the conflict, and no older copy takes the place of the chosen one.
  *  - An upload of the file at the same moment: the record names the bytes that stand there, and the chosen version is either in place, or
  *    replaced by an upload that came after it, or still the copy of an open conflict. That last end is answered `409 write_race_lost`.
@@ -65,7 +65,7 @@ const say = (res) => `${res.code} ${JSON.stringify(res.body)}`;
 /** The code of the refusal, wherever the door puts it. */
 const codeOf = ({ res }) => res.body?.failed?.[0]?.code ?? res.body?.code;
 const keepIncoming = (id) => acts.conflicts.resolve(id, 'keep-incoming');
-const upload = (content) => acts.post('upload', { query: { path: FILE }, body: Buffer.from(content), headers: { 'content-type': 'application/octet-stream' } });
+const upload = (content, file = FILE) => acts.post('upload', { query: { path: file }, body: Buffer.from(content), headers: { 'content-type': 'application/octet-stream' } });
 
 /** What the analysis of our version left on the record, and what a person wrote there. */
 const ANALYSED = { embeddingStatus: 'complete', excerpt: 'what our version says', chunkCount: 2, mediaJobError: 'a remark about our version' };
@@ -73,12 +73,12 @@ const WRITTEN = { description: 'what a person wrote', tags: ['kept'] };
 
 /** Our file, uploaded here and analysed, and an open conflict whose copy holds the member's version. */
 let seq = 0;
-async function conflict({ ours = OURS, theirs = THEIRS } = {}) {
-  const up = await upload(ours);
+async function conflict({ ours = OURS, theirs = THEIRS, file = FILE } = {}) {
+  const up = await upload(ours, file);
   assert.ok([201, 202].includes(up.code), `fixture: the upload was refused: ${say(up)}`);
-  await acts.door.coll(S, 'files').updateOne({ _id: FILE }, { $set: { ...ANALYSED, ...WRITTEN } });
-  await acts.door.mongo.col(mediaJobs(S)).updateOne({ _id: FILE }, { $set: { status: 'complete' } });
-  return acts.conflicts.seed({ id: `chosen-${++seq}`, original: FILE, originalContent: ours, conflict: COPY, conflictContent: theirs });
+  await acts.door.coll(S, 'files').updateOne({ _id: file }, { $set: { ...ANALYSED, ...WRITTEN } });
+  await acts.door.mongo.col(mediaJobs(S)).updateOne({ _id: file }, { $set: { status: 'complete' } });
+  return acts.conflicts.seed({ id: `chosen-${++seq}`, original: file, originalContent: ours, conflict: COPY, conflictContent: theirs });
 }
 
 /** Add an older copy to the conflict, as two arrivals of the member leave it. Answers what it holds. */
@@ -140,6 +140,18 @@ async function whileNothingIsPlaced(fn) {
     return Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}'`), { code: 'EBUSY' }));
   };
   try { return { answer: await fn(), refused }; } finally { fsp.rename = real; }
+}
+
+/** `fn` while the file at `rel` cannot be opened; answers how often that was tried. */
+async function whileNotOpened(rel, fn) {
+  const real = fsp.open;
+  let refused = 0;
+  fsp.open = (at, ...how) => {
+    if (path.resolve(String(at)) !== path.resolve(abs(rel))) return real(at, ...how);
+    refused++;
+    return Promise.reject(Object.assign(new Error(`EMFILE: too many open files, open '${at}'`), { code: 'EMFILE', errno: -24, syscall: 'open', path: String(at) }));
+  };
+  try { return { answer: await fn(), refused }; } finally { fsp.open = real; }
 }
 
 describe('the incoming version a person chose is recorded as it takes the file\'s place', { skip }, () => {
@@ -264,10 +276,10 @@ describe('the incoming version a person chose is recorded as it takes the file\'
 
   describe('a stop after the record, before the file is in place', () => {
     /** The state such a stop leaves: the record is the new bytes', the file is not. */
-    async function stopped() {
-      const id = await conflict();
+    async function stopped(file = FILE) {
+      const id = await conflict({ file });
       const { recordArrivedFile } = await import('../../server/dist/files/file-meta.js');
-      await recordArrivedFile(S, FILE, Buffer.byteLength(THEIRS), sha(THEIRS), { instanceId: MEMBER, instanceLabel: 'A peer' });
+      await recordArrivedFile(S, file, Buffer.byteLength(THEIRS), sha(THEIRS), { instanceId: MEMBER, instanceLabel: 'A peer' });
       return id;
     }
 
@@ -304,6 +316,30 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         assert.equal(await conflictOf(id), null);
       });
     }
+
+    it('keep-local, where our file lies under the decomposed spelling of its name: the record is that of our file again, with what a person wrote', async () => {
+      const [NAME, HELD] = ['caf\u00e9.txt', 'cafe\u0301.txt'];
+      const id = await stopped(NAME);
+      fs.renameSync(abs(NAME), abs(HELD));
+      const res = await acts.conflicts.resolve(id, 'keep-local');
+      assert.equal(res.code, 200, say(res));
+      assert.equal(read(HELD), OURS);
+      const row = await rowOf(NAME);
+      assert.deepEqual({ sha256: row?.sha256, description: row?.description, tags: row?.tags }, { sha256: sha(OURS), ...WRITTEN });
+    });
+
+    it('keep-local, where the copy cannot be opened this time: nothing is deleted, and the same choice works later', async () => {
+      const id = await stopped();
+      const { answer, refused } = await whileNotOpened(COPY, () => acts.conflicts.resolve(id, 'keep-local'));
+      assert.ok(refused > 0, 'fixture: the copy was never opened');
+      assert.ok(answer.code >= 500, `answered ${say(answer)} although nobody knows whether the record names the copy`);
+      assert.deepEqual([read(FILE), has(COPY) && read(COPY)], [OURS, THEIRS]);
+      assert.ok(await conflictOf(id), 'the conflict was closed');
+      const again = await acts.conflicts.resolve(id, 'keep-local');
+      assert.equal(again.code, 200, say(again));
+      assert.deepEqual(await wrongWith(OURS), []);
+      assert.equal(has(COPY), false);
+    });
   });
 
   it('a stop after the file is in place: the same choice closes the conflict, and no older copy takes the place of the chosen one', async () => {

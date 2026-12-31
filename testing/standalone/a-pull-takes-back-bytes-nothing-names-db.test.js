@@ -32,6 +32,7 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
@@ -253,6 +254,31 @@ describe('the pull keeps what nothing names, and says what it refuses', { skip }
       door.seedPeerFile(S, file[0], LATER);
       await door.sync();
       assert.equal(onDisk(file[0]) && readLocal(file[0]), LATER, 'the deletion keeps away a version that it did not erase');
+    });
+
+    it('that are deleted together, one of which cannot be looked at: every other deletion names what it erased, and that one says that it does not know', async () => {
+      const { writePendingFileTombstones } = await import('../../server/dist/files/tombstones.js');
+      const [unseen, listed, recorded] = ['unseen', 'listed', 'recorded'].map(n => [`folder/${n}.html`, `the content of ${n}`]);
+      const all = [unseen, listed, recorded];
+      all.forEach(hold);
+      await door.coll(S, 'files').insertOne(build.filemeta(S, recorded[0], 3, { author: PEER_AUTHOR, sizeBytes: recorded[1].length, sha256: sha(recorded[1]) }));
+      door.state.record = NO_ANSWER['an error'];
+      await door.sync();
+      const real = fsp.lstat;
+      let refused = 0;
+      fsp.lstat = (at, ...how) => {
+        if (path.resolve(String(at)) !== path.resolve(door.localFilesRoot(S), unseen[0])) return real(at, ...how);
+        refused++;
+        return Promise.reject(Object.assign(new Error(`EIO: i/o error, lstat '${at}'`), { code: 'EIO', errno: -5, syscall: 'lstat', path: String(at) }));
+      };
+      let docs;
+      try { ({ docs } = await writePendingFileTombstones(S, all.map(([n]) => n))); } finally { fsp.lstat = real; }
+      assert.ok(refused > 0, 'fixture: nobody looked at the file');
+      assert.deepEqual(docs.map(d => ({ path: d.path, contentHash: d.contentHash, versionUnknown: d.versionUnknown })), [
+        { path: unseen[0], contentHash: undefined, versionUnknown: true },
+        { path: listed[0], contentHash: sha(listed[1]), versionUnknown: undefined },
+        { path: recorded[0], contentHash: sha(recorded[1]), versionUnknown: undefined },
+      ]);
     });
 
     it('whose record is not taken, because an earlier file of that name was deleted here, are recorded as arrived from the member', async () => {
