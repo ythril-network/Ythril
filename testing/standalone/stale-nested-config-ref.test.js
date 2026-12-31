@@ -150,16 +150,20 @@ describe('no NEW site holds a nested config reference across an await and writes
    *
    * So the scan follows the binding's scope: from the binding line, count braces and stop when the block
    * that declared it closes. Nothing outside that block can be writing through this binding.
+   *
+   * A place in the list (`findIndex`) is held to the same rule, and a read with it counts too.
    */
   function scanFile(src) {
     const lines = strip(src).split(/\r?\n/);
     const hits = [];
     lines.forEach((line, i) => {
-      const bind = line.match(/(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\w+\.)*(?:spaces|tokens|networks)\b[^=]*\.find\(/);
+      const bind = line.match(/(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:\w+\.)*(?:spaces|tokens|networks)\b[^=]*\.find(Index)?\(/);
       if (!bind) return;
       const name = bind[1];
-      const writeRe = new RegExp(
-        `\\b${name}\\.[A-Za-z_$][\\w$]*\\s*(?:=[^=]|\\+\\+|--|\\.push\\(|\\.splice\\()|\\bdelete\\s+${name}\\.`);
+      const writeRe = bind[2]
+        ? new RegExp(`\\[\\s*${name}\\s*\\]|\\.splice\\(\\s*${name}\\b`)
+        : new RegExp(
+          `\\b${name}\\.[A-Za-z_$][\\w$]*\\s*(?:=[^=]|\\+\\+|--|\\.push\\(|\\.splice\\()|\\bdelete\\s+${name}\\.`);
 
       let depth = 0, sawAwait = false;
       for (let j = i + 1; j < lines.length; j++) {
@@ -222,5 +226,20 @@ describe('no NEW site holds a nested config reference across an await and writes
       '}',
     ].join('\n');
     assert.equal(scanFile(safeAwaitFirst).length, 0, 'binding AFTER the await is the fix, not a finding');
+  });
+
+  it('the scan detects a place in the list that is held across an await, and none that is taken after it', () => {
+    const held = [
+      'async function f() {',
+      '  const idx = config.spaces.findIndex(s => s.id === id);',
+      '  if (idx < 0) return null;',
+      '  const label = await readLabel(id);',
+      '  config.spaces[idx]!.label = label;',
+      '}',
+    ];
+    assert.deepEqual(scanFile(held.join('\n')).map(h => [h.line, h.at]), [[2, 5]]);
+    const [open, bind, gone, wait, write, close] = held;
+    assert.deepEqual(scanFile([open, wait, bind, gone, write, close].join('\n')), []);
+    assert.deepEqual(scanFile(held.with(4, '  config.networks.splice(idx, 1);').join('\n')).map(h => h.at), [5]);
   });
 });
