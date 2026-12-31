@@ -15,6 +15,8 @@
  * A deletion that the file has passed is not sent to members any more, and the record is offered to them again with the content. A file that is uploaded
  * here, or moved here, at a path that another member had deleted has passed that deletion as well.
  *
+ * Beside a new file at the path, the deleted content that a member brings is kept as a conflict copy, whoever made the deletion.
+ *
  * The sender's half: "that file was deleted" is an answer about content whose record is there. Given before the record arrived it is not kept, and the
  * content is offered again. Kept, it ends after a day or a day and a half.
  *
@@ -128,6 +130,9 @@ describe('the content of a file whose path has a held deletion', { skip }, () =>
     'the entry that was deleted here had a higher version than the new file': {
       version: 7, set: async (p) => { await deleteEntryHere(p, { rowSeq: 500 }); await deliverRecord(p, { createdAt: LATER }); },
     },
+    'an entry was deleted here, and the record that stands there now names neither a version nor its content': {
+      version: 0, set: async (p) => { await deleteEntryHere(p, { rowSeq: 500 }); await recordFrom(p, { seq: 0, createdAt: EARLIER }); },
+    },
     'a member sent an old deletion of this instance back, and it had been of another file': {
       version: 7,
       set: async (p) => {
@@ -193,6 +198,24 @@ describe('the content of a file whose path has a held deletion', { skip }, () =>
     }
     assert.deepEqual(stored, atEvery(UPLOADS, false));
   });
+
+  /** Whether a member still lists the deleted file or somebody uploaded the same content there again is not known here, so nothing is refused on a guess. */
+  for (const [whose, held] of Object.entries({ 'another member\'s deletion': () => ({}), 'a deletion made here': () => ({ issuer: door.instanceId, issuedHere: true }) })) {
+    it(`deleted content that a member brings is kept as one copy beside a new file here, at every door, with ${whose}`, async () => {
+      const next = 'a new file at the path', found = {}, expected = {};
+      for (const [i, [name, arrives]] of Object.entries(DOORS).entries()) {
+        const p = `beside-the-new-file-${i}.txt`;
+        await hold(p, held());
+        const made = await postWhole(bytes, { space: S, path: p, content: next, token: USER_TOKEN });
+        assert.ok([201, 202].includes(made.code), JSON.stringify(made));
+        await arrives(p);
+        const copies = (await door.coll(S, 'conflicts').find({}).toArray()).filter(c => JSON.stringify(c).includes(p)).length;
+        found[name] = { copies, sha256: (await row(p))?.sha256 };
+        expected[name] = { copies: 1, sha256: sha(next) };
+      }
+      assert.deepEqual(found, expected);
+    });
+  }
 
   it('an upload in parts that was refused while it asked for room stays refused when its record lands before the end, and is stored when it is sent again', async () => {
     const p = 'the-record-lands-in-between.txt';
