@@ -724,7 +724,9 @@ answer is lost is read back while the hold is still held. On the serving instanc
   `POST /api/files/:spaceId` for that path, whose hash is the erased content's, are answered `200 { tombstoned: true }`
   and not stored. Another member's deletion that lets the record of a file in lets its content in too: where the metadata
   stands here and no held tombstone refuses it, the bytes are stored when the peer that delivered the record, or its author,
-  uploads them. A file that was deleted on this instance stays deleted, an entry whose bytes had not arrived yet included. **A delete counts from the moment its bytes are gone, not from its publication**: a delete writes its
+  uploads them. While its tombstone is held, a file that was deleted on this instance stays deleted, an entry whose bytes had
+  not arrived yet included. When its author sends the record again, the entry stands here without its content, and the log
+  names such files once. **A delete counts from the moment its bytes are gone, not from its publication**: a delete writes its
   tombstone first and publishes it once the file is removed, and in between it shadows exactly as a published one does —
   by version for metadata, by content hash for bytes, at the metadata writer, the manifest download (re-asked right
   before the bytes are written) and both byte doors. A delete whose file is still there shadows nothing; one whose path
