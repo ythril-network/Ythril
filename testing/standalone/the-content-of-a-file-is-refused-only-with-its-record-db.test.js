@@ -382,6 +382,27 @@ describe('the content of a file whose path has a held deletion', { skip }, () =>
       assert.ok(await door.coll(S, 'files').findOne({ _id: 'empty.txt', [`syncBase.${PEER}`]: sha('') }), 'the empty file was offered, and what the member answered was not taken for a delivery');
     });
 
+    /** The first offer of a file is answered with `status` and `json`; then a person edits its description, which sends the record again. */
+    const uploadsAfterAnEdit = async (p, status, json) => {
+      await makeFiles({ [p]: CONTENT });
+      door.state.fileUpload = (_req, res) => { if (uploadsOf(p).length > 1) return false; res.status(status).json(json); return true; };
+      await door.sync();
+      await door.sync();
+      assert.equal(uploadsOf(p).length, 1, 'fixture: the answer was not kept');
+      const { updateFileMeta } = await import('../../server/dist/files/file-meta.js');
+      await updateFileMeta(S, p, { description: 'said in other words' });
+      await door.sync();
+      return uploadsOf(p).length;
+    };
+
+    it('when it has the record: the content is offered again as soon as the record is sent again', async () => {
+      assert.equal(await uploadsAfterAnEdit('edited.txt', 200, { tombstoned: true }), 2);
+    });
+
+    it('a refusal of the content itself is not ended by an edit of the description', async () => {
+      assert.equal(await uploadsAfterAnEdit('refused.txt', 400, { error: 'refused' }), 1);
+    });
+
     it('answers that end together are asked again over several cycles, at most 100 files in one', async () => {
       const names = Array.from({ length: 110 }, (_, i) => `many-${i}.txt`);
       await makeFiles(Object.fromEntries(names.map(p => [p, `content of ${p}`])));

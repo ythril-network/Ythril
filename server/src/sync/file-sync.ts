@@ -37,13 +37,14 @@ import { ackedPositionFrom, confirmedPosition, recordFileTombstoneAck } from './
 import { decideFilePull, decideFilePush, conflictCopyPath, isInstanceLocalFile } from './file-conflict.js';
 import { agreedVersions, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, syncBasePath, type HeldCopy } from './file-agreement.js';
 import { noteSent } from './sent-unconfirmed.js';
+import { readMemberSpaceMark } from './member-space-mark.js';
 import { peerFileSpaceId } from './space-map.js';
 import { deliveryOfMember } from './deletion-authority.js';
 import { declinedCountOf, refusedCountOf, sayPeerDeclined, sayPeerRefused } from './decline-report.js';
 import { serverCursorOf } from './position-run-pager.js';
 import { MAX_TRANSFER_PAGES, stopAtPageBound, type TransferOutcome } from './watermark.js';
 import { TransferPlaces } from './file-tombstone-place.js';
-import { noteToldTombstoned, wasToldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
+import { dropToldTombstoned, noteToldTombstoned, toldTombstoned, noteRefusedUpload, wasRefusedUpload, offerOf } from './told-tombstoned.js';
 import { pushStoredFile, type SendUpload } from './file-push.js';
 import { endsTurn, refusalOf, transferRefusal, turnSignal, type ExchangeTurn, type TransferRefusal } from './held-answer.js';
 import { isShuttingDown } from '../lifecycle.js';
@@ -69,6 +70,13 @@ import type { RoomSide } from './waits-for-room.js';
  * cost its read too, and a space holding many of them must not pay that read for every one of them every cycle.
  */
 export const MAX_FILE_REPAIRS_PER_CYCLE = 25;
+
+/**
+ * The most files a peer is asked about again in one cycle and space, after it told long ago that they were deleted (`sync/told-tombstoned.ts`). A peer
+ * that holds the deletions of a large tree told so for every file of it, in one cycle; asked about all of them at once, one cycle in every day would be
+ * that long. The rest is asked about in the next cycles.
+ */
+const ASKED_AGAIN_PER_CYCLE = 100;
 
 /** The one answer that says a peer took a page of deletions. Not every success: a proxy can answer 202 or 204 for a page the peer never took. */
 const PAGE_TAKEN = 200;
@@ -680,6 +688,10 @@ export async function syncFiles(
     // raise as a conflict; with no agreement recorded yet, the newer file wins as before.
     if (doPush) {
     const peerManifestMap = new Map(manifest.map(e => [toDocId(e.path), e]));
+    // Our records up to this position went to the peer over this network. It judges the content of a file by its record, so what it answers about a file
+    // whose record lies above it says nothing about the next cycle.
+    const recordsPushedTo = readMemberSpaceMark(networkId, member.instanceId, spaceId, 'lastPosPushed') ?? 0;
+    let askedAgain = 0;
     let offeredAll = true;
     for (const [localPath, localEntry] of oursMap) {
       if (turn && !turn.mayContinue()) { offeredAll = false; break; }
@@ -694,10 +706,19 @@ export async function syncFiles(
       // refused them, or that it kept the copy it lists (`sync/told-tombstoned.ts`).
       const listed = peerManifestMap.get(localPath);
       const offer = offerOf(localEntry.sha256, listed?.sha256);
-      const told = wasToldTombstoned(member.instanceId, spaceId, localPath, offer);
+      const pos = held.get(localPath)?.pos ?? 0;
+      const recordIsThere = pos <= recordsPushedTo;
+      const told = toldTombstoned(member.instanceId, spaceId, localPath, offer, pos);
       const refused = wasRefusedUpload(member.instanceId, spaceId, localPath, offer);
-      if (decideFilePush(localEntry, listed, bases.get(localPath), told || refused) === 'skip') continue;
+      if (decideFilePush(localEntry, listed, bases.get(localPath), told === 'yes' || refused) === 'skip') continue;
       if (!withoutRoom.offers(localEntry.size)) continue;
+      if (told === 'was') {
+        // A bounded number in one cycle; the others wait for the next one. What it told is dropped, whatever comes of this offer: a file that fails each time
+        // must not keep the others from their turn.
+        if (askedAgain >= ASKED_AGAIN_PER_CYCLE) { offeredAll = false; continue; }
+        askedAgain++;
+        dropToldTombstoned(member.instanceId, spaceId, localPath);
+      }
       try {
         // The bytes are read where the manifest found them (the on-disk spelling), never at the NFC key the loop is keyed by.
         const absPath = (await heldFileAt(spaceId, localEntry.diskPath)).abs;
@@ -725,12 +746,14 @@ export async function syncFiles(
         const outcome = await pushStoredFile({
           peerId: member.instanceId, abs: absPath, size: localEntry.size, sha256: localEntry.sha256, send,
           onSent: sha256 => noteSent(member.instanceId, spaceId, localPath, sha256),
+          inRanges: told === 'was' || !recordIsThere,
         });
         if (outcome.kind === 'tombstoned') {
           // `200 { tombstoned: true }`: the peer holds a tombstone for exactly these bytes and stored nothing. Not a failure
           // (an older sender would read one as such and upload again), and not a delivery either — remembered, so the
-          // next cycle does not send the same bytes to be refused the same way (`sync/told-tombstoned.ts`).
-          noteToldTombstoned(member.instanceId, spaceId, localPath, offer);
+          // next cycle does not send the same bytes to be refused the same way (`sync/told-tombstoned.ts`). Not before the
+          // peer had the record: with it, the answer can be another one.
+          if (recordIsThere) noteToldTombstoned(member.instanceId, spaceId, localPath, offer, pos);
         } else if (outcome.kind === 'kept') {
           // The peer kept its own copy (ours is a conflict copy there, or it moved past the version we sent): no agreed hash, and the same
           // bytes are not offered again over the same copy. A peer that no longer has the file is offered them again.

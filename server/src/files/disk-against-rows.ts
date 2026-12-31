@@ -50,9 +50,9 @@ export { FILE_MISMATCH_CLASSES, type FileMismatchClass };
 
 /**
  * What a read of a space's top-level file rows keeps: the hash and processing state the row records, whether it is soft-deleted, and -
- * for the pull - the hash this instance and a peer last both held.
+ * for the exchange with a peer - the hash this instance and that peer last both held, and the row's position here.
  */
-export interface HeldRow { sha256?: string; embeddingStatus?: string; deletedAt?: string; syncBase?: Record<string, string> }
+export interface HeldRow { sha256?: string; embeddingStatus?: string; deletedAt?: string; syncBase?: Record<string, string>; pos?: number }
 
 /**
  * Why the bytes already on disk at `key` (hash `diskSha256`) need their record brought up to date - or `null` when they do not.
@@ -73,23 +73,24 @@ export function repairReasonOf(row: HeldRow | undefined, diskSha256: string, key
 /** The peer a pull reads the agreed hash of: its instance id, and the Mongo path the base is kept under (`syncBasePath`). */
 export interface HeldRowsPeer { peerId: string; baseKey: string }
 
-type RowRead = FileMetaDoc & { syncBase?: Record<string, string> };
+type RowRead = FileMetaDoc & { syncBase?: Record<string, string>; pos?: number };
 
 /**
  * The top-level file rows of a space as the comparison needs them, by id: a full cursor, projected, under the store bound, so a read
  * that hangs ends at the bound and is the caller's failure. Chunk and sidecar rows (`parentFileId`) are not files here. With `peer`, the
- * row also carries the base recorded for that peer.
+ * row also carries the base recorded for that peer, and its position, which says whether the peer was sent this record.
  */
 export async function heldRowsFor(spaceId: string, peer?: HeldRowsPeer): Promise<Map<string, HeldRow>> {
   return withinHousekeepingBound(async () => {
     const docs = await col<RowRead>(spaceCollection(spaceId, 'files'))
       .find(asFilter<RowRead>({ parentFileId: { $exists: false } }),
-        { projection: { _id: 1, sha256: 1, embeddingStatus: 1, deletedAt: 1, ...(peer ? { [peer.baseKey]: 1 } : {}) } }).toArray();
+        { projection: { _id: 1, sha256: 1, embeddingStatus: 1, deletedAt: 1, ...(peer ? { [peer.baseKey]: 1, pos: 1 } : {}) } }).toArray();
     return new Map(docs.map(d => [String(d._id), {
       ...(d.sha256 !== undefined ? { sha256: d.sha256 } : {}),
       ...(d.embeddingStatus !== undefined ? { embeddingStatus: d.embeddingStatus } : {}),
       ...(d.deletedAt !== undefined ? { deletedAt: d.deletedAt } : {}),
       ...(peer && d.syncBase?.[peer.peerId] !== undefined ? { syncBase: { [peer.peerId]: String(d.syncBase[peer.peerId]) } } : {}),
+      ...(peer && typeof d.pos === 'number' ? { pos: d.pos } : {}),
     } satisfies HeldRow]));
   });
 }
