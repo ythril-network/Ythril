@@ -494,7 +494,7 @@ the second factor, the quota and the expiry recorded on both sides of the diff.
 | Refusal | Meaning |
 | --- | --- |
 | `400` | `rights` would give a [library access token](#library-access-tokens) admin or space access |
-| `409` | the edit would take `instanceAdmin` from the last administrator token the server admits (see [Revoke a Token](#revoke-a-token)); nothing is changed |
+| `409` | the edit would take `instanceAdmin` from the last administrator token that counts (see [Revoke a Token](#revoke-a-token)), or set `mfa: "required"` on it while no second factor is set up: set up the second factor first. Nothing is changed |
 
 > **A SPACE ADMINISTRATOR may manage only the tokens of the spaces it administers.** A token is X's administrator
 > when its rights grant `spaceAdmin` for X (`rights.spaceAdmin.spaces` names X). The `admin` rung on all four data
@@ -597,7 +597,7 @@ DELETE /api/tokens/:id
 | --- | --- |
 | `404` | no token with that id |
 | `403` | you are not an instance administrator and this token is not yours to manage: it reaches spaces you do not administer, holds `instanceAdmin` or `createSpaces`, is bound to a network peer, or has no rights matrix. The body carries `refusals` naming which — the same shape `PATCH` answers with |
-| `409` | it is the last administrator token the server admits: no other has `instanceAdmin`, has not expired, is no library access token and is bound to no network peer |
+| `409` | it is the last administrator token that counts: no other has `instanceAdmin`, has not expired, is no library access token, is bound to no network peer, is no connector's token and, while no second factor is set up, asks for none (`mfa: "required"`). A token that expires in the future counts while it is live |
 | `500` | the token was listed but could not be removed, and **is still valid**. A server-side inconsistency between the token list and the stored config; retrying will not help |
 
 **The scope refusal is answered before the last-admin check**, deliberately: the other order would tell a

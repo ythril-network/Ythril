@@ -76,6 +76,6 @@ When you perform an admin action, the UI prompts for a 6-digit code. **Each code
 
 ### Disabling
 
-Click **Disable MFA**. This **requires a current 6-digit code** — you cannot turn MFA off without your authenticator, which is deliberate: a stolen admin token must not be able to silently remove the second factor.
+Click **Disable MFA**. This **requires a current 6-digit code** — you cannot turn MFA off without your authenticator, which is deliberate: a stolen admin token must not be able to silently remove the second factor. While every administrator token that counts is set to always ask for a code, MFA stays on: let one of them not ask for it first ([which tokens count](../integration-guide/07-tokens-api.md#revoke-a-token)).
 
 **Lost your authenticator?** Because disabling needs a code, recovery is an operator action on the host: remove the `totpSecret` entry from `secrets.json` in the instance's config directory and restart. MFA is then disabled and you can re-enrol.

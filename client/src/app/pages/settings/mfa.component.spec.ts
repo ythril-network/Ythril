@@ -166,6 +166,20 @@ describe('MfaComponent — a 429 MFA_LOCKED is shown, on the confirm and on the 
     expect(fixture.nativeElement.textContent).toContain(lockText());
   });
 
+  it('a disable that the server refuses with 409 says why, and disables nothing', () => {
+    const reason = 'Cannot turn the second factor off while every admin token asks for one. Let one admin token not ask for it first.';
+    const refused = new HttpErrorResponse({ status: 409, statusText: 'Conflict', error: { error: reason } });
+    const fixture = setup({ getMfaStatus: () => of({ enabled: true }), disableMfa: () => throwError(() => refused) });
+    const cmp = fixture.componentInstance;
+    cmp.startDisable();
+    cmp.confirmDisable();
+    fixture.detectChanges();
+    expect(cmp.disabling()).toBe(false);
+    expect(cmp.enabled()).toBe(true);
+    expect(cmp.state()).toBe('disabling');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')?.textContent).toContain(reason);
+  });
+
   it('a plain failure of the disable still shows no lock sentence', () => {
     const fixture = setup({ getMfaStatus: () => of({ enabled: true }), disableMfa: () => throwError(() => new HttpErrorResponse({ status: 500 })) });
     const cmp = fixture.componentInstance;

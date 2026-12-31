@@ -30,6 +30,8 @@
  * mint route refuses `admin` as an input so a divergent pair cannot be created.
  */
 import type { TokenRights } from '../config/rights-shape.js';
+import type { TokenRecord } from '../config/types.js';
+import { mfaRequiredFor } from './mfa-policy.js';
 import { peerBoundTo } from './peer-bound.js';
 import { tokenIsLive } from './token-liveness.js';
 
@@ -40,24 +42,41 @@ interface AdministratorRow {
   rights?: TokenRights | null;
   expiresAt: string | null;
   schemaLibrary?: boolean;
-}
-
-/** An administrator a guard admits: not one that expired, a library access token (refused everywhere) or a peer's (the sync doors only). */
-function admittedAsAdministrator(row: AdministratorRow): boolean {
-  return isInstanceAdmin(row) && tokenIsLive(row) && !row.schemaLibrary && peerBoundTo(row) === undefined;
+  oauthClientId?: string;
+  mfa?: TokenRecord['mfa'];
 }
 
 /**
- * Would this step leave no administrator token that a guard admits? Such a server is repaired only from its host, so every door that removes a
- * token or edits its rights asks this and refuses: one function, so the doors cannot count differently.
+ * Who counts: an administrator a guard admits. Not one that expired, a library access token (refused everywhere) or a peer's (the sync doors
+ * only). Not a connector's token, which goes by expiry, rotation or eviction without anybody being asked. And, while no second factor is set
+ * up, not one that asks for a second factor: it can give no code, so every door behind the second factor refuses it, the set-up of one too.
+ * A token that expires in the future counts while it is live.
+ */
+function countsAsAdministrator(row: AdministratorRow, secondFactorSetUp: boolean): boolean {
+  return isInstanceAdmin(row) && tokenIsLive(row) && !row.schemaLibrary && peerBoundTo(row) === undefined && !row.oauthClientId
+    && (secondFactorSetUp || !mfaRequiredFor(row, secondFactorSetUp));
+}
+
+/**
+ * Would this step on one token leave no administrator token that counts? Such a server is repaired only from its host, so every door that removes
+ * a token, edits its rights or its second factor setting, or turns the second factor off asks this module and refuses: one function says who
+ * counts, so the doors cannot count differently.
  *
- * `after` is the row as the step would store it, `null` for a removal. A step on a row that is not admitted now takes nothing away.
+ * `after` is the row as the step would store it, `null` for a removal. A step on a row that does not count now takes nothing away.
+ * `secondFactorSetUp` comes from the door, so this module reads no settings.
  * The caller awaits nothing between the question and its write, or two requests could each be told that the other's row remains.
  */
-export function leavesNoAdministrator(rows: readonly AdministratorRow[], id: string, after: AdministratorRow | null): boolean {
+export function leavesNoAdministrator(
+  rows: readonly AdministratorRow[], id: string, after: AdministratorRow | null, secondFactorSetUp: boolean,
+): boolean {
   const now = rows.find(row => row.id === id);
-  if (!now || !admittedAsAdministrator(now) || (after && admittedAsAdministrator(after))) return false;
-  return !rows.some(row => row.id !== id && admittedAsAdministrator(row));
+  if (!now || !countsAsAdministrator(now, secondFactorSetUp) || (after && countsAsAdministrator(after, secondFactorSetUp))) return false;
+  return !rows.some(row => row.id !== id && countsAsAdministrator(row, secondFactorSetUp));
+}
+
+/** Would turning the second factor off leave no administrator token that counts, where one counts now? */
+export function turningTheSecondFactorOffLeavesNoAdministrator(rows: readonly AdministratorRow[]): boolean {
+  return rows.some(row => countsAsAdministrator(row, true)) && !rows.some(row => countsAsAdministrator(row, false));
 }
 
 export function isInstanceAdmin(

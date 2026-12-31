@@ -234,7 +234,8 @@ export class MfaComponent implements OnInit, OnDestroy {
       error: (err) => {
         this.disabling.set(false);
         // Silent before the lockout (Q-694). A 429 is the lock: said with its wait, so the person does not keep pressing a button that cannot work.
-        if (err?.status === 429) this.disableError.set(refusalText(this.transloco, err, 'mfa.error.verifyFailed'));
+        // A 409 says why the second factor stays set up, and pressing again changes nothing either.
+        if (err?.status === 429 || err?.status === 409) this.disableError.set(refusalText(this.transloco, err, 'mfa.error.verifyFailed'));
       },
     });
   }

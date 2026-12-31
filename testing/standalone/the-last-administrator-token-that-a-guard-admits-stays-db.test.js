@@ -3,9 +3,10 @@
  *
  * ## The rule
  *
- * An administrator row counts when a guard admits it: it has `instanceAdmin`, it has not expired, it is no library access token and it is bound
- * to no network peer. `DELETE` and `PATCH` of a token answer `409` when no row that counts would be left. A server without one is repaired only
- * from its host.
+ * An administrator row counts when a guard admits it: it has `instanceAdmin`, it has not expired, it is no library access token, it is bound to no
+ * network peer, it is no connector's token and, while no second factor is set up, it asks for none (`mfa: 'required'`). A token that expires in
+ * the future counts while it is live. `DELETE` and `PATCH` of a token, and `DELETE /api/mfa`, answer `409` when no row that counts would be left.
+ * A server without one is repaired only from its host.
  *
  * A library access token reads the published library and nothing else, so `PATCH` refuses it what the mint refuses it: `instanceAdmin`, a floor, a
  * grant on a space and a space-admin grant.
@@ -20,6 +21,7 @@ import { removeInstanceDir } from './_vote-round-instance.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
 import { tempInstance, boot } from './_round-open-fixtures.mjs';
 import { keepEnv } from '../_shared/env-kept.mjs';
+import { codeAtStep } from '../_shared/totp-codes.mjs';
 
 const restoreEnv = keepEnv(['SKIP_AUTH_RATE_LIMIT', 'SKIP_GLOBAL_RATE_LIMIT']);
 const dir = tempInstance('ythril-last-admin-');
@@ -31,7 +33,7 @@ const rights = (over) => ({ instanceAdmin: false, createSpaces: false, floor: nu
 const READ_KNOWLEDGE = { knowledge: 'read', files: 'none', schema: 'none', dataQuality: 'none', networks: 'none' };
 
 describe('the last administrator token that a guard admits stays (real app)', { skip }, () => {
-  let server; let loader; let tokens;
+  let server; let loader; let tokens; let totp;
   /** name → { id, key, record }: minted once, and put back into the settings before each case. */
   const made = {};
 
@@ -55,6 +57,17 @@ describe('the last administrator token that a guard admits stays (real app)', { 
       made[name] = { id: t.record.id, key: t.plaintext };
     }
     for (const t of Object.values(made)) t.record = structuredClone(loader.getConfig().tokens.find(r => r.id === t.id));
+    // What a connector approval and an edit leave in the settings, on a row of its own each: the mint takes neither field from a caller.
+    for (const [name, over] of Object.entries({
+      connector: { oauthClientId: 'a-connector' },
+      asking: { mfa: 'required' },
+      expiring: { expiresAt: '2999-01-01T00:00:00.000Z' },
+    })) {
+      const t = await tokens.createToken({ name, rights: admin });
+      made[name] = { id: t.record.id, key: t.plaintext };
+      made[name].record = { ...structuredClone(loader.getConfig().tokens.find(r => r.id === t.record.id)), ...over };
+    }
+    totp = await import('../../server/dist/auth/totp.js');
     server = await listenApp();
   });
   after(async () => {
@@ -71,22 +84,69 @@ describe('the last administrator token that a guard admits stays (real app)', { 
     loader.saveConfig(config);
   }
   const stored = (name) => structuredClone(loader.getConfig().tokens.find(t => t.id === made[name].id));
-  async function call(method, path, body, by = 'admin') {
+  async function call(method, path, body, by = 'admin', code) {
     const r = await fetch(`${server.url}${path}`, {
-      method, headers: { Authorization: `Bearer ${made[by].key}`, 'Content-Type': 'application/json' },
+      method, headers: { Authorization: `Bearer ${made[by].key}`, 'Content-Type': 'application/json', ...(code ? { 'x-totp-code': code } : {}) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const text = await r.text();
     return { status: r.status, body: text ? JSON.parse(text) : {} };
   }
   /** What an edit can change of a row: not the last use, which the caller's own request stamps. */
-  const edited = (name) => { const { name: label, rights: held } = stored(name); return { label, held }; };
+  const edited = (name) => { const { name: label, rights: held, mfa } = stored(name); return { label, held, mfa }; };
   const revoke = (name) => call('DELETE', `/api/tokens/${made[name].id}`);
   const edit = (name, body) => call('PATCH', `/api/tokens/${made[name].id}`, body);
 
-  beforeEach(() => holding('admin'));
+  beforeEach(() => { totp.disableMfa(); holding('admin'); });
 
-  for (const other of ['expired', 'library', 'peer']) {
+  for (const body of [{ mfa: 'required' }, { name: 'renamed', mfa: 'required' }]) {
+    it(`PATCH ${JSON.stringify(body)} on the only administrator while no second factor is set up: 409, nothing stored`, async () => {
+      const before = edited('admin');
+      const r = await edit('admin', body);
+      assert.equal(r.status, 409, JSON.stringify(r.body));
+      assert.match(r.body.error, /[Ss]et up the second factor first/);
+      assert.deepEqual(edited('admin'), before);
+    });
+  }
+
+  it('turning the second factor off while every administrator row asks for one: 409, and the factor stays set up', async () => {
+    holding('asking', 'connector');
+    const { secret } = totp.enableMfa('Ythril', 'admin');
+    const r = await call('DELETE', '/api/mfa', undefined, 'asking', codeAtStep(secret, 0));
+    assert.equal(r.status, 409, JSON.stringify(r.body));
+    assert.equal(totp.isMfaEnabled(), true, 'the factor was turned off');
+  });
+
+  it('control: the second factor is turned off when one usable administrator does not ask for it', async () => {
+    holding('asking', 'second');
+    const { secret } = totp.enableMfa('Ythril', 'admin');
+    const r = await call('DELETE', '/api/mfa', undefined, 'asking', codeAtStep(secret, 0));
+    assert.equal(r.status, 204, JSON.stringify(r.body));
+    assert.equal(totp.isMfaEnabled(), false);
+  });
+
+  it('control: with a second factor set up, `required` is stored on the last administrator', async () => {
+    const { secret } = totp.enableMfa('Ythril', 'admin');
+    const r = await call('PATCH', `/api/tokens/${made.admin.id}`, { mfa: 'required' }, 'admin', codeAtStep(secret, 0));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(stored('admin').mfa, 'required');
+  });
+
+  it('control: with a second usable administrator, `required` is stored without a second factor', async () => {
+    holding('admin', 'second');
+    const r = await edit('second', { mfa: 'required' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(stored('second').mfa, 'required');
+  });
+
+  it("control: a connector's token is removed, and an administrator that expires in the future counts", async () => {
+    holding('admin', 'connector');
+    assert.equal((await revoke('connector')).status, 204);
+    holding('admin', 'expiring');
+    assert.equal((await revoke('admin')).status, 204);
+  });
+
+  for (const other of ['expired', 'library', 'peer', 'connector', 'asking']) {
     it(`DELETE of the only usable administrator, the other row being ${other}: 409, and the row stays`, async () => {
       holding('admin', other);
       const r = await revoke('admin');

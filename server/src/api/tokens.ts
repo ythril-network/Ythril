@@ -759,9 +759,16 @@ tokensRouter.patch('/:id', requireAdminOrSpaceAdminMfa, (req, res) => {
   }
 
   // Before the code below is spent. The handler awaits nothing, so no other request comes between this question and the writes.
-  if (rights && leavesNoAdministrator(listTokens(), id, { ...previous, rights: rights as TokenRights })) {
-    res.status(LAST_ADMIN_STATUS).json({ error: 'Cannot take instance administration from the last admin token' });
-    return;
+  if (rights || mfa !== undefined) {
+    const after = { ...previous, ...(rights ? { rights: rights as TokenRights } : {}), ...(mfa === undefined ? {} : { mfa }) };
+    if (leavesNoAdministrator(listTokens(), id, after, isMfaEnabled())) {
+      res.status(LAST_ADMIN_STATUS).json({
+        error: isInstanceAdmin(after)
+          ? 'Cannot make the last admin token ask for a second factor while none is set up. Set up the second factor first.'
+          : 'Cannot take instance administration from the last admin token',
+      });
+      return;
+    }
   }
 
   // A new expiry on a token that stays exempt is the exemption's own life being changed: an exempt token that could do it alone would
@@ -949,7 +956,7 @@ tokensRouter.delete('/:id', requireAdminOrSpaceAdminMfa, async (req, res) => {
   }
 
   // Prevent locking out all admin access. Nothing is awaited between this question and the removal `revokeToken` makes before it returns.
-  if (leavesNoAdministrator(all, id, null)) {
+  if (leavesNoAdministrator(all, id, null, isMfaEnabled())) {
     res.status(409).json({ error: 'Cannot revoke the last admin token' });
     return;
   }

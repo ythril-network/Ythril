@@ -138,6 +138,11 @@ DELETE /api/mfa
 
 **Response** `204`.
 
+| Refusal | Meaning |
+| --- | --- |
+| `409` | MFA is not enabled |
+| `409` | every administrator token that counts asks for a second factor (`mfa: "required"`), so none would be left without one; the second factor stays set up. Let one not ask for it first ([which tokens count](07-tokens-api.md#revoke-a-token)) |
+
 ---
 
 ## Conflicts API

@@ -15,7 +15,8 @@
  * POST /api/mfa/setup           — generate & store secret; returns { secret, otpauth }
  * POST /api/mfa/verify          — verify a code without a state-changing side-effect ({ valid }); a wrong code is counted,
  *                                 and the sixth attempt in 15 minutes is 429 MFA_LOCKED (auth/code-attempts.ts)
- * DELETE /api/mfa               — disable MFA (removes secret from secrets.json)
+ * DELETE /api/mfa               — disable MFA (removes secret from secrets.json); `409` when no admin token would be left that asks for none
+ *                                 (`auth/instance-admin.ts` says who counts)
  */
 
 import { Router } from 'express';
@@ -23,6 +24,8 @@ import { refusalOfParse } from '../util/log.js';
 import { requireAdmin, requireAdminMfa } from '../auth/middleware.js';
 import { authRateLimit, globalRateLimit, callerKeyOf } from '../rate-limit/middleware.js';
 import { callerIsAskedForMfa } from '../auth/mfa-asked.js';
+import { turningTheSecondFactorOffLeavesNoAdministrator } from '../auth/instance-admin.js';
+import { listTokens } from '../auth/tokens.js';
 import { enableMfa, disableMfa, isMfaEnabled } from '../auth/totp.js';
 import { tryMfaCode } from '../auth/code-attempts.js';
 import { sendMfaLocked } from './mfa-locked-answer.js';
@@ -80,6 +83,13 @@ mfaRouter.post('/verify', authRateLimit, requireAdmin, (req, res) => {
 mfaRouter.delete('/', authRateLimit, requireAdminMfa, (_req, res) => {
   if (!isMfaEnabled()) {
     res.status(409).json({ error: 'MFA is not enabled' });
+    return;
+  }
+  // Nothing is awaited between this question and the removal of the secret.
+  if (turningTheSecondFactorOffLeavesNoAdministrator(listTokens())) {
+    res.status(409).json({
+      error: 'Cannot turn the second factor off while every admin token asks for one. Let one admin token not ask for it first.',
+    });
     return;
   }
   disableMfa();
