@@ -3,9 +3,9 @@
  *
  * ## The question it answers
  *
- * A tombstone is issued here when the local tombstone writer stamped `issuedHere: true` on it. Its one reader is push selection
+ * A tombstone is issued here when the local tombstone writer stamped `issuedHere: true` on it. Push selection asks it
  * (`sync/push-selection.ts`): a closed, democratic or club network sends only the deletions this instance issued, and a relayed one reaches the
- * peers below by pull.
+ * peers below by pull. So does the rule that keeps the content of a file away after a deletion made here (`files/tombstone-shadow.ts`).
  *
  * ## What it prevents
  *

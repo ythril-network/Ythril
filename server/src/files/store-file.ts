@@ -40,14 +40,17 @@ import { withinWriteBound } from '../db/write-bound.js';
  * tombstone for the path carries a hash to compare it with. The path is the PEER's text, resolved before anything is looked up
  * by it ({@link peerFileKey}, Q-404): `x/../victim` is asked about as `victim`. A tombstone Q-348 counts too — a delete whose
  * bytes are gone and whose publish has not landed — and a path that cannot be looked at throws a retryable `503`
- * ({@link bytesShadowed}). What it prevents: a peer that still holds a deleted file's bytes bringing them back through the one
+ * ({@link bytesShadowed}). `from` is the peer the token names: whose record stands at the path decides whether another member's deletion still speaks
+ * against its content. What it prevents: a peer that still holds a deleted file's bytes bringing them back through the one
  * door the manifest pull and the metadata writer do not guard.
  *
  * @throws RangeError when the path leaves the space — which the door answers `400`, as the write itself would have.
  */
-export async function peerBytesShadowed(spaceId: string, filePath: string, content: Buffer | { sha256Of: () => Promise<string> }): Promise<boolean> {
+export async function peerBytesShadowed(
+  spaceId: string, filePath: string, content: Buffer | { sha256Of: () => Promise<string> }, from: Pick<AuthorRef, 'instanceId'>,
+): Promise<boolean> {
   const { key } = await peerFileKey(spaceId, filePath);
-  return bytesShadowed(spaceId, key, () => (Buffer.isBuffer(content) ? sha256Hex(content) : content.sha256Of()));
+  return bytesShadowed(spaceId, key, () => (Buffer.isBuffer(content) ? sha256Hex(content) : content.sha256Of()), from.instanceId);
 }
 
 export interface StoreFileMeta {

@@ -15,7 +15,8 @@
  *
  * @pure-rules  Its import closure reaches no code that does I/O (`the-shadow-rules-import-no-io`): a rule that asks the disk is not this one.
  */
-import { heldTombstoneRefuses, isNewerVersionByTheIssuer } from '../sync/held-tombstone-rules.js';
+import { heldTombstoneRefuses, isNewerCopy, isNewerVersionByTheIssuer } from '../sync/held-tombstone-rules.js';
+import { isIssuedHere } from '../sync/issued-here.js';
 import { StoreTimeout } from '../db/write-timeout.js';
 import { isComparableIso } from '../util/comparable-iso.js';
 import { parentOfSidecar } from './moved-paths.js';
@@ -55,8 +56,14 @@ export const erasedBy = (t: { contentHash?: string; alsoErases?: readonly string
  */
 export interface MetaArrival { kind: 'meta'; seq: number; author?: string; deliveredBy?: string }
 
+/**
+ * Arriving bytes: their hash, and the member the door PROVES brings them (`undefined` where none does). Without a hash only a deletion that names no
+ * content is asked about ({@link deletedHereWithoutContent}): a door that has the bytes hashes them when some deletion has a hash to compare them with.
+ */
+export interface BytesArrival { kind: 'bytes'; sha256: string | undefined; deliveredBy: string | undefined }
+
 /** One arrival to ask about: its id, its path, and what it is — metadata at a version, or bytes with a hash. */
-export type FileArrival = { id: string; path: string } & (MetaArrival | { kind: 'bytes'; sha256: string });
+export type FileArrival = { id: string; path: string } & (MetaArrival | BytesArrival);
 
 /** What a decision over arrivals came to: the arrivals a deletion shadows, and the ones it could not tell about. */
 export interface ArrivalVerdicts {
@@ -80,23 +87,24 @@ export interface ArrivalVerdicts {
  *    another instance issued does not refuse the version its proven author delivers, and one stored for an upstream
  *    does not refuse that upstream's later version. Without it a peer could store a deletion of a path nobody held, at
  *    a high version, and refuse every later file at that path.
- *  - **bytes** are shadowed when some held tombstone erased them ({@link erasedBy}: its own `contentHash`, or an earlier version it names) and the path has not been
- *    re-created since it (`liveRowNewer`, read through {@link recreatedSince}: a live row with other bytes, or a newer version
+ *  - **bytes** are shadowed when some held tombstone erased them ({@link erasedBy}: its own `contentHash`, or an earlier version it names) and the file at the
+ *    path has not `passed` it, in one of two ways. The path was re-created since ({@link recreatedSince}: a live row with other bytes, or a newer version
  *    by the tombstone's issuer — identical bytes re-created by their issuer as a newer version arrive with their metadata
- *    first and pass; another author's higher seq never counts). A tombstone with no hash shadows no bytes.
+ *    first and pass; another author's higher seq never counts). Or the record that stands there was not refused, and who delivered or wrote it brings
+ *    these bytes ({@link deletionSpeaksAgainstRecordHere}). A tombstone with no hash shadows no bytes here ({@link deletedHereWithoutContent} is asked beside it).
  *
  * What it prevents: without the version half a deleted file's path is poisoned for ever, every later upload of it
  * refused; without the content half a peer's still-live copy of the deleted bytes comes back on every cycle.
  */
 export function shadowDecision(
   held: ReadonlyArray<{ rowSeq?: number; contentHash?: string; alsoErases?: readonly string[]; issuer?: string; storedVia?: string }>,
-  arrival: MetaArrival | { kind: 'bytes'; sha256: string; liveRowNewer: boolean },
+  arrival: MetaArrival | { kind: 'bytes'; sha256: string; passed: boolean },
 ): boolean {
   if (arrival.kind === 'meta') {
     return held.some(t => typeof t.rowSeq === 'number' && t.rowSeq >= arrival.seq
       && heldTombstoneRefuses(t, arrival.author, arrival.deliveredBy));
   }
-  if (arrival.liveRowNewer) return false;
+  if (arrival.passed) return false;
   return held.some(t => erasedBy(t, arrival.sha256));
 }
 
@@ -156,8 +164,16 @@ export function pathsDecidingArrivals(paths: readonly string[]): string[] {
  */
 export interface StoredFileRow { seq?: number; createdAt?: string; sha256?: string; deletedAt?: string; author?: { instanceId?: string }; deliveredBy?: string }
 
-/** The fields of a stored file row that {@link recreatedSince} and {@link parentShadows} read — one projection, so a read cannot ask for less than the verdict needs. */
+/** The fields of a stored file row that {@link recreatedSince} and {@link deletionSpeaksAgainstRecordHere} read — one projection, so a read cannot ask for less than the verdict needs. */
 export const STORED_ROW_PROJECTION = { seq: 1, createdAt: 1, sha256: 1, deletedAt: 1, author: 1, deliveredBy: 1 } as const;
+
+/** Does a record with a version stand here? A row that arriving bytes made has none, and proves nothing about whose file it is. */
+const recordStands = (row: StoredFileRow | undefined): row is StoredFileRow & { seq: number } =>
+  row !== undefined && row.deletedAt === undefined && (row.seq ?? 0) > 0;
+
+/** Was the row created after the deletion? Two times that cannot be compared are no proof, and equal ones neither. */
+const createdAfter = (t: Pick<HeldFileTombstone, 'deletedAt'>, row: Pick<StoredFileRow, 'createdAt'>): boolean =>
+  isComparableIso(row.createdAt) && isComparableIso(t.deletedAt) && row.createdAt > t.deletedAt;
 
 /**
  * Was the file CREATED AGAIN after a deletion that names no version? The one answer for the member that is sent such a deletion and for the instance
@@ -186,9 +202,7 @@ export const STORED_ROW_PROJECTION = { seq: 1, createdAt: 1, sha256: 1, deletedA
  * creation of the file that the deletion erased, and a member would keep that file.
  */
 export function createdAgainSince(t: Pick<HeldFileTombstone, 'issuer' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined): boolean {
-  if (row === undefined || row.deletedAt !== undefined || t.rowSeq !== undefined) return false;
-  return !!t.issuer && row.author?.instanceId === t.issuer && (row.seq ?? 0) > 0
-    && isComparableIso(row.createdAt) && isComparableIso(t.deletedAt) && row.createdAt > t.deletedAt;
+  return t.rowSeq === undefined && recordStands(row) && !!t.issuer && row.author?.instanceId === t.issuer && createdAfter(t, row);
 }
 
 /**
@@ -217,6 +231,52 @@ export function recreatedSince(t: Pick<HeldFileTombstone, 'contentHash' | 'issue
   return isNewerVersionByTheIssuer(t, row) || createdAgainSince(t, row);
 }
 
+/** Who brings the content, and which instance this is: what {@link deletionSpeaksAgainstRecordHere} asks besides the deletion and the row. */
+export interface ContentDelivery { from: string | undefined; self: string }
+
+/** Was this deletion made on this instance? By its local mark, or by its issuer: a deletion from before 6.0.0 carries no mark, and nothing adds one. */
+const madeHere = (t: Pick<HeldFileTombstone, 'issuedHere' | 'issuer'>, self: string): boolean => isIssuedHere(t) || t.issuer === self;
+
+/**
+ * Does the held deletion `t` refuse the CONTENT of the file whose record stands here, when the member `from` brings it? THE one answer, for a file's own
+ * bytes, for its sidecars and for what this instance sends on: the content of a file is refused only by a deletion that refuses its record too.
+ *
+ * Another member's deletion does not refuse the version of a file that its proven author delivers, so the record lands beside it. The content passes when
+ *  - **a record with a version stands here** (`recordStands`);
+ *  - **the deletion was not made here** (`madeHere`): what a person deleted on this instance does not come back from a member;
+ *  - **`from` delivered this record, or is its author.** An arriving record carries no hash of the content, so the record alone cannot say which content it
+ *    stands for. Who delivered it can, and so can its author, when another member had passed the record on first;
+ *  - **the deletion does not refuse the record from `from`** ({@link heldTombstoneRefuses}).
+ * Anything missing is a refusal.
+ *
+ * What it prevents: a record that stands for ever without its content, while a member that has the file offers it in every cycle.
+ */
+export function deletionSpeaksAgainstRecordHere(
+  t: Pick<HeldFileTombstone, 'issuer' | 'storedVia' | 'issuedHere'>, row: StoredFileRow | undefined, { from, self }: ContentDelivery,
+): boolean {
+  if (!recordStands(row) || madeHere(t, self)) return true;
+  const author = row.author?.instanceId;
+  return !from || (row.deliveredBy !== from && author !== from) || heldTombstoneRefuses(t, author, from);
+}
+
+/** Was this deletion made here for an entry that had a version and no content? The only one that is asked about bytes without a hash of its own. */
+export const deletesEntryWithoutContent = (t: Pick<HeldFileTombstone, 'issuer' | 'issuedHere' | 'contentHash' | 'rowSeq'>, self: string): boolean =>
+  madeHere(t, self) && !erasedContent(t) && typeof t.rowSeq === 'number';
+
+/**
+ * Was the entry that stands here deleted on this instance while its content was missing, and has it come again? Such a deletion names no content, so no
+ * comparison of bytes finds it ({@link erasedBy}), and its content would come back although a person deleted the entry.
+ *
+ * The deletion is about the file it was made for: a row at or below the version it names, without content, that was not made after it. A new file at the
+ * same path has its content, also with a lower version (two members' counters are not one clock), and a deletion that names no version refuses none: what
+ * it deleted had no record. Times that cannot be compared count as the deleted file.
+ */
+export function deletedHereWithoutContent(
+  t: Pick<HeldFileTombstone, 'issuer' | 'issuedHere' | 'contentHash' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined, self: string,
+): boolean {
+  return deletesEntryWithoutContent(t, self) && recordStands(row) && typeof row.sha256 !== 'string' && !isNewerCopy(row.seq, t.rowSeq) && !createdAfter(t, row);
+}
+
 /** A peer's deletion that was noted before its file was removed, and is not published yet, as {@link notedDeletionEnded} reads it. */
 export type NotedDeletion = Pick<HeldFileTombstone, 'contentHash' | 'issuer' | 'rowSeq'> & { path: string; nothingToErase?: boolean };
 
@@ -243,12 +303,12 @@ export function notedDeletionEnded(note: NotedDeletion, row: StoredFileRow | und
  * Do the tombstones `here` held for a sidecar's parent shadow the sidecar? Pure, over the parent's stored row (`stored`, `undefined`
  * when there is none). A row a soft delete flagged is the deletion itself, not a re-creation, and speaks for nobody.
  *
- * It speaks against the parent when it **erased real content here** (the caller passes only those: {@link erasedContent}), the
- * who-half the parent's own arrival gets (`heldTombstoneRefuses`) judged by the PARENT row's author and deliverer where a live
- * one exists — never the sidecar row's, whose author is whoever delivered it, which would let every sidecar through, including
- * for a tombstone this instance issued itself — and the parent has not been **re-created** ({@link recreatedSince}).
+ * It speaks against the parent when it **erased real content here** (the caller passes only those: {@link erasedContent}), it refuses the content of the
+ * record that stands at the parent ({@link deletionSpeaksAgainstRecordHere}, the question the parent's own bytes are asked, by the PARENT row's author and
+ * deliverer — never the sidecar row's, whose author is whoever delivered it, which would let every sidecar through) and the parent has not been
+ * **re-created** ({@link recreatedSince}). `self` is this instance's id.
  */
-export function parentShadows(here: readonly HeldFileTombstone[], stored: StoredFileRow | undefined): boolean {
+export function parentShadows(here: readonly HeldFileTombstone[], stored: StoredFileRow | undefined, self: string): boolean {
   const live = stored !== undefined && stored.deletedAt === undefined ? stored : undefined;
-  return here.some(t => !recreatedSince(t, live) && heldTombstoneRefuses(t, live?.author?.instanceId, live?.deliveredBy));
+  return here.some(t => !recreatedSince(t, live) && deletionSpeaksAgainstRecordHere(t, live, { from: live?.deliveredBy, self }));
 }

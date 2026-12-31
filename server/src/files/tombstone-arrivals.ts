@@ -12,6 +12,7 @@
  * tombstones alone lets a deleted file back in while its deletion waits to be published. Every arrival asks {@link decideArrivals} or
  * {@link bytesShadowed}; what may count only published rows asks {@link heldFileTombstones} and says why.
  */
+import { authorRef } from '../config/author.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { readStoredById } from '../db/read-by-id.js';
 import { bytesHeldAt } from './held-spelling.js';
@@ -19,6 +20,7 @@ import { parentOfSidecar } from './moved-paths.js';
 import { FILE_TOMBSTONE_QUERIES, PUBLISHED, readTombstonesById, tombstonesAtPaths, type StoredFileTombstone } from './tombstone-store.js';
 import {
   heldByPath, erasedContent, erasedBy, shadowDecision, cannotTellIfDeleted, metaDecidedByRow, pathsDecidingArrivals, parentShadows, recreatedSince, STORED_ROW_PROJECTION,
+  deletionSpeaksAgainstRecordHere, deletedHereWithoutContent, deletesEntryWithoutContent,
   type HeldFileTombstone, type FileArrival, type ArrivalVerdicts, type StoredFileRow,
 } from './tombstone-shadow.js';
 
@@ -140,8 +142,9 @@ export async function heldFileTombstoneIds(spaceId: string, ids: readonly string
  * For BYTES it also reads the LIVE row at the path and asks whether the path was re-created since the tombstone
  * (`recreatedSince`, the question the sidecar rule asks too — Q-407): a live row with other bytes, or a newer version by the
  * tombstone's issuer, so identical bytes re-created by their issuer as a newer version arrive with their metadata first, and pass.
- * Another author's higher seq is not a re-creation. That read happens only for an arrival some
- * held tombstone could shadow by content, so a path nobody deleted costs no more than the tombstone reads.
+ * Another author's higher seq is not a re-creation. The same row says whether the content follows its record (Q-1234): it stands here, no deletion refused
+ * it, and the member that brings the bytes delivered it or wrote it (`deletionSpeaksAgainstRecordHere`), so every caller names that member. That read
+ * happens only for an arrival some held tombstone could shadow, so a path nobody deleted costs no more than the tombstone reads.
  */
 export async function decideArrivals(spaceId: string, arrivals: readonly FileArrival[]): Promise<ArrivalVerdicts> {
   if (arrivals.length === 0) return { shadowed: new Set(), undecided: new Set() };
@@ -188,14 +191,20 @@ async function decideMetadataByRow(
  * (`sha256Of`, called only when needed, and awaited) is computed only when some tombstone for the path — published, or pending and
  * not looked at — carries a content hash to compare it with, so a path nobody deleted — nearly every upload — costs the indexed
  * reads and no hashing of the body. A path that cannot be looked at throws a retryable `503` ({@link cannotTellIfDeleted}) for that path.
+ * `from` is the member the door proves brings the bytes, `undefined` where none does.
  */
-export async function bytesShadowed(spaceId: string, path: string, sha256Of: () => string | Promise<string>): Promise<boolean> {
+export async function bytesShadowed(
+  spaceId: string, path: string, sha256Of: () => string | Promise<string>, from: string | undefined,
+): Promise<boolean> {
   const asked = pathsDecidingArrivals([path]);
   const read = await readHeldFor(spaceId, asked);
-  const hashed = (rows: readonly HeldFileTombstone[] | undefined): boolean => (rows ?? []).some(erasedContent);
+  const self = authorRef().instanceId;
+  const here = asked.flatMap(p => [...(read.held.get(p) ?? []), ...(read.unlooked.get(p) ?? [])]);
   // A sidecar's parent's tombstone speaks for it whatever the sidecar's own bytes are: the hash is still taken, for the one verdict.
-  if (!asked.some(p => hashed(read.held.get(p)) || hashed(read.unlooked.get(p)))) return false;
-  const { shadowed, undecided, cause } = await judgeArrivals(spaceId, read, [{ id: path, path, kind: 'bytes', sha256: await sha256Of() }]);
+  const hashed = here.some(erasedContent);
+  if (!hashed && !here.some(t => deletesEntryWithoutContent(t, self))) return false;
+  const { shadowed, undecided, cause } = await judgeArrivals(spaceId, read,
+    [{ id: path, path, kind: 'bytes', sha256: hashed ? await sha256Of() : undefined, deliveredBy: from }]);
   if (undecided.size > 0) throw cannotTellIfDeleted(cause);
   return shadowed.has(path);
 }
@@ -205,7 +214,9 @@ async function shadowedAgainst(
   spaceId: string, held: ReadonlyMap<string, HeldFileTombstone[]>, arrivals: readonly FileArrival[],
 ): Promise<Set<string>> {
   const shadowed = new Set<string>();
-  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => erasedBy(t, a.sha256)));
+  const self = authorRef().instanceId;
+  const erased = (t: HeldFileTombstone, sha256: string | undefined): boolean => sha256 !== undefined && erasedBy(t, sha256);
+  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => erased(t, a.sha256) || deletesEntryWithoutContent(t, self)));
   const live = needRows.length === 0 ? new Map<string, StoredFileRow>()
     : await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), needRows.map(a => a.path), STORED_ROW_PROJECTION);
   for (const a of arrivals) {
@@ -215,13 +226,16 @@ async function shadowedAgainst(
       if (shadowDecision(here, a)) shadowed.add(a.id);
       continue;
     }
-    // Re-created against every tombstone whose erased content these bytes are — by the one question the sidecar rule asks too (Q-407).
     const row = live.get(a.path);
-    const erasedByThese = here.filter(t => erasedBy(t, a.sha256));
-    const liveRowNewer = erasedByThese.length > 0 && erasedByThese.every(t => recreatedSince(t, row));
-    if (shadowDecision(here, { kind: 'bytes', sha256: a.sha256, liveRowNewer })) shadowed.add(a.id);
+    if (here.some(t => deletedHereWithoutContent(t, row, self))) { shadowed.add(a.id); continue; }
+    if (a.sha256 === undefined) continue;
+    // Passed, against every tombstone whose erased content these bytes are: the path was re-created since, by the one question the sidecar rule asks too
+    // (Q-407), or its record stands here and who may bring its content does (Q-1234).
+    const passed = here.filter(t => erased(t, a.sha256))
+      .every(t => recreatedSince(t, row) || !deletionSpeaksAgainstRecordHere(t, row, { from: a.deliveredBy, self }));
+    if (shadowDecision(here, { kind: 'bytes', sha256: a.sha256, passed })) shadowed.add(a.id);
   }
-  for (const id of await shadowedByParent(spaceId, held, arrivals.filter(a => !shadowed.has(a.id)))) shadowed.add(id);
+  for (const id of await shadowedByParent(spaceId, held, arrivals.filter(a => !shadowed.has(a.id)), self)) shadowed.add(id);
   return shadowed;
 }
 
@@ -241,14 +255,14 @@ async function shadowedAgainst(
  *
  * A sidecar of `p` (`parentOfSidecar`: `_converted/<p>.md`, anything under `_extracted/<p>/`) is shadowed — bytes and metadata
  * alike, the sidecar's own version and author notwithstanding — when the tombstones held for `p` shadow the PARENT. The
- * conditions are `parentShadows` and `recreatedSince` (`tombstone-shadow.ts`), the pure verdicts, and are stated only there;
- * this function reads the parent's tombstones and live row, and asks them.
+ * conditions are `parentShadows` and what it asks (`tombstone-shadow.ts`), the pure verdicts, and are stated only there;
+ * this function reads the parent's tombstones and live row, and asks them for the instance `self`.
  *
  * Stated limit: a parent re-created AFTER its sidecar was refused does not bring the sidecar back until the sender restarts or
  * its hash changes (a receiver that never converts is fed by the pull).
  */
 async function shadowedByParent(
-  spaceId: string, held: ReadonlyMap<string, HeldFileTombstone[]>, arrivals: readonly FileArrival[],
+  spaceId: string, held: ReadonlyMap<string, HeldFileTombstone[]>, arrivals: readonly FileArrival[], self: string,
 ): Promise<Set<string>> {
   const asked = arrivals.flatMap(a => {
     const parent = parentOfSidecar(a.path)?.parent;
@@ -259,6 +273,6 @@ async function shadowedByParent(
   if (asked.length === 0) return shadowed;
   const rows = await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), [...new Set(asked.map(x => x.parent))],
     STORED_ROW_PROJECTION);
-  for (const { id, parent, here } of asked) if (parentShadows(here, rows.get(parent))) shadowed.add(id);
+  for (const { id, parent, here } of asked) if (parentShadows(here, rows.get(parent), self)) shadowed.add(id);
   return shadowed;
 }
