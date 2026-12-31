@@ -21,8 +21,10 @@ import { getDataRoot } from '../config/loader.js';
 import { col, asFilter, asBulk } from '../db/mongo.js';
 import { writeInOneCommands } from '../db/one-command.js';
 import { spaceCollection } from '../db/space-collection.js';
+import { readStoredById } from '../db/read-by-id.js';
 import { openStoredRead, statStored, StoredFileUnreadable } from './stored-bytes.js';
 import { storedAbsOf } from './held-spelling.js';
+import { cacheKeysOf } from './path-keyed-cache.js';
 import { cannotExist } from '../util/path-present.js';
 import { isFileSystemError } from '../util/fs-failure-words.js';
 import { RequestRefusal } from '../util/errors.js';
@@ -303,6 +305,21 @@ export async function storedHashOf(spaceId: string, key: string, size: number): 
     if (err instanceof StoredFileUnreadable || err instanceof RequestRefusal || isFileSystemError(err)) return undefined;
     throw err;
   }
+}
+
+/**
+ * The sha256 of the file at each of `keys` as the last manifest listed it, while the file on the disk is still the one that was read. A key that no
+ * manifest listed, or whose file is gone or has changed since, is left out: "not known". No file is read. A failure of the database is thrown.
+ */
+export async function listedHashesOf(spaceId: string, keys: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (keys.length === 0) return out;
+  const cached = await readStoredById<HashCacheDoc>(spaceCollection(spaceId, 'fileHashes'), keys.flatMap(cacheKeysOf), { size: 1, mtimeMs: 1, sha256: 1 });
+  for (const [relPath, entry] of cached) {
+    const onDisk = await fs.stat(path.join(spaceFilesRoot(spaceId), relPath)).catch(() => null);
+    if (onDisk?.isFile() && isStillTheFiles(entry, onDisk)) out.set(toDocId(relPath), entry.sha256);
+  }
+  return out;
 }
 
 /**

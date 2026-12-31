@@ -90,7 +90,8 @@
  * settle that began before it drops instead of re-creating a row.
  *
  * A held tombstone is also a statement about a VERSION of a path, not about the path for ever: `rowSeq` is the version it
- * erased and `contentHash` the hash of the content (this instance's own row, never read from bytes). An arriving file is
+ * erased and `contentHash` the hash of the content (this instance's own row, or the last manifest for a file without one; never read from
+ * bytes). An arriving file is
  * compared with them in one place, {@link decideArrivals} — by version for metadata, by content for bytes — so a peer that
  * still holds a deleted file cannot bring it back through any door, and a newer version of the path is never refused. A PENDING
  * tombstone whose act has already removed the path's bytes counts exactly as a published one (Q-348): the delete happened and is
@@ -135,6 +136,7 @@ import { eachUnitOfSpace } from '../util/housekeeping-walk.js';
 import { boundOperationMs, withinWriteBound } from '../db/write-bound.js';
 import { PositionsBuilding, PositionsSeedUnavailable } from '../util/errors.js';
 import { bytesHeldAt } from './held-spelling.js';
+import { listedHashesOf } from './manifest.js';
 import { whatBecameOfPath } from './move-marker-reads.js';
 import { ActNotRecorded } from './act-answers.js';
 import { enterAct, moveAtWork, stampsAtWork } from './acts-at-work.js';
@@ -576,10 +578,15 @@ const VERSION_READ_STEP = declareStep('File tombstone version read');
  * The file rows of `ids` (a row's id is its path), with what a tombstone records of the version it erases, and whether they were READ:
  * `known: false` is a read that failed, which is not "the path has no row" and is said apart (`versionUnknown` on the tombstone, so
  * {@link covers} never takes it for a delete of nothing).
+ *
+ * A file can lie here without a row, and a member can offer the same content under a row of its own. Its deletion names the hash that the last
+ * manifest listed ({@link listedHashesOf}): without one it would keep nothing away, and the next cycle would fetch the file again.
  */
 async function readFileRows(spaceId: string, ids: readonly string[]): Promise<{ rows: Map<string, ErasedRow>; known: boolean }> {
   try {
-    return { rows: await readStoredById<ErasedRow>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1, syncBase: 1 }), known: true };
+    const rows = await readStoredById<ErasedRow>(spaceCollection(spaceId, 'files'), ids, { seq: 1, sha256: 1, syncBase: 1 });
+    for (const [key, sha256] of await listedHashesOf(spaceId, ids.filter(id => !rows.has(id)))) rows.set(key, { sha256 });
+    return { rows, known: true };
   } catch (err) {
     // Never the act's failure. The stamps are what a tombstone KNOWS of the version it erases, and a bare tombstone shadows
     // less (the stated limit of one held from before this release) and deletes exactly as it did. A store that is down fails
@@ -641,8 +648,8 @@ export async function writePendingFileTombstones(
   const marker = move ? { move: markerDocOf(move) } : {};
   // What the act knows of what it is about to erase, read ONCE for every path (one `$in` per chunk): who is acting, and the
   // version and content hash of each file ROW. The hash is the row's, never the bytes' — the bytes may be the next thing
-  // to go, and a row hash costs no read of them. A path with no row (derived sidecar, an orphan) is stamped with the issuer
-  // alone: a version and a hash it does not have are not guessed.
+  // to go, and a row hash costs no read of them. A path with no row (derived sidecar, an orphan) is stamped with the issuer, and with
+  // the hash the last manifest listed when there is one: a version and a hash nobody knows are not guessed.
   const { rows, known } = await readFileRows(spaceId, unique);
   const issuer = authorRef().instanceId;
   const pending: PendingFileTombstones = { spaceId, generation, docs: unique.map((p): StoredFileTombstone => {
