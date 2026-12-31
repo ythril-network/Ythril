@@ -79,6 +79,9 @@ export function repairTokenRights(config: Config): number {
   return repaired;
 }
 
+/** The tokens the last read derived rights for. */
+let derivedByTheReadBefore: ReadonlySet<string> = new Set();
+
 /**
  * The step of a start and of a reload: derive and repair, IN MEMORY, and write nothing.
  *
@@ -104,10 +107,14 @@ export function repairTokenRights(config: Config): number {
  * looking for it.
  */
 export function migrateTokenRightsOnBoot(config: Config): number {
+  const lacking = (config.tokens ?? []).filter(t => !t.rights).map(t => t.id);
+  // Said for a token the read before did not derive for: a process that reads the same unsaved file again and again says it once.
+  const further = lacking.some(id => !derivedByTheReadBefore.has(id));
+  derivedByTheReadBefore = new Set(lacking);
   const filled = backfillTokenRights(config);
   const repaired = repairTokenRights(config);
   if (filled === 0 && repaired === 0) return 0;
-  if (filled) log.info(`Derived a rights matrix for ${filled} token(s) from their legacy fields (in memory only)`);
+  if (further) log.info(`Derived a rights matrix for ${filled} token(s) from their legacy fields (in memory only)`);
   // Said separately and at warn, because a repair means something wrote a shape the API refuses — the count
   // is the only place that is visible, and folding it into the line above would read as ordinary migration.
   if (repaired) log.warn(`Repaired a malformed rights matrix on ${repaired} token(s) — unknown areas dropped, missing areas set to 'none'`);
