@@ -195,8 +195,8 @@ export function linkClassesFrom(kind: RefKind | 'edge'): readonly LinkClass[] {
  * No start converts it, and no start serves it: `db/drop-link-arrays.ts` marks a space that has nothing to convert, and the start ends over any
  * other one (`db/old-link-lists.ts`). A space can still come into a running server without the mark, by a row added to the settings file. What
  * must not follow is that space answering *"no links"* to every traversal, every backlink scan and every delete guard, which is what an empty
- * result means to each of them. So it is refused, by name, with the way out. The way out goes over a start of this version, since one of 6.5 loses
- * links while anything else is left to settle; the last line of that start names 6.5 when it is the step.
+ * result means to each of them. So it is refused, by name, with the way out. The way out goes over a start of this version, since one of 6.5 can
+ * lose links while anything else is left to settle; the last line of that start names 6.5 when it is the step.
  *
  * ## Why it takes the space record rather than reading the config
  *
@@ -210,8 +210,8 @@ export function linkConversionRefusal(space: { id: string; completeLinkage?: boo
   if (!space) return null;
   if (space.completeLinkage === true) return null;
   return `space '${space.id}' is not marked as converted: it may hold links in the form from before 5.0, and an answer without them would be wrong, so its `
-    + 'connections are not read. Restart this version: a start marks a space with nothing left to convert, and ends over any other one, with a last line that '
-    + 'says what to do. The latest 6.5 release, or `npm run links:convert`, converts the links; use it only when that line names it.';
+    + 'connections are not read. Restart this version: a start marks a space with nothing left to convert, and if it ends, its last line says what to do. '
+    + 'The latest 6.5 release, or `npm run links:convert`, converts the links; use it only when that line names it.';
 }
 
 /**

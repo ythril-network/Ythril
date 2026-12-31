@@ -59,8 +59,9 @@ describe('an unconverted space is refused, and the refusal is usable', () => {
       assert.ok(refusal, `${what}: a space with no converted links must not read as a space with no links`);
       assert.match(refusal, /legacy-space/, 'the refusal must name the space, or it cannot be acted on');
       assert.match(refusal, /links:convert/, 'the refusal must name the command that fixes it');
-      // A start of 6.5 loses links while something else is left to settle, so only the last line of a start may send anybody there.
+      // A start of 6.5 can lose links while something else is left to settle, so only the last line of a start may send anybody there.
       assert.match(refusal, /only when that line names it/, 'the refusal sends its reader to 6.5 before a start has said that this is the step');
+      assert.match(refusal, /if it ends, its last line says what to do/, 'the refusal promises an end of the start, which can also serve the space');
     });
   }
 

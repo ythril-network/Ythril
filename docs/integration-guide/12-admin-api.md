@@ -48,7 +48,7 @@ X-TOTP-Code: <code>   # required when MFA is enabled
 
 **A space added by hand is served once a reload found no links from before 5.0 in it.** From the moment the server takes the edit in, the
 space takes no writes, and a read that has to follow its links (a walk, the preview of a deletion) is not answered: both get `409` with
-`code: "space_being_checked"`, whatever `completeLinkage` says in its row. The reload asks its collections. A space that holds no such links is marked, initialised and served by that same reload. One that holds them, or that
+`code: "space_being_checked"` (a write of a network member gets `423`, `space_held`), whatever `completeLinkage` says in its row. The reload asks its collections. A space that holds no such links is marked, initialised and served by that same reload. One that holds them, or that
 could not be asked, stays closed: the reload answers `500` with its id and the reason (`503` when the database did not answer), the server log
 names the step, its `space.reload_added` row has the status `409` (or that of the failure), and every later reload asks it again. For a space that
 holds them, stop the server and start the same version again: if it ends, its last line says what to do. When the edit also names a rename that

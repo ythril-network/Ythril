@@ -103,8 +103,8 @@ export class RequestRefusal extends RangeError {
 
 /**
  * The links of a space were not read, because it is not marked as converted: an answer could leave out links from before 5.0 (`assertLinkRecords`). In a
- * running server that is a space which was added to the settings file by hand and which no reload has found free of such links. So every door answers it as
- * it answers a write of that space (`spaceActAnswer`).
+ * running server that is a space which was added to the settings file by hand and which no reload has found free of such links. So a door answers it with
+ * the status and the code that a client's write gets there while no act stands on the space (`spaceActAnswer`).
  */
 export class SpaceLinksNotReadable extends Error {
   override readonly name = 'SpaceLinksNotReadable';

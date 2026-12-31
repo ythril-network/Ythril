@@ -1,7 +1,8 @@
 /**
  * What a door answers for an error a space act raised: a write the space's standing act refused (`409` with that act's
  * `writeRefusalCode`), or an act refused because shutdown closed the runner (`503`). And for a read that has to follow the links of
- * a space which no reload has found free of links from before 5.0: the `409` and the code of a write there. `null` for anything else.
+ * a space which no reload has found free of links from before 5.0: the `409` and the code of a write there while no act stands.
+ * `null` for anything else.
  *
  * ## What it prevents (Q-560)
  *

@@ -83,6 +83,9 @@ const doors = (id, strictLinkage) => ({
   } : {}),
 });
 
+/** The doors above that always follow links: each says that a later try can be answered. */
+const ALONG_LINKS = ['graph_traverse', 'the REST door of a walk', 'delete_entity_preview', 'the REST door of a deletion\'s preview'];
+
 describe('a space added to the settings file by hand', { skip }, () => {
   before(async () => { s = await openEditedServer({ name: 'handadded', networks: [netFixture(NET, { spaces: ['home'] })] }); });
   after(async () => { await s?.close(); });
@@ -108,7 +111,8 @@ describe('a space added to the settings file by hand', { skip }, () => {
         const said = `${answer.text ?? ''} ${JSON.stringify(answer.body)}`;
         // A member's sender keeps what it holds at `space_held`; every other caller reads the reason and the space, and no door says that a later try is useless.
         const forThisReason = status === 423 ? answer.body?.code === 'space_held'
-          : answer.body?.code === NOT_ASKED && answer.body.retryable !== false && said.includes(`'${id}'`);
+          : answer.body?.code === NOT_ASKED && answer.body.retryable !== false && said.includes(`'${id}'`)
+            && (!ALONG_LINKS.includes(door) || answer.body.retryable === true);
         if ((answer.status ?? answer.code) !== status || !forThisReason) wrong.push(`${door}: ${answer.status ?? answer.code}, not ${status}: ${said}`);
       }
       assert.deepEqual(wrong, [], `a door of '${id}' answers otherwise`);
