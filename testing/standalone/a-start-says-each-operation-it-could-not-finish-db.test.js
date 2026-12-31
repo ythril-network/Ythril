@@ -221,7 +221,7 @@ describe('a start says each operation it could not finish (real MongoDB)', { ski
     const row = textOf('04g-links-api.md').split('\n').find(l => /^\| A rename\b/.test(l));
     assert.ok(row, 'the guide has no row on an operation that could not be finished');
     for (const [where, text] of [['the last line', said], ['the section', section[2]], ['the row', row]]) {
-      assert.doesNotMatch(text, /renameCollection|\$merge|\bdrop\(|remove[sd]? (?:that|the|its) entry/, `${where} gives a step by hand`);
+      assert.doesNotMatch(text, /renameCollection|\$merge|\bdrop\(|remove[sd]? (?:that|the|its) entry|newIdTaken/, `${where} gives a step by hand`);
       assert.match(text, /pendingSpaceOp/, `${where} does not say to leave the entry`);
       assert.match(text, /6\.5/, `${where} does not keep the reader from 6.5`);
     }

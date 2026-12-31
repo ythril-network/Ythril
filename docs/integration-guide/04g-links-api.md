@@ -105,12 +105,13 @@ again and read the next line:
   `<space>_memories` counts as one that exists.
 - **A marked space that cannot be read, and an unfinished rename or deletion without such a list,** do not end the start by themselves. The last line
   names them when they come before the step of another space.
-- **A deletion or a restore that is only registered changes no step.** Its space ends the start as any other. The start on 6.5 deletes it, or, when
-  its log says that the conversion failed, one more start of 6.5 converts it.
+- **A deletion or a restore that is only registered changes no step.** Its space ends the start as any other. A start on 6.5 deletes the one. For
+  the other its log can say `Link conversion: not run for <space>, because a restore or an import still stands there`, or that the conversion failed:
+  one more start of 6.5, after the restore has ended, converts the space.
 - **`general` is asked also when `config.json` does not list it.** When it holds such a list, the start adds it there without the mark, so that 6.5
   converts it.
 - **Data of 4.x that was started on 7.0 directly** can no longer be read by 4.x: the start gives its collections of facts their name of today before
-  it asks. Go on over 6.5, or restore the backup you made before the upgrade.
+  it asks. Do the step that the last line in the log names. To go back to 4.x, restore the backup you made before the upgrade.
 - **A personal view** is never asked, marked or reported: it is not a space and holds no records of its own, and a link read through it is answered
   by its members.
 

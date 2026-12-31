@@ -152,7 +152,7 @@ for (const f of failedSpaces) {
 }
 if (failedSpaces.length > 0) {
   console.error(`\n${failedSpaces.length} space(s) were NOT converted: ${failedSpaces.map(f => f.spaceId).join(', ')}. `
-    + 'Every other space was converted. No start retries them: run this again once the cause is fixed.');
+    + `${only ? '' : 'Every other space was converted. '}No start retries them: run this again once the cause is fixed.`);
 }
 if (unstampedSpaces.length > 0) {
   console.error(`\n${unstampedSpaces.length} space(s) hold file records without a seq, which do not reach a peer: `

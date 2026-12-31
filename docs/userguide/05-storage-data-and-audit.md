@@ -872,13 +872,14 @@ counts those removals (`keysRemoved`).
 > ids kept on the record itself. Since 5.0 it is a small record of its own, and the starts of 5.x and 6.x turned the
 > old lists into such records. 7.0 no longer does, and **it does not start while a space still holds connections in
 > the old lists**: serving that space would lose them. The last line in the server log names the space, the reason
-> and what to do, and no connection is converted or removed. 4.x can no longer read data that was started on 7.0: go
-> on over 6.5, or restore the backup you made before the upgrade.
+> and what to do, and no connection is converted or removed. 4.x can no longer read data that was started on 7.0: to go
+> back to 4.x, restore the backup you made before the upgrade.
 >
-> The way out is that start on 6.5, or `npm run links:convert`, from source: it converts each space on its own, names
-> each one that failed on the error output with its reason and **exits with a failure status**, so a deploy step that
-> runs it does not report success over a partial run. A space that a restore or an import still holds is left alone
-> and named; run it again when that has ended.
+> The way out is the step that the last line in the log names. The usual one is that start on 6.5, which is right only
+> when the line names it, or `npm run links:convert`, from source: it converts each space on its own, names each one
+> that failed on the error output with its reason and **exits with a failure status**, so a deploy step that runs it
+> does not report success over a partial run. A space that a restore or an import still holds is left alone and named;
+> run it again when that has ended.
 >
 > **The old way of writing connections is refused, and the refusal says what to send instead.** A script
 > still sending `entityIds`, `memoryIds` or `chronoIds` gets an error naming `linkEntities`, `linkFacts` or

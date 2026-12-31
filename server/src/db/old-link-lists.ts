@@ -26,7 +26,7 @@
  *
  * ## One step at a time
  *
- * The way out of an old list is a start on 6.5, and that start loses links in every other state of the table below: it clears the lists of every
+ * The way out of an old list is a start on 6.5, and that start can lose links in every other state of the table below: it clears the lists of every
  * marked space without asking, takes an unlisted `general` for converted, and goes on with an unfinished rename or drops it. So the line names that
  * step only when spaces to convert are ALL that was found. Anything else is said first, what stops no start by itself included, and the next start
  * of this version says the step then.
