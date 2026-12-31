@@ -402,9 +402,10 @@ describe('it follows the membership', { skip }, () => {
     } finally { stream.close(); }
   });
 
-  it('a stream that opens while its member is removed ends at its first event', async (t) => {
+  it('a member that is removed while its stream opens gets no stream, and a stream on a token that is gone ends at its first event', async (t) => {
     arrange(carrying('club', ONE, FIRST, 'both'));
-    const { key } = await handed([FIRST]);
+    const { key, id } = await handed([FIRST]);
+    const asItWas = structuredClone(d.loader.getConfig().tokens.find(token => token.id === id));
     assert.equal((await d.rest(admin.key, 'GET', '/api/tokens')).status, 200);   // the administrator is signed in, so its next call compares nothing
     const { compare } = bcrypt;
     let removal;
@@ -413,11 +414,12 @@ describe('it follows the membership', { skip }, () => {
       removal ??= await d.rest(admin.key, 'DELETE', `/api/networks/${ONE}/members/${PEER}`);
       return same;
     });
-    const stream = await follow(key, FIRST);
-    try {
-      assert.equal(removal?.status, 204, 'nobody was removed, so this case asks nothing');
-      assert.equal(await stream.next(await created(FIRST)), 'ended');
-    } finally { stream.close(); }
+    const stream = await follow(key, FIRST).catch(err => ({ refused: err.message, close: () => {} }));
+    stream.close();
+    assert.equal(removal?.status, 204, 'nobody was removed, so this case asks nothing');
+    assert.match(stream.refused ?? 'a stream was opened', /not opened: 401/);
+    const { spaceStreamGuard } = await import('../../server/dist/spaces/view-stream.js');
+    assert.equal(spaceStreamGuard(asItWas, FIRST).holds(), false, 'the first event');
   });
 
   it('a stream of a token that was deleted ends in the same way', async () => {
