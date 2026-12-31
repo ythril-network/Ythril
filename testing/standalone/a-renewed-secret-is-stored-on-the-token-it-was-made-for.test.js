@@ -53,7 +53,7 @@ before(async () => {
   tokens = await import('../../server/dist/auth/tokens.js');
   for (const name of [...IDS, 'later']) {
     const secret = tokens.generateToken();
-    made.set(name, { secret, hash: await tokens.hashToken(secret), prefix: secret.slice('ythril_'.length, 'ythril_'.length + 8) });
+    made.set(name, { secret, hash: await tokens.hashToken(secret), prefix: secret.replace(/^ythril_/, '').slice(0, 8) });
   }
 });
 after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
