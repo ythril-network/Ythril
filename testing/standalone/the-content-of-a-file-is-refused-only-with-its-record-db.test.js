@@ -127,6 +127,9 @@ describe('the content of a file whose path has a held deletion', { skip }, () =>
     'the file that was deleted here had no record, and the one that comes is new': {
       version: 7, set: async (p) => { await deleteEntryHere(p); await deliverRecord(p, { createdAt: LATER }); },
     },
+    'the file that was deleted here had no record, its deletion names the same content, and the one that comes is new': {
+      version: 7, set: async (p) => { await deleteEntryHere(p, { contentHash: sha(CONTENT) }); await deliverRecord(p, { createdAt: LATER }); },
+    },
     'the entry that was deleted here had a higher version than the new file': {
       version: 7, set: async (p) => { await deleteEntryHere(p, { rowSeq: 500 }); await deliverRecord(p, { createdAt: LATER }); },
     },
@@ -168,6 +171,9 @@ describe('the content of a file whose path has a held deletion', { skip }, () =>
         const { issuedHere, rowSeq, contentHash } = await door.coll(S, 'file_tombstones').findOne({ path: p }) ?? {};
         assert.deepEqual({ issuedHere, rowSeq, contentHash }, { issuedHere: true, rowSeq: 7, contentHash: undefined }, 'fixture: not the deletion of an entry without content');
       },
+    },
+    'the file that was deleted here had no record, its deletion names the content, and the record that comes is of an older file': {
+      version: 7, set: async (p) => { await deleteEntryHere(p, { contentHash: sha(CONTENT) }); await deliverRecord(p, { createdAt: EARLIER }); },
     },
     'its author deleted it, which refuses the record as well': { set: async (p) => { await hold(p, { issuer: PEER }); await deliverRecord(p); } },
   };

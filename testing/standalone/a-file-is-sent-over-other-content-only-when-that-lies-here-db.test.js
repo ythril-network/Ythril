@@ -11,7 +11,8 @@
  *  - Not arrived: nothing is sent and nothing is lost, in as many cycles as it lasts, and the counter says it once per cycle
  *    (`ythril_sync_file_arrivals_total{door="pull", outcome="not_fetched"}`).
  *  - Arrived in a later cycle: the copy lies here, then our file goes out.
- *  - A version that a deletion here erased is not wanted: our file, created again, goes out. One whose deletion cannot be decided yet waits.
+ *  - A version that a deletion here erased is not wanted: our file, created again, goes out. One whose deletion cannot be decided yet waits, and so does
+ *    one that is refused for its path only: the deletion of an entry without content names none, so it does not say that this version was erased.
  *    (Both are asked with no record at the path: a live record of other content says already that the path was created again.)
  *  - An agreed version, and a member this instance only sends to, are decided as before.
  *
@@ -160,6 +161,27 @@ describe('our file is sent over other content only when that content lies here',
     assert.equal(door.state.fileDownloads.length, 1, 'fixture: the version was not on its way');
     assert.deepEqual((await here()).copies, [], 'the erased version came back as a copy');
     assert.deepEqual(uploads(), [sha(OURS)], 'our file was held back by a version that nobody wants');
+  });
+
+  describe('a version that a deletion of an entry without content keeps out was not erased by it: it waits, and our file with it', () => {
+    const entryDeleted = () => door.coll(S, 'file_tombstones').insertOne({ _id: `held-${FILE}`, spaceId: S, path: FILE, deletedAt: T0, positionAt: T0, rowSeq: 1,
+      issuer: door.instanceId, issuedHere: true });
+    const MADE = {
+      'held before the cycle': entryDeleted,
+      'made while the version is on its way': () => { door.state.fileDownload = async () => { await entryDeleted(); return false; }; },
+    };
+    for (const [when, make] of Object.entries(MADE)) {
+      it(when, async () => {
+        await door.coll(S, 'files').deleteMany({});
+        await make();
+        const counted = await notFetched();
+        await door.sync();
+        assert.equal(await door.coll(S, 'file_tombstones').countDocuments({ path: FILE }), 1, 'fixture: no deletion is held');
+        assert.deepEqual((await here()).copies, [], 'fixture: the version was not kept out');
+        assert.deepEqual(uploads(), [], 'our file was sent over a version that lies nowhere else');
+        assert.equal(await notFetched(), counted + 1, 'the version that waits was not counted');
+      });
+    }
   });
 
   it('a version whose deletion cannot be decided yet waits, and our file with it', async () => {

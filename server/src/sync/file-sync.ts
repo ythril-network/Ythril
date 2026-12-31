@@ -555,7 +555,7 @@ export async function syncFiles(
         continue;
       }
       if (notNow.has(key)) {
-        if (verdicts.shadowed.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
+        if (verdicts.erased.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
         leg.refused('not_now');
         continue;
       }
@@ -643,7 +643,7 @@ export async function syncFiles(
           // The download took time, and a delete here may have begun since the cycle's first read: asked again, for this one path,
           // right before the bytes are written (one indexed read). Decided or not, a path a deletion covers is not written.
           const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: remote.sha256, deliveredBy: member.instanceId }]);
-          if (again.shadowed.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
+          if (again.erased.has(key)) theirsIsSettled.add(versionOf(key, remote.sha256));
           if (again.shadowed.has(key) || again.undecided.has(key)) { leg.refused('not_now'); continue; }
 
           // New here, or changed only on the peer since we last agreed: renamed over the original path (`abs`: the resolved

@@ -6,7 +6,8 @@
  *
  * A held deletion lets the content of a file pass only when all of these hold: a live record with a version stands at the path; the deletion was not made
  * on this instance, by its mark or by its issuer; the member that brings the content delivered the record or wrote it; and the deletion does not refuse
- * the record from that member (`heldTombstoneRefuses`). Anything missing is a refusal.
+ * the record from that member (`heldTombstoneRefuses`). Anything missing is a refusal. One deletion made here lets content pass: that of a file without a
+ * record, which names no version, once the record of a file stands there that was made after it.
  *
  * A deletion made here of an entry that had no content names none (`deletedHereWithoutContent`). It refuses the content of that entry, whether its record
  * comes again or not, and of no other file: not of one whose record says that it was made after the deletion, not of a later version, and not where the
@@ -37,6 +38,8 @@ const passed = (t, row) => needModule(loaded, ['passedByTheFileHere'], 'the dele
 /** Another member's deletion, and the live record that the member P wrote and delivered: the pair whose content passes. */
 const deletion = { issuer: Q, rowSeq: 500, contentHash: HASH, deletedAt: DELETED };
 const record = { seq: 7, author: { instanceId: P }, deliveredBy: P, createdAt: EARLIER };
+/** A deletion made here of a file that had no record: it names the content, and no version. */
+const unrecorded = { issuer: HERE, issuedHere: true, contentHash: HASH, deletedAt: DELETED };
 
 describe('does a held deletion refuse the content of the record that stands here', () => {
   it('no, when the member that wrote and delivered the record brings its content and another one had deleted the file', () => {
@@ -62,6 +65,12 @@ describe('does a held deletion refuse the content of the record that stands here
     ['the deletion came from the member as this instance\'s parent, and another one wrote and delivered the record', { ...deletion, issuer: T, storedVia: P }, { ...record, author: { instanceId: Q }, deliveredBy: Q }, true],
     ['the deletion came from another parent',{ ...deletion, issuer: T, storedVia: Q }, { ...record, author: { instanceId: T } }, true],
     ['a deletion that names no version', { ...deletion, rowSeq: undefined }, record, false],
+    ['a deletion made here of a file without a record, and the file was made after it', { ...unrecorded }, { ...record, createdAt: LATER }, false],
+    ['a deletion made here of a file without a record, and the file was made before it', { ...unrecorded }, record, true],
+    ['a deletion made here of a file without a record, and the time of the file cannot be read', { ...unrecorded }, { ...record, createdAt: 'yesterday' }, true],
+    ['a deletion made here of a file without a record, and the member neither wrote nor delivered the later file', { ...unrecorded },
+      { ...record, createdAt: LATER, author: { instanceId: Q }, deliveredBy: Q }, true],
+    ['a deletion made here of a version, and the file was made after it', { ...unrecorded, rowSeq: 500 }, { ...record, createdAt: LATER }, true],
   ];
   for (const [what, t, row, refused] of CHANGED) {
     it(`${refused ? 'yes' : 'no'}: ${what}`, () => assert.equal(speaks(t, row, P), refused));
@@ -109,6 +118,8 @@ describe('is the file that stands here past a deletion, so that no member is sen
     ['the deletion names no version, and another member wrote the file here', { ...deletion, rowSeq: undefined, issuer: P }, { ...madeHere, createdAt: LATER }, false],
     ['the deletion names no version, and its issuer made the file after it', { ...own, rowSeq: undefined }, { ...madeHere, createdAt: LATER }, true],
     ['a deletion made here, beside the record a member sent again', own, record, false],
+    ['a deletion made here of a file without a record, and a member made the file here after it', unrecorded, { ...record, createdAt: LATER }, true],
+    ['a deletion made here of a file without a record, and the member\'s file is older', unrecorded, record, false],
     ['no record', deletion, undefined, false],
     ['a record that a soft delete flagged', deletion, { ...madeHere, deletedAt: DELETED }, false],
     ['a row that arriving bytes made', deletion, { ...record, seq: 0 }, false],
