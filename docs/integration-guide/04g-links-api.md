@@ -140,7 +140,7 @@ of it.
 A start renames `<space>_memories`, the name from before 5.0, to `<space>_facts`. When both exist and the old one holds facts, it leaves
 both as they are and says so in a `WARN` line. The instance serves `<space>_facts` and does not see the other. [The start ends](#data-from-before-50)
 when the older one holds a link and the space is not marked as converted, and, marked or not, when a chrono entry or a file of the space lists a link
-to a fact that is only in the older one. `npm run links:convert` leaves such a space as it is, unless it is marked, and names it. To bring the facts over
+to a fact that is only in the older one. `npm run links:convert` leaves such a space as it is and names it. To bring the facts over
 **with their links**, do this for each such space, while no restore or import stands on the instance, and not while the last line of a start names
 [a rename or a deletion that could not be finished](06-spaces-api.md#a-rename-or-a-deletion-that-could-not-be-finished), which comes first:
 
