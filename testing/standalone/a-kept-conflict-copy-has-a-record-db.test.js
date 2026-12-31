@@ -551,6 +551,28 @@ describe('a conflict copy that is kept under a name has the record of an upload'
       await uploadKeptTheName(res, await uploading, { id, content, uploaded: 'uploaded meanwhile' });
     });
 
+    it('writes its record over that of a deleted file, while the copy\'s is written: the record stays the upload\'s', async () => {
+      const { id, content } = await conflict();
+      const { retireFileMeta } = await import('../../server/dist/files/file-meta.js');
+      let gate, resolving;
+      loader.getConfig().softDeleteFileMeta = true;
+      try {
+        const deleted = await upload('meet.txt', 'a file that was deleted');
+        assert.ok([201, 202].includes(deleted.code), say(deleted));
+        fs.rmSync(abs(S, 'meet.txt'));
+        await retireFileMeta(S, 'meet.txt');
+        const isLive = async () => (await rowOf(S, 'meet.txt'))?.deletedAt === undefined;
+        assert.equal(await isLive(), false, 'fixture: the record of the deleted file was not kept');
+        gate = park.arm(`${S}_files`);
+        resolving = acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
+        assert.ok((await settleWithin(gate.reached, 10_000)).settled, 'the resolution never wrote a record');
+        const uploading = upload('meet.txt', 'uploaded meanwhile');
+        await waitFor(isLive, 10_000, 20, undefined, { what: 'the record of the upload' });
+        gate.release();
+        await uploadKeptTheName(await resolving, await uploading, { id, content, uploaded: 'uploaded meanwhile' });
+      } finally { gate?.release(); await resolving; loader.getConfig().softDeleteFileMeta = false; }
+    });
+
     it('control: has its record and not yet its bytes: the resolution is refused before anything is placed', async () => {
       const { id, content } = await conflict();
       let arrived, go;

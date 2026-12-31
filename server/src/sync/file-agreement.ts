@@ -98,6 +98,12 @@ export async function decidePeerCopy(
   return { action, sameBytes: live?.sha256 === incomingSha256 };
 }
 
+/** Does an open conflict, with any peer, hold a copy beside the file at `key`? */
+export async function hasOpenCopy(spaceId: string, key: string): Promise<boolean> {
+  return await col<ConflictDoc>(spaceCollection(spaceId, 'conflicts'))
+    .findOne(asFilter<ConflictDoc>({ originalPath: key, conflictPath: { $type: 'string' } }), { projection: { _id: 1 } }) !== null;
+}
+
 /**
  * The most copies a record keeps besides its newest: past it the oldest leave the record (`evictCopies`). A peer that keeps sending new
  * bytes for one file would otherwise grow one record without end, and the page shows every copy a record names.

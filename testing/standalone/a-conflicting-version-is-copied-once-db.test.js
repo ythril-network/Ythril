@@ -13,6 +13,8 @@
  *  5. The version the member holds NOW is the one the conflict shows as the incoming one (`showHeldCopy`), also when the member went back to one that
  *     is kept here already: its copy takes the first place again, whatever stands at the path. Two versions the member offers at once keep their places, and
  *     a list the member was asked for before the newest copy came changes nothing.
+ *  6. While a conflict of the file is open, the file on the disk says which version is ours, not its record: a choice that stopped before its version
+ *     was in place leaves a record that names that version, over a file that is still ours.
  *
  * Run: node --test testing/standalone/a-conflicting-version-is-copied-once-db.test.js   (requires a prior build of server/)
  */
@@ -50,6 +52,9 @@ describe('a conflicting version is stored beside the local file once', { skip },
     return doc ? [doc.conflictPath, ...(doc.olderCopies ?? []).map(c => c.path)] : [];
   };
   const fetched = () => door.state.fileDownloads.length;
+
+  /** The record of `FILE` names `text`, whatever the file holds. */
+  const recordNames = (text) => door.coll(S, 'files').updateOne({ _id: FILE }, { $set: { sha256: door.sha256Of(text), sizeBytes: text.length } });
 
   /** A file of this instance and another version of it at the member, with no version the two ever agreed on. */
   async function differ({ here = HERE, there = THERE, author = PEER_AUTHOR } = {}) {
@@ -156,6 +161,14 @@ describe('a conflicting version is stored beside the local file once', { skip },
       assert.deepEqual(older, [first]);
     });
 
+    it(`${by}: the record names the version that is kept beside the file, and the file still holds ours: the file stays`, async () => {
+      const first = await firstConflict();
+      await recordNames(THERE);
+      await deliver(2);
+      assert.equal(read(FILE), HERE, 'the version of the member took the place of ours');
+      assert.deepEqual({ copies: texts(), named: await named() }, { copies: [THERE], named: [first] });
+    });
+
     it(`${by}: once the conflict is closed, the version is shown again`, async () => {
       await firstConflict();
       await door.coll(S, 'conflicts').deleteMany({});
@@ -202,6 +215,19 @@ describe('a conflicting version is stored beside the local file once', { skip },
       assert.deepEqual(texts(), [NEXT, THERE].sort());
     });
   }
+
+  it('the record names the version kept for one member, and another member uploads the same: ours stays, and the conflict with that member shows it', async () => {
+    await differ();
+    await door.sync();
+    await recordNames(THERE);
+    door.configure({ lateral: true });
+    const answer = await bytes.post({ space: S, path: FILE, bytes: Buffer.from(THERE), token: peerToken(LATERAL) });
+    assert.equal(answer.code, 200, JSON.stringify(answer.body));
+    assert.equal(read(FILE), HERE, 'the version of the other member took the place of ours');
+    const shown = await door.coll(S, 'conflicts').findOne({ _id: idOf(S, FILE, LATERAL) });
+    assert.ok(shown, 'no open conflict names the version of the other member');
+    assert.deepEqual([shown.conflictPath, read(shown.conflictPath)], [answer.body.conflict?.path, THERE]);
+  });
 
   const SPELLED = ['caf\u00e9.txt', 'cafe\u0301.txt'];
   const STANDS_THERE = {

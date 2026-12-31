@@ -48,6 +48,7 @@ const REASONS = new Map([
   ['server/src/sync/peer-sidecar-retirement.ts:retireInSpace', 'sidecar: a peer\'s sidecar copy retired with the file it was made from'],
   ['server/src/files/converters/pipeline.ts:removeSidecarRows', 'sidecar: rows an arrived sidecar made, retired with its file'],
   ['server/src/files/another-spelling-of-the-entry.ts:removeOnlyTheRecordNamed', 'peer delete: a peer\'s delete of one spelling whose bytes another record stands on'],
+  ['server/src/files/chosen-version.ts:recordTheFileThatStays', 'delete: the file was deleted here, and its record stood again only for a chosen version that never came to its place'],
   ['server/src/files/absent-bytes-sweep.ts:removeDue', BYTES_GONE],
 ]);
 
