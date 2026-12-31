@@ -13,8 +13,8 @@
  *   file hold nothing a conversion would turn into a link.
  * - **Its facts lie under the name from before 5.0 as well, with a link:** it stays unmarked, and a line of its own says that the two collections have
  *   to be merged first. Marked, it would lose the links of the merged facts at the next start.
- * - **A list names a fact that lies only under the name from before 5.0:** the same line, whether the space is marked or not. No conversion finds that
- *   fact, so each would drop the link without a word; after the merge the link can be converted.
+ * - **A list names a fact that lies only under the name from before 5.0:** the same line, whether the space is marked or not. No conversion looks
+ *   there, so each would write a link that leads nowhere; after the merge the link can be converted.
  * - **It cannot be read:** it stays unmarked and is named with the reason, and the space after it is still asked.
  *
  * A marked space is asked as well, because facts can have been copied into it since. A listed link that is a record, was removed (its tombstone
@@ -233,7 +233,7 @@ describe('a start converts no links (real MongoDB)', { skip }, () => {
       assert.deepEqual([outcome.mergeFirst.includes(id), outcome.unconverted.includes(id)], [true, false], JSON.stringify(outcome));
       const naming = errorLines().filter(l => l.includes(id));
       assert.equal(naming.length, 1, lines.join('\n'));
-      assert.match(naming[0], /[Mm]erge/, 'a conversion before the merge drops this link, and the line does not say to merge');
+      assert.match(naming[0], /[Mm]erge/, 'a conversion before the merge writes a link that leads nowhere, and the line does not say to merge');
     });
   }
 
