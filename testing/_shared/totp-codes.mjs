@@ -12,6 +12,9 @@
  *
  * `wrongCode` is a code that is not the code of ANY step in the last 20 minutes or the next 2: it is wrong, not stale.
  * `staleCode` is the code of a step `stepsAgo` steps back (default 10 = 5 minutes): outside the +-1 window, inside the last 15 minutes.
+ * `ancientCode` is the code of a step 20 minutes back, past the stale memory.
+ * Two steps of one secret can show the same six digits. A stale code that is also a code of the window, or an ancient one that is also a nearer
+ * code, is not handed out: the next step back that has a code of its own is taken, inside the same span.
  * Successive correct codes of one secret must be used in ascending step order (-1, 0, +1): the server refuses a step at or below the last
  * one it consumed, so `codeAtStep(secret, 0)` after `codeAtStep(secret, 1)` is a replay.
  */
@@ -78,19 +81,30 @@ export function wrongCode(secret) {
 /** Kept per secret: a test sends tens of thousands of wrong codes, and the margin (40 steps back, 4 ahead) outlasts the run. */
 const WRONG_FOR = new Map();
 
-/** The code of a step `stepsAgo` steps back: outside the +-1 window, inside the last 15 minutes. */
-export function staleCode(secret, stepsAgo = 10) {
-  const code = codeAtStep(secret, -stepsAgo);
-  const inWindow = [-1, 0, 1].map(k => codeAtStep(secret, k));
-  if (inWindow.includes(code)) throw new Error('the stale code collides with a code inside the window; run again');
-  return code;
+/** The steps from `first` to `last`, in that order, whichever is the larger. */
+const steps = (first, last) => Array.from({ length: Math.abs(last - first) + 1 }, (_, i) => first + Math.sign(last - first) * i);
+
+/** The code of the first of `backs` (steps back) that shows none of the codes in `nearer`. */
+function firstCodeOutside(secret, backs, nearer) {
+  for (const back of backs) {
+    const code = codeAtStep(secret, -back);
+    if (!nearer.includes(code)) return code;
+  }
+  throw new Error('every step of the span shows a nearer code');
 }
 
-/** A code from 20 minutes ago: past the stale memory, so wrong. */
+/** The last step back whose code is still stale when the step turns before the server reads it: the server's memory is 30 steps. */
+const LAST_STALE_STEP = 29;
+
+/** The code of a step `stepsAgo` steps back, or of the next one that is no code of the window: outside the +-1 window, inside the last 15 minutes. */
+export function staleCode(secret, stepsAgo = 10) {
+  const inWindow = [-1, 0, 1].map(k => codeAtStep(secret, k));
+  // Further back first; at the end of the span the steps nearer than the one asked for are left.
+  return firstCodeOutside(secret, [...steps(stepsAgo, LAST_STALE_STEP), ...steps(stepsAgo - 1, 2)], inWindow);
+}
+
+/** A code from 20 minutes ago, or from the next step back that shows no nearer code: past the stale memory, so wrong. */
 export function ancientCode(secret) {
-  const code = codeAtStep(secret, -40);
-  const near = [];
-  for (let k = -31; k <= 1; k++) near.push(codeAtStep(secret, k));
-  if (near.includes(code)) throw new Error('the ancient code collides with a nearer one; run again');
-  return code;
+  const nearer = steps(31, -1).map(back => codeAtStep(secret, -back));
+  return firstCodeOutside(secret, steps(40, 80), nearer);
 }
