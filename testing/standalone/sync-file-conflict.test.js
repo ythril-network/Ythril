@@ -26,10 +26,10 @@
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 
-let decideFilePull, conflictCopyPath, safePeerLabel;
+let decideFilePull, conflictCopyPath, safePeerLabel, isInstanceLocalFile;
 
 before(async () => {
-  ({ decideFilePull, conflictCopyPath, safePeerLabel } =
+  ({ decideFilePull, conflictCopyPath, safePeerLabel, isInstanceLocalFile } =
     await import('../../server/dist/sync/file-conflict.js'));
 });
 
@@ -116,5 +116,37 @@ describe('naming the conflict copy', () => {
     // leading dot rather than producing an empty base name.
     const p = conflictCopyPath('.gitignore', 'Peer', WHEN);
     assert.match(p, /^\.gitignore_/);
+  });
+
+  it('shortens a long name, so that the copy of every name a disk can hold can be stored too', () => {
+    // A copy whose name does not fit is a version that is never stored. The time, the label and the ending stay whole: the first two
+    // say what the file is, here and to every member, and the ending opens it.
+    const DISK = 255;                             // bytes of one name on a Linux disk
+    const LIMIT = DISK - '.0123456789ab.tmp'.length;   // the store writes a file under its name with this behind it, then renames it
+    const MARKER = '_2026-07-28T09-15-30-123Z_a-label-of-twenty-ch';
+    const LABEL = 'a-label-of-twenty-ch';
+    const room = LIMIT - MARKER.length;
+    const names = {
+      'letters of one byte': ['n'.repeat(DISK - 4), '.pdf'],
+      'letters of three bytes': ['文'.repeat(83), '.txt'],
+      'letters of four bytes, which are two units each': [`a${'😀'.repeat(62)}`, '.txt'],
+      'no ending': ['n'.repeat(DISK), ''],
+      'a dot near the front, so that nearly the whole name looks like an ending': [`a.${'n'.repeat(DISK - 2)}`, ''],
+      'one byte more than fits': ['n'.repeat(room - 4 + 1), '.pdf'],
+    };
+    for (const [what, [stem, ending]] of Object.entries(names)) {
+      assert.ok(Buffer.byteLength(stem + ending) <= DISK, `fixture: no disk holds the name (${what})`);
+      const p = conflictCopyPath(`notes/${stem}${ending}`, LABEL, WHEN);
+      const name = p.slice('notes/'.length);
+      assert.ok(p.startsWith('notes/') && name.endsWith(`${MARKER}${ending}`), `${what}: the time, the label or the ending was cut: ${name}`);
+      const kept = name.slice(0, name.length - MARKER.length - ending.length);
+      assert.ok(kept.length > 0 && stem.startsWith(kept), `${what}: the beginning is not the file's: ${name}`);
+      assert.ok(kept.isWellFormed(), `${what}: a letter was cut in two: ${name}`);
+      const bytes = Buffer.byteLength(name);
+      assert.ok(bytes <= LIMIT && bytes > LIMIT - 4, `${what}: the name has ${bytes} bytes`);
+      assert.ok(isInstanceLocalFile(p), `${what}: the name no longer says that it is a conflict copy`);
+    }
+    const fits = `${'n'.repeat(room - 4)}.pdf`;
+    assert.equal(conflictCopyPath(fits, LABEL, WHEN), fits.replace('.pdf', `${MARKER}.pdf`), 'a name that fits was changed');
   });
 });

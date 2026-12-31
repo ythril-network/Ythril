@@ -19,8 +19,10 @@
  * its inputs and a test can assert the exact name.
  */
 import path from 'node:path';
+import { boundedPrefix, utf8Bytes } from '../util/bounded-text.js';
 import { spillIdFromPath } from '../brain/spill-path.js';
 import { CONVERTED_ROOT, EXTRACTED_ROOT } from '../files/moved-paths.js';
+import { MAX_STORED_NAME_BYTES } from '../files/stored-name.js';
 
 /** The minimum a manifest entry needs for this decision. */
 export interface ManifestEntry {
@@ -139,6 +141,9 @@ export function safePeerLabel(label: string): string {
   return label.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 20);
 }
 
+/** What follows the last dot is the ending of a file up to this length, dot included, and beyond it a part of the name. */
+const MAX_ENDING_BYTES = 64;
+
 /**
  * Where a conflicting incoming file is written, relative to the space's file root.
  *
@@ -148,12 +153,16 @@ export function safePeerLabel(label: string): string {
  *
  * Colons and dots are replaced in the timestamp because a colon is illegal in a Windows filename and a
  * bare ISO string would otherwise make every conflict copy unwritable there.
+ *
+ * The base is shortened where the store could not write the whole (`MAX_STORED_NAME_BYTES`): a copy that cannot be written is a version
+ * nobody can choose. The marker and the ending stay whole, because the marker is what `isInstanceLocalFile` knows a copy by.
  */
 export function conflictCopyPath(remotePath: string, peerLabel: string, when: Date): string {
-  const ext = path.extname(remotePath);
-  const base = path.basename(remotePath, ext);
+  const ending = path.extname(remotePath);
+  const ext = utf8Bytes(ending) <= MAX_ENDING_BYTES ? ending : '';
   const dir = path.dirname(remotePath);
   const ts = when.toISOString().replace(/:/g, '-').replace(/\./g, '-');
-  const name = `${base}_${ts}_${safePeerLabel(peerLabel)}${ext}`;
-  return dir === '.' ? name : `${dir}/${name}`;
+  const marker = `_${ts}_${safePeerLabel(peerLabel)}${ext}`;
+  const base = boundedPrefix(path.basename(remotePath, ext), MAX_STORED_NAME_BYTES - utf8Bytes(marker)).text;
+  return dir === '.' ? `${base}${marker}` : `${dir}/${base}${marker}`;
 }
