@@ -16,12 +16,12 @@
  * its last line names the space, and names this script when nothing else has to be done first.
  *
  * **Converting one space does not mark it.** `completeLinkage` is set only by a full run, per space, and
- * only where that space's walk had no failures. A full run leaves a space whose older facts collection has to be merged first as it is, and
- * names it. No caller can turn the marker off: with the 4.x arrays removed in 5.0 there is no other shape for a space to be read through. A
- * start takes it off a space that lists a link nothing else holds.
+ * only where that space's walk had no failures. No run converts a space whose older facts collection has to be merged first, a named or a
+ * marked one included: it is left as it is and named. No caller can turn the marker off: with the 4.x arrays removed in 5.0 there is no other
+ * shape for a space to be read through. A start takes it off a space that lists a link nothing else holds.
  *
  * **A space that cannot be converted does not stop the others, and the exit code says so.** Each space is converted on its
- * own; one that fails is NAMED with its reason, is not marked, and has its file seqs left unstamped, and the script exits
+ * own; one that fails is NAMED with its reason, gets no mark, and has its file seqs left unstamped, and the script exits
  * non-zero so a deploy step does not read a partial run as a clean one. So does a space that is converted and whose file records could not
  * all be given their seq.
  *
@@ -148,7 +148,7 @@ for (const r of reports) {
   else console.log(`${done} | file seqs stamped ${r.fileSeqsStamped ?? 0}`);
 }
 for (const f of failedSpaces) {
-  console.error(`${f.spaceId}: FAILED (${f.reason}) | not converted, not marked | file seqs NOT stamped`);
+  console.error(`${f.spaceId}: FAILED (${f.reason}) | not converted, its mark is as before | file seqs NOT stamped`);
 }
 if (failedSpaces.length > 0) {
   console.error(`\n${failedSpaces.length} space(s) were NOT converted: ${failedSpaces.map(f => f.spaceId).join(', ')}. `

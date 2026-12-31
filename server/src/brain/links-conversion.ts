@@ -40,7 +40,9 @@ import { eachSpace, eachUnit } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { olderFactsToMerge } from '../db/drop-link-arrays.js';
-import { MERGE_STEPS_AT } from '../db/rename-memories-to-facts.js';
+import { MERGE_STEPS_AT, OLD_SUFFIX } from '../db/rename-memories-to-facts.js';
+import { outsideWriteBound } from '../db/write-bound.js';
+import { listsAnUnmergedFact } from './listed-links.js';
 import { LIVE_FILE_ROW } from '../files/live-file-row.js';
 import { log, peerText } from '../util/log.js';
 
@@ -204,9 +206,29 @@ const NEXT_RUN = 'when the script runs again';
  */
 export async function convertSpaceLinks(spaceId: string): Promise<ConversionReport> {
   let report: ConversionReport | undefined;
-  const walk = await eachSpace(LINK_CONVERSION_STEP, [spaceId], async () => { report = await convertSpaceInWalk(spaceId); }, { when: NEXT_RUN });
+  let waits: string | null = null;
+  const walk = await eachSpace(LINK_CONVERSION_STEP, [spaceId], async () => {
+    askTheGateFromDisk(spaceId);
+    waits = await whyItWaitsForTheMerge(spaceId, getConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true);
+    if (waits === null) report = await convertSpaceInWalk(spaceId);
+  }, { when: NEXT_RUN });
   if (report) return report;
-  throw new Error(walk.failed[0]?.reason ?? 'the conversion did not run');
+  throw new Error(waits ?? walk.failed[0]?.reason ?? 'the conversion did not run');
+}
+
+/**
+ * Why the space is not converted before its two facts collections are merged, or null. Asked before every walk, which writes a link for every
+ * listed one, also to a fact that lies only in the older collection: that link leads nowhere, and after it no start would ask for the merge.
+ *
+ * A space marked as converted is asked for the facts its lists name, as a start asks it; one without the mark also for links the older facts hold.
+ */
+async function whyItWaitsForTheMerge(spaceId: string, converted: boolean): Promise<string | null> {
+  const older = converted
+    ? await outsideWriteBound(async () => await listsAnUnmergedFact(spaceId) ? spaceId + OLD_SUFFIX : null)
+    : await olderFactsToMerge(spaceId);
+  if (older === null) return null;
+  return `'${older}' holds facts under the name from before 5.0 that have links, or that a list of the space links to; `
+    + `merge it into the space's facts first. ${MERGE_STEPS_AT}`;
 }
 
 /**
@@ -298,8 +320,8 @@ export function unreconciledReason(report: ConversionReport): string {
 /**
  * One space, inside `convertAndMarkSpaces`'s walk: converted, and marked only when no document failed and no act stands for it. One whose older facts
  * collection has to be merged first is left as it is, for the run after the merge (`notMarked` says which of the two it was). A space that is
- * converted already owes nothing: under an act it is passed over and not called failed, and its older facts are not asked, because a start names it
- * when they hold what its lists need.
+ * converted already owes nothing: under an act it is passed over and not called failed. Its lists are asked all the same, because a walk over them
+ * would write the link that keeps a start from naming it.
  */
 async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[], notMarked: Map<string, string>): Promise<void> {
   const converted = reloadConfig().spaces.find(s => s.id === spaceId)?.completeLinkage === true;
@@ -311,14 +333,8 @@ async function convertAndMarkSpace(spaceId: string, reports: ConversionReport[],
     }
   }
   askTheGateFromDisk(spaceId);
-  // Asked before the walk, which writes a link for every listed one, also to a fact that is only in the older collection: after it the question
-  // would find no such link open, and the space would be marked with a link that leads nowhere.
-  const olderFacts = converted ? null : await olderFactsToMerge(spaceId);
-  if (olderFacts !== null) {
-    notMarked.set(spaceId, `'${olderFacts}' holds facts under the name from before 5.0 that have links, or that a list of the space links to; `
-      + `merge it into the space's facts first. ${MERGE_STEPS_AT}`);
-    return;
-  }
+  const waits = await whyItWaitsForTheMerge(spaceId, converted);
+  if (waits !== null) { notMarked.set(spaceId, waits); return; }
   const report = await convertSpaceInWalk(spaceId);
   // Asked last, with nothing awaited before the mark: an act registered while the space was walked is seen. The server is another process, so
   // this narrows the moment in which one could start unseen; it does not close it.
