@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { closeTestMongo, mongoSkipReason, openFixtureMongo, openTestMongo, TEST_MONGO_HOST, TEST_MONGO_PORT } from './_mongo-harness.mjs';
 import { startTcpRelay } from './_tcp-relay.mjs';
 import { settleWithin } from './_write-faults.mjs';
+import { elapse } from '../_shared/sleep.mjs';
 import { holdsWithin } from '../_shared/wait-for.mjs';
 import { socketsTo } from '../_shared/process-sockets.mjs';
 
@@ -75,6 +76,7 @@ describe('the clean-up of a test database ends in its bound', { skip }, () => {
       await mongo.col('kept').insertOne({ _id: 'left' });
       assert.deepEqual(await idsReadBy(second), ['left'], 'fixture: the second client reads another database');
       keepBack = true;
+      await elapse(20, 'ttl elapses: the connection of the insert has to be idle for longer than maxIdleTimeMS');
 
       const { result, said } = await withWarnings(() => {
         cleanUp = settleWithin(closeTestMongo({ boundMs: BOUND_MS }), NEVER_ENDS_MS);

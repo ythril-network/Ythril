@@ -414,7 +414,10 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         // Numbers from the run's own, so that a run that fails is the same run again.
         const draw = (n, of) => createHash('sha256').update(`${run}:${n}`).digest().readUInt32BE(0) % of;
         const later = async (act, n) => { for (let i = draw(n, 14); i > 0; i--) await fsp.lstat(acts.rootOf(S)); return act(); };
-        const meet = () => Promise.all([later(() => keepIncoming(id), 1), later(() => upload(`uploaded ${run}`), 2)]);
+        const choose = () => keepIncoming(id), send = () => upload(`uploaded ${run}`);
+        // Who wins a meeting depends on the machine. So the first two runs are none: one act begins once the other has answered, each way once.
+        const inTurn = { 1: async () => [await choose(), await send()], 2: async () => [await send(), await choose()].reverse() }[run];
+        const meet = inTurn ?? (() => Promise.all([later(choose, 1), later(send, 2)]));
         const fault = ['none', 'none', 'the record is refused'][draw(3, 3)];
         const [res, up] = fault === 'none' ? await meet()
           : await withValidator(acts.door.mongo.getDb(), `${S}_files`, { sha256: { $ne: sha(THEIRS) } }, meet);
@@ -430,8 +433,8 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         if (again.code !== 200) note(`the conflict cannot be closed once the fault is gone: ${say(again)}`);
         for (const w of await wrongWith(THEIRS)) note(`after the second choice: ${w}`);
       }
-      // A mix in which one side always wins would prove nothing about the meeting.
-      assert.ok(seen.chosen > 0 && seen.uploaded + seen.open > 0, `fixture: the runs ended ${JSON.stringify(seen)}`);
+      // Each end was checked, on a machine of any speed: the first two runs give one each, and a refused record leaves the conflict open.
+      assert.ok(Object.values(seen).every((n) => n > 0), `fixture: the runs ended ${JSON.stringify(seen)}`);
       assert.deepEqual(wrong, []);
     });
   });
