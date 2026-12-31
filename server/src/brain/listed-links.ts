@@ -29,6 +29,7 @@ import { OLD_SUFFIX } from '../db/rename-memories-to-facts.js';
 import { missingRefs } from './entity-refs.js';
 import { LINK_CLASSES, legacyField, type LinkClass } from './link-adjacency.js';
 import { linkIdFor } from './link-id.js';
+import { storedLinkRowIds } from './relink-references.js';
 
 /** Rows read per round trip. */
 const PAGE = 200;
@@ -43,10 +44,8 @@ async function openTargets(spaceId: string, { kind, toKind }: LinkClass, rows: r
     const list = row[legacyField(toKind)];
     for (const to of Array.isArray(list) ? list : []) if (typeof to === 'string') targetOf.set(linkIdFor(row._id, kind, to, toKind), to);
   }
-  for (const settledIn of [spaceCollection(spaceId, 'links'), spaceCollection(spaceId, 'tombstones')]) {
-    if (targetOf.size === 0) return [];
-    for (const id of (await readStoredById(settledIn, [...targetOf.keys()], {})).keys()) targetOf.delete(id);
-  }
+  for (const id of await storedLinkRowIds(spaceId, [...targetOf.keys()])) targetOf.delete(id);
+  for (const id of (await readStoredById(spaceCollection(spaceId, 'tombstones'), [...targetOf.keys()], {})).keys()) targetOf.delete(id);
   return [...new Set(targetOf.values())];
 }
 
