@@ -231,7 +231,8 @@ describe('a new space takes no collections with old link lists (real MongoDB)', 
       'spaces/lifecycle.ts#listGeneralSpace',   // the one that builds the row of the built-in space: its callers are held below
     ].sort());
     assert.deepEqual(callers.filter(c => c.marked).map(c => c.at), ['spaces/lifecycle.ts#ensureGeneralSpace']);
-    assert.deepEqual(callers.filter(c => !c.marked).map(c => c.at.split('#')[0]), ['db/drop-link-arrays.ts'], 'the start lists the space with its old lists, without the mark');
+    assert.deepEqual(callers.filter(c => !c.marked).map(c => c.at.split('#')[0]), ['db/drop-link-arrays.ts', 'spaces/lifecycle.ts'],
+      'the start lists the space with its old lists, and a reload one that the file lost, both without the mark');
 
     const marking = [...writers.filter(w => w.at.endsWith('#createClaimedSpace')), ...callers.filter(c => c.marked)];
     assert.equal(marking.length, 2);
