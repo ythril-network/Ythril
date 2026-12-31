@@ -183,18 +183,20 @@ function settled(answer: UploadAnswer, sha256: string): PushOutcome {
 /**
  * Push the stored file at `abs` (`size` plaintext bytes, hash `sha256`) to `peerId`'s upload door through `send`. `onSent` is told the hash of what the peer
  * may store from now on, before its answer is known: of the bytes that left, which are not the listed ones where the file changed since.
+ * `inRanges`: the peer may well refuse this file, so it goes in ranges whatever its size: the answer to the first one says so, and costs one range and
+ * not the file. An empty file has no range and goes as one body.
  * Throws only what `send` throws (a transport failure) or `openStoredRead` does (a file that cannot be read): the outcome of a
  * peer's answer is a value.
  */
 export async function pushStoredFile(args: {
-  peerId: string; abs: string; size: number; sha256: string; send: SendUpload; onSent?: (sha256: string) => void;
+  peerId: string; abs: string; size: number; sha256: string; send: SendUpload; onSent?: (sha256: string) => void; inRanges?: boolean;
 }): Promise<PushOutcome> {
-  const { peerId, abs, size, sha256, send, onSent = () => {} } = args;
+  const { peerId, abs, size, sha256, send, onSent = () => {}, inRanges = false } = args;
   const known = peerBodyLimits.get(peerId);
   // Before the first byte goes: the file can be changed and deleted here while the peer still takes this version. In ranges the peer takes no other assembly
   // than this hash, and any range can complete one, because it may hold ranges of an earlier try.
   onSent(sha256);
-  if (size <= (known ?? PROBE_BYTES)) {
+  if (size === 0 || (!inRanges && size <= (known ?? PROBE_BYTES))) {
     const whole = await sendWhole(abs, size, send, onSent);
     if (whole.status !== 413) return settled(whole, sha256);
     // The peer's limit is lower than what it last announced (or than the probe): forget it and go through the chunked door,
