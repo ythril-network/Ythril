@@ -297,7 +297,7 @@ export function registerUploadRoute(router: Router): void {
         const contentType = req.headers['content-type'];
         let room: CompleteUpload | undefined;
         // Whether the upload was promised no room because a deletion refuses it. That answer stays: a record that lands before the file is put together
-        // can let the same bytes pass, and they would be stored in room that nobody asked for. The sender offers them again.
+        // can let the same bytes pass, and they would be stored in room that nobody asked for. They are stored when the sender offers them again.
         let refusedForRoom = false;
         const roomFor = async (): Promise<Growth> => {
           refusedForRoom = arrivedFrom !== undefined && expectedSha256 !== undefined

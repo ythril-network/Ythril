@@ -198,11 +198,10 @@ export async function bytesShadowed(
 ): Promise<boolean> {
   const asked = pathsDecidingArrivals([path]);
   const read = await readHeldFor(spaceId, asked);
-  const self = authorRef().instanceId;
   const here = asked.flatMap(p => [...(read.held.get(p) ?? []), ...(read.unlooked.get(p) ?? [])]);
   // A sidecar's parent's tombstone speaks for it whatever the sidecar's own bytes are: the hash is still taken, for the one verdict.
   const hashed = here.some(erasedContent);
-  if (!hashed && !here.some(t => deletesEntryWithoutContent(t, self))) return false;
+  if (!hashed && !here.some(deletesEntryWithoutContent)) return false;
   const { shadowed, undecided, cause } = await judgeArrivals(spaceId, read,
     [{ id: path, path, kind: 'bytes', sha256: hashed ? await sha256Of() : undefined, deliveredBy: from }]);
   if (undecided.size > 0) throw cannotTellIfDeleted(cause);
@@ -216,7 +215,7 @@ async function shadowedAgainst(
   const shadowed = new Set<string>();
   const self = authorRef().instanceId;
   const erased = (t: HeldFileTombstone, sha256: string | undefined): boolean => sha256 !== undefined && erasedBy(t, sha256);
-  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => erased(t, a.sha256) || deletesEntryWithoutContent(t, self)));
+  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => erased(t, a.sha256) || deletesEntryWithoutContent(t)));
   const live = needRows.length === 0 ? new Map<string, StoredFileRow>()
     : await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), needRows.map(a => a.path), STORED_ROW_PROJECTION);
   for (const a of arrivals) {
@@ -227,7 +226,7 @@ async function shadowedAgainst(
       continue;
     }
     const row = live.get(a.path);
-    if (here.some(t => deletedHereWithoutContent(t, row, self))) { shadowed.add(a.id); continue; }
+    if (here.some(t => deletedHereWithoutContent(t, row))) { shadowed.add(a.id); continue; }
     if (a.sha256 === undefined) continue;
     // Passed, against every tombstone whose erased content these bytes are: the path was re-created since, by the one question the sidecar rule asks too
     // (Q-407), or its record stands here and who may bring its content does (Q-1234).

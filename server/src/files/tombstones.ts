@@ -152,7 +152,7 @@ import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
 import {
   abandonMove, createMoveMarkerPager, markerDocOf, moveMarker, MOVE_MARKER_KEEP_MS, movesStillOwed, removeUnlessOwed,
 } from './move-markers.js';
-import { createdAgainSince, deletionSpeaksAgainstRecordHere, notedDeletionEnded, STORED_ROW_PROJECTION, type NotedDeletion, type StoredFileRow } from './tombstone-shadow.js';
+import { notedDeletionEnded, passedByTheFileHere, STORED_ROW_PROJECTION, type NotedDeletion, type StoredFileRow } from './tombstone-shadow.js';
 
 // The arrival decision lives in `tombstone-shadow.ts` (pure, over rows already read) and its reads in `tombstone-arrivals.ts`; these are their public names,
 // here, where every caller reads them.
@@ -1012,11 +1012,9 @@ export async function publishedFileTombstones(
 }
 
 /**
- * `rows` without the deletions that no member may be sent, because the file at the path is here, record and bytes, and the deletion is not about it:
- *  - **one that names no version, of a file that was CREATED AGAIN here since** ({@link createdAgainSince}). A member on an older release erases the new
- *    file for such a deletion;
- *  - **one that another member's file has passed** ({@link deletionSpeaksAgainstRecordHere}, asked for the member that delivered the record). A member that
- *    takes its deletions from this instance would remove the record it had just been sent, and then fetch the content as a file without one.
+ * `rows` without the deletions that no member may be sent, because the file at the path is here, record and bytes, and has passed the deletion
+ * ({@link passedByTheFileHere}). A member that takes its deletions from this instance would remove the record it had just been sent, and then fetch the
+ * content as a file without one.
  *
  * The file reaches every member by itself. Asked at every read and for a passed-on deletion too, so it holds for a member that comes back late, and for the
  * members behind an instance in the middle. Once the file is deleted again, that act's own deletion is sent, and the old one too if it is still stored.
@@ -1029,11 +1027,9 @@ async function withoutReplaced(spaceId: string, rows: PositionedFileTombstone[])
   const self = authorRef().instanceId;
   const replaced = new Set<string>();
   for (const row of rows) {
-    const t = { ...row, issuer: row.issuer ?? self };
-    const file = files.get(row.path);
-    const isAboutAnother = createdAgainSince(t, file) || !deletionSpeaksAgainstRecordHere(t, file, { from: file?.deliveredBy, self });
+    const hasPassed = passedByTheFileHere({ ...row, issuer: row.issuer ?? self }, files.get(row.path), self);
     // A path that cannot be looked at proves nothing.
-    if (isAboutAnother && await bytesHeldAt(spaceId, row.path).catch(() => false)) replaced.add(row._id);
+    if (hasPassed && await bytesHeldAt(spaceId, row.path).catch(() => false)) replaced.add(row._id);
   }
   return replaced.size === 0 ? rows : rows.filter(t => !replaced.has(t._id));
 }

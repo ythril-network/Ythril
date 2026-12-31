@@ -461,7 +461,9 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** an instance that passes deletions on refuses the bytes of a deleted file also when the database failed during the deletion; another peer could bring the file back.
 - **Sync:** on an instance that passes deletions on, a new file uploaded at a deleted path stays when a peer sends that deletion again; before, it could be erased.
 - **Sync:** a file that was deleted on a release before 6.0.0 and created again no longer disappears at peers that receive the old deletion late. With `softDeleteFileMeta` on, or when an older file was moved to that path, it still can; saving the file with a change brings it back.
-- **Sync:** a file that was put back at a path stays there with its content when another member's deletion of that path arrives afterwards. Before, its record could stand without the content until the file was changed.
+- **Sync:** a file that a member puts back at a path is here with its content, whether another member's deletion of that path arrives before it or after it. Before, its record could stand without the content until the file was changed.
+- **Sync:** a new file that is uploaded or moved to a path another member had deleted also stays at the members that take their files from this instance. Before, the old deletion could remove it there.
+- **Sync:** an entry that is deleted before its file has arrived stays deleted. Before, the file could still arrive and stand there without a record.
 - **Sync:** when a member lacks a space and announces one this network does not know, its marks for the space are forgotten. A space made anew there receives the older records too.
 - **Sync:** a space a member declined stays named in the cycle's history when this instance's own database fails during the cycle.
 - **Sync:** an answer that nobody can read stops only the space it was for. The member's other spaces are still exchanged.
