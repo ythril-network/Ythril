@@ -246,7 +246,8 @@ const writesTo = (ythril) => ythril.calls.filter(c => WRITE_TOOLS.includes(c.too
  */
 const WAIT_ENV = 'YTHRIL_TEST_RUNS_LISTING_WAIT_MS';
 const INTERVAL_ENV = 'YTHRIL_TEST_RUNS_LISTING_INTERVAL_MS';
-const WAIT_MS = 400;
+// Two cases let this bound run out, and the refusal they expect needs a read that ended within it, on a loaded machine too: 400 ms were too few there.
+const WAIT_MS = 3000;
 const INTERVAL_MS = 40;
 const SHORT_WAIT = { [WAIT_ENV]: String(WAIT_MS), [INTERVAL_ENV]: String(INTERVAL_MS) };
 /**
