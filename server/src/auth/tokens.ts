@@ -67,12 +67,35 @@ export async function verifyToken(token: string, hash: string): Promise<boolean>
 // ── Token verification cache ────────────────────────────────────────────────
 // bcrypt.compare() is intentionally slow; cache successful verifications to
 // avoid O(n×bcrypt) cost on every authenticated request.
-const _tokenCache = new Map<string, { tokenId: string; expiresAt: number }>();
+// The hash that was compared is kept with the token, so an entry counts only while the token still has it.
+const _tokenCache = new Map<string, { tokenId: string; hash: string; expiresAt: number }>();
 const CACHE_TTL_MS = 5 * 60 * 1000;
 /** Clear the entire token verification cache.
  *  Called on config reload so revoked tokens aren't honoured from cache. */
 export function clearTokenCache(): void {
   _tokenCache.clear();
+}
+
+/**
+ * The token of `among` that this secret opens, as the settings hold it now, or null.
+ *
+ * A comparison takes a moment, and the settings can be others afterwards. So they are read again behind it, and a token is opened only where
+ * it has the hash that was compared. Anywhere else the secret is not remembered, and the token's lookup prefix stays as it is.
+ */
+async function openedBy(plaintext: string, among: TokenRecord[]): Promise<TokenRecord | null> {
+  for (const { id, hash } of among) {
+    if (!await verifyToken(plaintext, hash)) continue;
+    const held = (): TokenRecord | undefined => getConfig().tokens.find(t => t.id === id && t.hash === hash && tokenIsLive(t));
+    const compared = held();
+    // Records may carry either prefix format (see tokenPrefix): one with the earlier format, or with none, gets the
+    // current one on a successful verify. Storing it reads the settings file again, so the token is asked for once more.
+    if (compared) healPrefix(compared, tokenPrefix(plaintext));
+    const record = held();
+    if (!record) continue;
+    _tokenCache.set(plaintext, { tokenId: id, hash, expiresAt: Date.now() + CACHE_TTL_MS });
+    return record;
+  }
+  return null;
 }
 
 /** Find the matching TokenRecord for a plaintext token (null if none) */
@@ -84,7 +107,7 @@ export async function findMatchingToken(
   // Fast path: check in-memory cache
   const cached = _tokenCache.get(plaintext);
   if (cached && Date.now() < cached.expiresAt) {
-    const record = config.tokens.find(t => t.id === cached.tokenId);
+    const record = config.tokens.find(t => t.id === cached.tokenId && t.hash === cached.hash);
     if (record) {
       if (!tokenIsLive(record)) {
         _tokenCache.delete(plaintext);
@@ -92,25 +115,17 @@ export async function findMatchingToken(
       }
       return record;
     }
-    // Token was deleted — evict cache entry
+    // The token is gone or has another secret — evict cache entry
     _tokenCache.delete(plaintext);
   }
 
   // Prefix-filtered path: only bcrypt-compare records whose prefix matches.
-  // Records may carry either prefix format (see tokenPrefix) — match both, then
-  // self-heal the record to the current format on a successful verify.
+  // Records may carry either prefix format (see tokenPrefix) — match both.
   const prefix = tokenPrefix(plaintext);
   const legacyPrefix = legacyTokenPrefix(plaintext);
   const candidates = config.tokens.filter(t => t.prefix === prefix || t.prefix === legacyPrefix);
-
-  for (const record of candidates) {
-    const ok = await verifyToken(plaintext, record.hash);
-    if (!ok) continue;
-    if (!tokenIsLive(record)) continue;
-    healPrefix(record, prefix);
-    _tokenCache.set(plaintext, { tokenId: record.id, expiresAt: Date.now() + CACHE_TTL_MS });
-    return record;
-  }
+  const found = await openedBy(plaintext, candidates);
+  if (found) return found;
 
   // Fallback for LEGACY tokens created before the `prefix` field existed. They
   // cannot be prefix-prefiltered, but they can still be bcrypt-verified. Rather
@@ -118,16 +133,7 @@ export async function findMatchingToken(
   // client using them at once), we verify them here and BACKFILL the prefix on
   // first use so future lookups take the fast path. This list is empty in a
   // fully-migrated deployment, so there is no cost in the common case.
-  const legacy = config.tokens.filter(t => !t.prefix);
-  for (const record of legacy) {
-    const ok = await verifyToken(plaintext, record.hash);
-    if (!ok) continue;
-    if (!tokenIsLive(record)) continue;
-    healPrefix(record, prefix);
-    _tokenCache.set(plaintext, { tokenId: record.id, expiresAt: Date.now() + CACHE_TTL_MS });
-    return record;
-  }
-  return null;
+  return openedBy(plaintext, getConfig().tokens.filter(t => !t.prefix));
 }
 
 /**
@@ -139,16 +145,18 @@ export async function findMatchingToken(
  * record. Mutating that object and saving would persist a config with no backfill in it: the token
  * keeps authenticating via the slow fallback scan forever, silently, and the migration never lands.
  * The in-memory object is still updated so the current request sees the healed value.
+ * The prefix is that of one secret, so it is written only beside the hash of that secret.
  */
 function healPrefix(record: TokenRecord, prefix: string): void {
   if (record.prefix === prefix) return;
   record.prefix = prefix;
   try {
+    let isStored = false;
     mutateConfig(cfg => {
-      const live = cfg.tokens.find(t => t.id === record.id);
-      if (live) live.prefix = prefix;
+      const live = cfg.tokens.find(t => t.id === record.id && t.hash === record.hash);
+      if (live) { live.prefix = prefix; isStored = true; }
     });
-    log.info(`Migrated lookup prefix for token '${peerText(record.name)}' (${peerText(record.id)}) on first use.`);
+    if (isStored) log.info(`Migrated lookup prefix for token '${peerText(record.name)}' (${peerText(record.id)}) on first use.`);
   } catch { /* best-effort — will persist on the next config save */ }
 }
 
@@ -631,16 +639,21 @@ function revocationOf(instanceId: string, role?: string): Promise<void> {
 /** Rotate a token: generate a new plaintext/hash for an existing record.
  *  The old plaintext is immediately invalidated (cache miss on next request).
  *  Returns the new plaintext, or null if the token was not found.
+ *
+ *  Hashed first, because that takes a moment. The token is then looked up by its id in the settings as they are now, and written in the same
+ *  step, so the new secret is stored on the token it was made for and on no other one.
+ *  When the settings cannot be written, this throws and the token keeps the secret it has: nobody was told the new one.
  */
 export async function regenerateToken(id: string): Promise<string | null> {
-  const config = getConfig();
-  const idx = config.tokens.findIndex(t => t.id === id);
-  if (idx < 0) return null;
   const plaintext = generateToken();
   const hash = await hashToken(plaintext);
-  config.tokens[idx]!.hash = hash;
-  config.tokens[idx]!.prefix = tokenPrefix(plaintext);
-  saveConfig(config);
+  const config = getConfig();
+  const record = config.tokens.find(t => t.id === id);
+  if (!record) return null;
+  const { hash: heldHash, prefix: heldPrefix } = record;
+  record.hash = hash;
+  record.prefix = tokenPrefix(plaintext);
+  try { saveConfig(config); } catch (err) { Object.assign(record, { hash: heldHash, prefix: heldPrefix }); throw err; }
   // Evict any cached entry for the old plaintext by scanning the cache
   for (const [key, val] of _tokenCache) {
     if (val.tokenId === id) _tokenCache.delete(key);
