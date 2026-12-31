@@ -257,7 +257,7 @@ Open **Conflicts** from the sidebar to see them. For each conflict choose what t
 |--------|--------|
 | **Keep local** | Your version wins, every incoming copy is discarded |
 | **Keep incoming** | The newest incoming version replaces yours and the older copies are discarded. This is the only option that replaces a file, and the file it replaces is the one in the conflict |
-| **Keep both** | Your file and every copy are kept; the page leaves each copy under its conflict-copy name, and only the API can place the newest under another (`rename`) |
+| **Keep both** | Your file and every copy are kept, and search finds the copies from then on; the page leaves each copy under its conflict-copy name, and only the API can place the newest under another (`rename`) |
 | **Move to space** | Every incoming copy is moved to a different space (they leave this one), then the conflict is removed |
 
 **One row for every copy one brain sent of one file.** If a connected brain sends new versions of a file you changed again and again

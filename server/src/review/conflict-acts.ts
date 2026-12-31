@@ -9,7 +9,6 @@
  */
 import path from 'path';
 import { z } from 'zod';
-import { sha256OfStream } from '../util/sha256-tap.js';
 import { visibleNetworks } from '../auth/network-rights.js';
 import { getConfig } from '../config/loader.js';
 import type { ConflictCopy } from '../config/types-conflicts.js';
@@ -19,14 +18,19 @@ import { spacesWhereTokenMay, holdsRungOnEvery, mayReadArea } from '../auth/reac
 import { findWhereTokenMay, findWhereTokenMayActOn, spacesWhereTokenMayActOn, findInSpaces } from '../auth/find-where-token-may.js';
 import { col, asFilter } from '../db/mongo.js';
 import { fileKeyOf, resolveSafePathChecked } from '../files/sandbox.js';
-import { deleteStoredIfPresent, lstatIfPresent, moveStored, openStoredRead } from '../files/stored-bytes.js';
+import { deleteStoredIfPresent, lstatIfPresent, moveStored } from '../files/stored-bytes.js';
 import { placeIfFree } from '../files/files.js';
+import { recordOfAKeptCopy, recordKeptWhereItLies } from '../files/store-file.js';
+import { takeChosenVersion, recordTheFileThatStays } from '../files/chosen-version.js';
+import { hashStoredFile } from '../files/manifest.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
 import { assertDestinationReachable, assertNothingStandsAt, fsRefusalOf } from '../files/destination.js';
 import { answerFileActFailure } from '../files/act-failure-answer.js';
 import { mkdirPrivate } from '../util/fs-modes.js';
 import { isInstanceLocalFile } from '../sync/file-conflict.js';
 import { storeFailureAnswer } from '../brain/store-failure.js';
+import { writeRefusalAnswer } from '../brain/write-validation.js';
+import { spaceActAnswer } from '../spaces/space-act-answer.js';
 import { toDocId } from '../util/paths.js';
 import type { ConflictDoc, LinkViolationDoc, MetadataConflictDoc, AnyConflictDoc } from '../config/types.js';
 import { getFileMeta, updateFileMeta } from '../files/file-meta.js';
@@ -36,18 +40,20 @@ import type { TokenRights } from '../config/rights-shape.js';
 import { spaceCollection } from '../db/space-collection.js';
 import { MAX_CONFLICT_IDS, MAX_CONFLICT_COPIES_PER_CALL, MAX_PEER_PATH_LENGTH, tooManyError } from '../util/request-bounds.js';
 import { parseStrictLimit } from '../util/strict-limit.js';
-import { quotaAnswer } from '../quota/quota-answer.js';
 import { withRoom } from '../quota/space-room.js';
 import { RequestRefusal } from '../util/errors.js';
 import { peerText, NAME_QUOTED, refusalOfParse } from '../util/log.js';
 import { answerForCaught } from '../util/answer-for-caught.js';
-import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, HTTP } from './review-answer.js';
+import { type ReviewCaller, type ReviewAnswer, MAX_REVIEW_ID_LENGTH, writerOf, HTTP } from './review-answer.js';
 
 export const VALID_ACTIONS = ['keep-local', 'keep-incoming', 'keep-both', 'save-to-space'] as const;
 type ResolveAction = typeof VALID_ACTIONS[number];
 
 /** What a resolution did: it did its action and closed the record, or there was no copy to place and it closed the record having touched no file. */
 type Resolution = 'resolved' | 'nothing-to-place';
+
+/** Who made the choice, as the event of a file that is kept names them ({@link writerOf}). */
+type Writer = ReturnType<typeof writerOf>;
 
 /** The door's not-found sentence: an unknown id and an id the token may not resolve answer alike. */
 const NOT_FOUND = 'Conflict not found';
@@ -72,10 +78,14 @@ const NOT_FOUND = 'Conflict not found';
  *     standing at the destination and must not be refused against itself;
  *  5. nothing stands at the destination (`assertNothingStandsAt`), except this copy's own half-made link, which the placing finishes;
  *  6. room for the copy in another space (`withRoom`: `507 storage_exceeded`);
- *  7. the placing, which asks again under the locks (`placeIfFree`).
+ *  7. the placing, which asks again under the locks (`placeIfFree`) and records the file as an upload of the same bytes is recorded, before
+ *     the copy's old name goes (`recordOfAKeptCopy`). So a copy that is gone in step 4 was recorded, and a try that stopped or failed
+ *     before that is finished by the same choice: the conflict closes only after the placing.
+ *
+ * `writer` is who made the choice, as the event of the new file names them.
  */
 async function placeIncomingCopy(
-  srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose }: { callerChose: boolean },
+  srcAbs: string, spaceId: string, dstSpaceId: string, dstPath: string, { callerChose, writer }: { callerChose: boolean; writer: Writer },
 ): Promise<Resolution> {
   // One counted write unit from its check, in the DESTINATION's space (`admitSpaceWrite`): a deletion or wipe of that space registered while
   // the questions below are asked waits for the placing instead of deleting under it.
@@ -90,7 +100,8 @@ async function placeIncomingCopy(
     if (copy === null) return 'nothing-to-place';
     await assertNothingStandsAt(dstSpaceId, dstPath, { placing: srcAbs });
     // `begun`: the conflict record being open IS the evidence that a hard link of the copy at the destination is this placing's own.
-    const place = (): Promise<void> => placeIfFree(srcAbs, dstAbs, toDocId(dstPath), { begun: true, act: 'resolution' });
+    const place = (): Promise<void> => placeIfFree(srcAbs, dstAbs, toDocId(dstPath),
+      { begun: true, act: 'resolution', step: recordOfAKeptCopy(dstSpaceId, fileKeyOf(dstSpaceId, dstPath).key, writer) });
     // Within its space the copy is moved; to another space it brings its bytes, which the instance held before.
     await (dstSpaceId === spaceId ? place() : withRoom(dstSpaceId, { files: copy.size }, place, { fromAnotherSpace: true }));
     return 'resolved' as const;
@@ -203,9 +214,6 @@ async function lookAt(spaceId: string, relPath: string): Promise<{ abs: string; 
   }
 }
 
-/** The plaintext size and sha256 of the stored file at `abs`, read once in one stream: the work is bounded by the file's own size. */
-const hashStored = async (abs: string): Promise<{ size: number; sha256: string }> => sha256OfStream(await openStoredRead(abs));
-
 /**
  * The largest legacy copy (a record written before copies carried their facts) a `get` hashes, in stored bytes. A read hashes it on every
  * call (a read never writes the record), so a larger one is answered with no size and no sha256 rather than read through each time.
@@ -222,7 +230,7 @@ async function copyFileFacts(spaceId: string, doc: ConflictDoc): Promise<{ origi
   const row = (await readStoredById<{ sizeBytes?: number; sha256?: string }>(spaceCollection(spaceId, 'files'), [doc.originalPath], { sizeBytes: 1, sha256: 1 }, { filter: NOT_A_FLAGGED_ROW })).get(doc.originalPath);
   const [onDisk, copy] = await Promise.all([lookAt(spaceId, doc.originalPath), lookAt(spaceId, doc.conflictPath)]);
   let incomingFacts = doc.size !== undefined && doc.sha256 !== undefined ? { size: doc.size, sha256: doc.sha256 } : undefined;
-  if (!incomingFacts && copy && copy.stored <= MAX_LEGACY_HASH_BYTES) incomingFacts = await hashStored(copy.abs).catch(() => undefined);
+  if (!incomingFacts && copy && copy.stored <= MAX_LEGACY_HASH_BYTES) incomingFacts = await hashStoredFile(copy.abs).catch(() => undefined);
   return {
     original: {
       exists: onDisk !== null, size: onDisk && typeof row?.sizeBytes === 'number' ? row.sizeBytes : null,
@@ -268,14 +276,28 @@ async function conflictViews(
 /**
  * The copy keep-incoming places: the newest when it is there, else the newest older copy that is (with its `path`, so it is handled with
  * the newest), else the newest, which then has nothing to place. Only looks: the placing asks again under its own check.
+ *
+ * A newest copy that is gone and whose bytes the file's record names is in the file's place already: an earlier try put it there and could
+ * not close the conflict. An older copy must not replace it then.
  */
-async function incomingSource(spaceId: string, newestAbs: string, older: readonly ConflictCopy[]): Promise<{ abs: string; path?: string }> {
+async function incomingSource(spaceId: string, doc: ConflictDoc, newestAbs: string, older: readonly ConflictCopy[]): Promise<{ abs: string; path?: string }> {
   if (await lstatIfPresent(newestAbs) !== null) return { abs: newestAbs };
+  if (doc.sha256 !== undefined && (await getFileMeta(spaceId, doc.originalPath))?.sha256 === doc.sha256) return { abs: newestAbs };
   for (const copy of older) {
     const abs = await resolveSafePathChecked(spaceId, copy.path);
     if (await lstatIfPresent(abs) !== null) return { abs, path: copy.path };
   }
   return { abs: newestAbs };
+}
+
+/** The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. */
+async function hashesOf(spaceId: string, copies: readonly ConflictCopy[]): Promise<ReadonlySet<string>> {
+  const hashes = new Set<string>();
+  for (const copy of copies) {
+    const known = copy.sha256 ?? await lookAt(spaceId, copy.path).then(at => (at ? hashStoredFile(at.abs) : undefined)).then(at => at?.sha256);
+    if (known !== undefined) hashes.add(known);
+  }
+  return hashes;
 }
 
 /** What a resolution did: its outcome, and the older copies it could not handle (left open in the row). */
@@ -293,11 +315,17 @@ interface ResolveOutcome { outcome: Resolution; olderFailed: OlderCopyFailure[] 
  * is touched, whichever action runs: a conflict record's paths come from a peer, and a link on the way out of the space must not be
  * followed by a delete or a move. `keep-incoming` is the one action that REPLACES (the local file, which is its purpose); every other
  * placement refuses an occupied destination.
+ *
+ * Every file that a resolution leaves in the space has a record that names its bytes, written before the conflict closes: a copy that is
+ * kept is recorded as an upload by `writer` (`recordOfAKeptCopy`), wherever it is kept; the version that takes the file's place, as an
+ * arrival from the member the conflict names (`takeChosenVersion`); and the file that stays, when an earlier keep-incoming stopped between
+ * the record and the placing (`recordTheFileThatStays`).
  */
 async function executeResolve(
   doc: AnyConflictDoc,
   spaceId: string,
   action: ResolveAction,
+  writer: Writer,
   rename?: string,
   targetSpaceId?: string,
 ): Promise<ResolveOutcome> {
@@ -311,7 +339,13 @@ async function executeResolve(
   const deleteOnly = new Set(doc.deleteOnlyPaths ?? []);
   const firstAttempt = deleteOnly.size === 0;
   const deleteCopy = async (copy: ConflictCopy): Promise<void> => { await deleteStoredIfPresent(await resolveSafePathChecked(spaceId, copy.path)); };
+  const keepWhereItLies = async (copy: ConflictCopy): Promise<void> => {
+    await recordKeptWhereItLies(spaceId, fileKeyOf(spaceId, copy.path).key, await resolveSafePathChecked(spaceId, copy.path), writer);
+  };
   const srcAbs = await resolveSafePathChecked(spaceId, newest!.path);
+  if (action !== 'keep-incoming') {
+    await recordTheFileThatStays(spaceId, doc.originalPath, await resolveSafePathChecked(spaceId, doc.originalPath), await hashesOf(spaceId, copiesOf(doc)));
+  }
   const handled = [newest!.path];
   let outcome: Resolution = 'resolved';
   if (deleteOnly.has(newest!.path)) {
@@ -325,7 +359,7 @@ async function executeResolve(
       }
       case 'keep-incoming': {
         // The newest copy is gone: the newest older one that is there is the incoming version (finding 2), and it is handled with it.
-        const source = firstAttempt ? await incomingSource(spaceId, srcAbs, older) : { abs: srcAbs };
+        const source = firstAttempt ? await incomingSource(spaceId, doc, srcAbs, older) : { abs: srcAbs };
         if (source.path !== undefined) handled.push(source.path);
         // Replace the original with the copy: the one placement that REPLACES, which is its purpose. A write of the tree like the
         // placings, so it is one counted unit from its own check (`admitSpaceWrite`).
@@ -333,20 +367,24 @@ async function executeResolve(
           const dstAbs = await resolveSafePathChecked(spaceId, doc.originalPath);
           if (dstAbs === source.abs || await lstatIfPresent(source.abs) === null) return 'nothing-to-place' as const;
           await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
-          // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
-          await moveStored(source.abs, dstAbs).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); });
+          await takeChosenVersion(spaceId, doc.originalPath, {
+            copyAbs: source.abs, fileAbs: dstAbs, from: { instanceId: doc.peerInstanceId, instanceLabel: doc.peerInstanceLabel },
+            // A move, under both paths' locks: the stored bytes (ciphertext or not) are valid wherever they land (F-43).
+            place: (stillValid) => moveStored(source.abs, dstAbs, { stillValid }).catch((err: unknown) => { throw fsRefusalOf(err, [doc.originalPath], 'move'); }),
+          });
           return 'resolved' as const;
         });
         break;
       }
       case 'keep-both': {
-        // Keep both files. If rename is provided, rename the conflict copy. Without rename, both files stay as-is — nothing to do.
-        if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true });
+        // Keep both files. If rename is provided, rename the conflict copy. Without rename, the copy stays where it lies.
+        if (rename) outcome = await placeIncomingCopy(srcAbs, spaceId, spaceId, rename, { callerChose: true, writer });
+        else await keepWhereItLies(newest!);
         break;
       }
       case 'save-to-space': {
         // The move IS the save: the copy leaves this space for the target, then the conflict record is closed.
-        outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || newest!.path, { callerChose: !!rename });
+        outcome = await placeIncomingCopy(srcAbs, spaceId, targetSpaceId!, rename || newest!.path, { callerChose: !!rename, writer });
         break;
       }
     }
@@ -354,8 +392,8 @@ async function executeResolve(
   const rest = await handleOlderCopies(older.filter(c => !handled.includes(c.path)), deleteOnly, action === 'keep-local' || action === 'keep-incoming', {
     deleteCopy,
     keepCopy: async (copy) => {
-      if (action !== 'save-to-space') return;
-      await placeIncomingCopy(await resolveSafePathChecked(spaceId, copy.path), spaceId, targetSpaceId!, copy.path, { callerChose: false });
+      if (action !== 'save-to-space') return keepWhereItLies(copy);
+      await placeIncomingCopy(await resolveSafePathChecked(spaceId, copy.path), spaceId, targetSpaceId!, copy.path, { callerChose: false, writer });
     },
   });
   await closeHandledCopies(spaceId, doc, [...handled, ...rest.handled], rest.failed.filter(f => f.deleting).map(f => f.path), rest.failed.length > 0);
@@ -464,8 +502,13 @@ function failedResolution(id: string, err: unknown, where: string): FailedResolu
     return { id, error: act.body.error, code: act.body.code, status: act.status, ...(act.body.path !== undefined ? { path: act.body.path } : {}) };
   }
   if (err instanceof RequestRefusal) return { id, error: err.message, status: HTTP.BAD_REQUEST, ...(err instanceof CodedRefusal ? { code: err.code } : {}) };
-  const noRoom = quotaAnswer(err);
-  if (noRoom) return { id, error: noRoom.body.error, code: noRoom.body.code, status: noRoom.status };
+  // A record's write that was refused, in the answer the single resolution gives through its door: the space closed for an act, no room for
+  // the file, another write of the same file came later. The conflict stays open, and the same choice can be made again.
+  const refused = spaceActAnswer(err) ?? writeRefusalAnswer(err, 'update');
+  if (refused) {
+    const { error, code } = refused.body as { error: string; code?: string };
+    return { id, error, ...(code !== undefined ? { code } : {}), status: refused.status };
+  }
   const store = storeFailureAnswer(err, where);
   if (store) return { id, error: store.body.error, status: store.status };
   // Whatever is left is a fault, said by what it is (`answerForCaught`): a file-system failure is `file_system_fault`, a socket failure
@@ -573,7 +616,7 @@ export async function resolveConflictAct(caller: ReviewCaller, params: z.input<t
   }
   if (!found) return { status: HTTP.NOT_FOUND, body: { error: NOT_FOUND } };
   try {
-    const outcome = await executeResolve(found.doc, found.spaceId, action, rename, targetSpaceId);
+    const outcome = await executeResolve(found.doc, found.spaceId, action, writerOf(caller), rename, targetSpaceId);
     caller.onActed?.(found.spaceId);
     return { status: HTTP.OK, body: resolvedBody(id, outcome) };
   } catch (err) {
@@ -618,7 +661,7 @@ export async function bulkResolveConflictsAct(caller: ReviewCaller, params: z.in
     if (lookupFailed !== undefined) { failed.push(failedResolution(id, lookupFailed, BULK_WHERE)); continue; }
     if (!at) { failed.push({ id, error: NOT_FOUND, status: HTTP.NOT_FOUND }); continue; }
     try {
-      const { olderFailed } = await executeResolve(at.doc, at.spaceId, action, rename, targetSpaceId);
+      const { olderFailed } = await executeResolve(at.doc, at.spaceId, action, writerOf(caller), rename, targetSpaceId);
       caller.onActed?.(at.spaceId);
       // A copy left open is this id's failure, by its path: the id is not resolved while its row still holds a copy (T3).
       if (olderFailed.length > 0) { for (const f of olderFailed) failed.push({ ...failedResolution(id, f.err, BULK_WHERE), path: f.path }); continue; }

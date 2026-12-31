@@ -6,8 +6,8 @@ import { hardenPath, mkdirPrivate } from '../util/fs-modes.js';
 import { StringDecoder } from 'node:string_decoder';
 import { Readable } from 'node:stream';
 import {
-  openStoredRead, writeStored, stageStored, commitStaged, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, lstatIfPresent, isMissingPath,
-  type StagedStoredFile,
+  openStoredRead, writeStored, stageStored, commitStaged, statStored, moveStoredIfFree, finishInterruptedLink, DestinationOccupied, PlacedStepFailed,
+  lstatIfPresent, isMissingPath, type StagedStoredFile, type PlacedStep,
 } from './stored-bytes.js';
 import { heldSpellingOf, storedAbsOf, storedDirOf } from './held-spelling.js';
 import { markdownWindow, type MarkdownWindow } from './markdown-window.js';
@@ -16,6 +16,7 @@ import { fsRefusalOf } from './destination.js';
 import { DestinationExists, FileSystemFault, type DestinationAct } from './act-answers.js';
 import { fileMoveLinkFallbackTotal } from '../metrics/registry.js';
 import { getDataRoot } from '../config/loader.js';
+import { PathHasAnotherRecord } from './file-meta.js';
 import { toDocId } from '../util/paths.js';
 import { warnOnce, SAY_ONCE_WINDOW_MS } from '../util/warn-once.js';
 import { mapLimit, FILE_SYSTEM_POOL } from '../util/map-limit.js';
@@ -257,7 +258,9 @@ function linkFellBack(err: unknown): void {
  * `dstDocId` is the destination as the caller named it, space-relative: it is what the refusal names. `begun` is the caller's reading of
  * whether it holds evidence that a half-made link at the destination is its OWN (a move's begun-move marker; an open conflict record for
  * the copy being placed), taken before it started: without it the same inode under two names is somebody's hard link and is refused. An
- * explicit argument at every call. `act` says whose sentence a refusal carries (`DestinationExists`).
+ * explicit argument at every call. `act` says whose sentence a refusal carries (`DestinationExists`). `step` is what has to be done for the
+ * file before its old name goes (`PlacedStep`); its failure is thrown as it was, because it is the store's or the space's and not the path's,
+ * except a record that another writer made at the name meanwhile, which is a name that is taken.
  *
  * The mode of what was placed is hardened here (a rename carries the source's mode, so placing a file that predates the hardening would
  * reintroduce an 0644 file into a tightened tree), by `hardenPath` and not `harden(dstAbs, FILE_MODE)`: a DIRECTORY is placed too, and
@@ -267,12 +270,14 @@ export async function placeIfFree(
   srcAbs: string,
   dstAbs: string,
   dstDocId: string,
-  { begun, act = 'move' }: { begun: boolean; act?: DestinationAct },
+  { begun, act = 'move', step }: { begun: boolean; act?: DestinationAct; step?: PlacedStep },
 ): Promise<void> {
   await mkdirPrivate(path.dirname(dstAbs)).catch((err: unknown) => { throw fsRefusalOf(err, [dstDocId], 'move'); });
   // Under both paths' locks (F-43). The occupied destination is the placing's own refusal and is answered BEFORE `fsRefusalOf` sees it:
   // the kernel's ENOTEMPTY or EISDIR of a rename is a name that is taken, not a path that cannot be created.
-  await moveStoredIfFree(srcAbs, dstAbs, { begun, onLinkFallback: linkFellBack }).catch((err: unknown) => {
+  await moveStoredIfFree(srcAbs, dstAbs, { begun, onLinkFallback: linkFellBack, step }).catch((err: unknown) => {
+    // Another writer recorded a file at this name in the same moment: the name is taken, as it would have been an instant earlier.
+    if (err instanceof PlacedStepFailed) throw err.cause instanceof PathHasAnotherRecord ? new DestinationExists(dstDocId, 'record', { act }) : err.cause;
     if (err instanceof DestinationOccupied) throw new DestinationExists(dstDocId, 'bytes', { act });
     throw fsRefusalOf(err, [dstDocId], 'move');
   });

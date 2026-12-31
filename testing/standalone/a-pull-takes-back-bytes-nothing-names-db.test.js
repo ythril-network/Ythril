@@ -8,7 +8,8 @@
  *     record is taken over by the rules every arriving record meets, and the bytes are recorded where they lie: the row names the MEMBER as
  *     author and deliverer, nothing is fetched, and nothing leaves the disk on the way. A member without a record leaves the file
  *     as it is, and is not asked again about the same content. An answer nobody can use is no answer: asked again next cycle. Nothing is
- *     recorded when the file changed, or was deleted, while the member was asked
+ *     recorded when the file changed, or was deleted, while the member was asked. A record this instance does not take (an earlier file
+ *     of that name was deleted here) leaves the bytes recorded as every arriving file is: from the member, without its tags
  *  2. a row that names OTHER bytes than the disk's (`stale_row`) is brought up to date in place, and its author and deliverer are
  *     the ones it had; counted `repaired_stale_row`
  *  3. a pulled body that fails verification (not the hash it declared, longer than its size, or shorter) leaves the stored file
@@ -47,7 +48,7 @@ const HELD_AT = '2026-09-01T00:00:05.000Z';
 const MODIFIED = '2026-10-01T00:00:00.000Z';
 const CYCLES = 4;
 
-let door, metrics, removeUnrecordedBytes, repairCap;
+let door, metrics, removeUnrecordedBytes, repairCap, deletePath;
 
 const rowOf = (id) => door.coll(S, 'files').findOne({ _id: id });
 const onDisk = (rel) => door.localFileExists(S, rel);
@@ -76,6 +77,7 @@ describe('the pull keeps what nothing names, and says what it refuses', { skip }
     metrics = await import('../../server/dist/metrics/registry.js');
     ({ removeUnrecordedBytes } = await import('../../server/dist/files/unrecorded-bytes.js'));
     ({ MAX_FILE_REPAIRS_PER_CYCLE: repairCap } = await import('../../server/dist/sync/file-sync.js'));
+    ({ deletePath } = await import('../../server/dist/files/delete-cascade.js'));
     assert.ok(Number.isInteger(repairCap) && repairCap >= 1 && repairCap <= 500, `the cap is ${repairCap}: the cases seed more than it`);
   });
   after(async () => { await door?.close(); });
@@ -214,6 +216,43 @@ describe('the pull keeps what nothing names, and says what it refuses', { skip }
       assert.ok(asked().length > 0, 'the member was never asked, so nothing was deleted meanwhile');
       assert.equal(await rowOf(file[0]), null, 'a deleted file has a live record again');
       assert.equal(await counted('repaired_missing_row'), repaired, 'a deleted file is counted as completed');
+    });
+
+    it('that a person deletes while the member is asked get no record: the file is gone, and nothing says it is there', async () => {
+      const file = ['deleted-meanwhile.html', 'a file that a person deletes while the member is asked'];
+      await recordsLost([file]);
+      hold(file);
+      const record = await door.mongo.col(`${door.peerSide(S)}_files`).findOne({ _id: file[0] });
+      door.state.record = async (_req, res) => { await deletePath(S, file[0]); res.json(record); };
+      const repaired = await counted('repaired_missing_row');
+      await door.sync();
+      assert.ok(asked().length > 0, 'the member was never asked, so nothing was deleted meanwhile');
+      assert.equal(onDisk(file[0]), false, 'fixture: the file was not deleted');
+      assert.equal(await rowOf(file[0]), null, 'a live record names a file that is not there');
+      assert.equal(await counted('repaired_missing_row'), repaired, 'a deleted file is counted as completed');
+    });
+
+    it('whose record is not taken, because an earlier file of that name was deleted here, are recorded as arrived from the member', async () => {
+      const [P, content] = ['name-used-before.html', 'a new file under the name of one that was deleted here'];
+      const { instanceId, instanceLabel } = door.config();
+      hold([P, content]);
+      await door.coll(S, 'file_tombstones').insertOne({ _id: `earlier-${P}`, spaceId: S, path: P, deletedAt: HELD_AT, positionAt: HELD_AT, rowSeq: 40,
+        contentHash: sha('the earlier file of that name'), issuer: instanceId });
+      const record = build.filemeta(S, P, 0, { author: { instanceId, instanceLabel }, sizeBytes: Buffer.byteLength(content), sha256: sha(content), tags: ['set by the member'] });
+      door.state.record = (_req, res) => { res.json(record); };
+      const file = fs.statSync(path.join(door.localFilesRoot(S), P)).ino;
+      const repaired = await counted('repaired_missing_row');
+      await door.sync();
+      assert.deepEqual(asked(), [P], 'the member was not asked once');
+      assert.equal(fs.statSync(path.join(door.localFilesRoot(S), P)).ino, file, 'another file stands there');
+      const row = await rowOf(P);
+      assert.ok(row, 'the file has no record');
+      assert.deepEqual(row.tags, [], 'fixture: the record of the member was taken');
+      assert.deepEqual([row.sha256, row.sizeBytes, row.author?.instanceId, row.deliveredBy], [sha(content), Buffer.byteLength(content), PEER, PEER]);
+      assert.equal(await counted('repaired_missing_row') - repaired, 1);
+      await door.sync();
+      assert.deepEqual(asked(), [P], 'a completed file was asked about again');
+      assert.deepEqual(downloaded(), [], 'the bytes were fetched although they lie here');
     });
 
     it('that replaced a file of this instance stay when their record fails, also when the row went away meanwhile', async () => {

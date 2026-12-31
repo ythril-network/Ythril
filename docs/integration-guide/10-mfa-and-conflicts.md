@@ -216,6 +216,16 @@ POST /api/conflicts/:id/resolve
 
 A `rename` applies to the newest copy only. A copy that arrives while a resolution runs is never closed by it: the row stays open with that copy, and the copies the resolution handled leave the row.
 
+**A resolution leaves every file with its record.** A copy that is kept, here or in the target space, is recorded like a file you upload:
+with this instance as its author, analysed and found by search. Under a new name it syncs like any file; under its conflict-copy name it
+stays on this instance. A copy that takes your file's place is recorded as a version that arrived from the peer: the record names the new
+content, which is analysed anew, and your description, tags and properties stay.
+
+**A resolution that meets another change of the same file is `409` with `code: "write_race_lost"`.** `keep-incoming` puts the copy in
+place only while nothing else wrote the file. When an upload comes in between, the upload stands, the copy and the conflict stay, and you
+choose again. While a space is wiped, deleted, renamed, restored or imported, a resolution that writes there is `409` with that act's code
+(such as `space_being_wiped`), and the conflict stays open for the same choice later.
+
 **A `metadata` conflict takes two of the four.** `keep-local` applies the displaced metadata (`losing`) again as an ordinary local edit of the file's metadata on THIS instance, so it takes a new version here, which other instances then receive as they receive any edit (nothing reaches into another instance's copy). It puts back every field the conflict's table shows: `description`, `descriptionSource`, `tags`, `properties` and `suppressEmbeddings`; a key the displaced metadata lacks is removed from the row, and the conflict closes only once the edit is made. When the file no longer has a metadata record it is `400` and the conflict stays (use `keep-incoming` to dismiss it); so is a row holding a property whose name contains a dot that the displaced metadata lacks, which cannot be removed (the answer names it), and a field that cannot be applied is never a silent `200`. A pair whose displaced and standing rows differ only in `author`, `createdAt` or `updatedAt` records no conflict at all, because its table would be empty. `keep-incoming` accepts the row that stands: the conflict closes and no row is touched. `keep-both` and `save-to-space` are `400` with `code: "not_a_file_copy"`, on the single route and as a bulk item's `code`, because there is no copy of the file to place. On the single route the answer depends on the conflict's kind and not on the target named: a `save-to-space` of a metadata conflict is `400 not_a_file_copy` before any check of the target space's rights.
 
 `keep-both` with a `rename` and `save-to-space` put the copy where **you** chose, and they never replace what stands there:
@@ -316,8 +326,10 @@ row is not counted in `resolved`: it stays open with the copies that failed, as 
 
 A `failed[]` element is `{ id, error, code?, status?, path? }`. `error` is a sentence of the server's, never the file system's own
 words (which name the server's data directory). A refusal of a file act carries its `code` (the same codes
-[Files](05-files-api.md) lists, such as `destination_exists`), its HTTP `status` and, when it names one, the `path`; a conflict that does not exist is `{ id, error, status: 404 }`;
-a path outside the space is `status: 400`. `code` is present for a file act's answer and for a fault: an error in the server's own code is `{ error: "Internal server error", code: "internal", status: 500 }` (it used to be reported as a file-system fault, which now means only a failure of the file system), and a failure to reach another host is `status: 502`. A copy that was already gone counts in `resolved`
+[Files](05-files-api.md) lists, such as `destination_exists`, `write_race_lost` and `storage_exceeded`), its HTTP `status` and, when it names one, the `path`; a conflict that does not exist is `{ id, error, status: 404 }`;
+a path outside the space is `status: 400`. `code` is present when the answer has one, as a file act's refusal and a refused write do. A choice that stores a file in a space that is
+being wiped, deleted, renamed, restored or imported into is refused with `status: 409` and that act's code (such as `space_being_wiped`),
+as the single resolve is; the conflict stays open for the same choice later. An error in the server's own code is `{ error: "Internal server error", code: "internal", status: 500 }` (it used to be reported as a file-system fault, which now means only a failure of the file system), and a failure to reach another host is `status: 502`. A copy that was already gone counts in `resolved`
 (it closed the record), not in `failed`.
 
 ---

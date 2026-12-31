@@ -1079,6 +1079,7 @@
   "conflicts.refusal.destination_exists": "W miejscu docelowym coś już jest, więc nic nie zostało przeniesione. Usuń to, co tam jest, i rozwiąż konflikt ponownie; przeniesienie może też wskazywać inną przestrzeń.",
   "conflicts.refusal.path_blocked": "Tam, gdzie ścieżka docelowa wymaga folderu, jest plik; nic nie zostało przeniesione.",
   "conflicts.refusal.file_system_fault": "Pamięć serwera odrzuciła zmianę; nic nie zostało przeniesione. Spróbuj ponownie, a jeśli błąd się powtarza, zgłoś go operatorowi.",
+  "conflicts.refusal.write_race_lost": "Plik został zmieniony w tej samej chwili, więc nic nie zostało przeniesione. Sprawdź, co jest teraz w pliku, i wybierz ponownie.",
   "conflicts.refusal.space_being_deleted": "Ta przestrzeń jest właśnie usuwana, więc nie można już w niej niczego zmienić. Nic nie zostało zmienione.",
   "conflicts.refusal.space_being_wiped": "Ta przestrzeń jest właśnie opróżniana; spróbuj ponownie po zakończeniu opróżniania.",
   "conflicts.refusal.space_being_renamed": "Nazwa tej przestrzeni jest właśnie zmieniana; spróbuj ponownie po zakończeniu zmiany nazwy.",

@@ -122,6 +122,8 @@ describe('a conflict resolve never closes a copy it did not see (real MongoDB)',
     fs.mkdirSync(acts.rootOf(S), { recursive: true });
     fs.rmSync(acts.rootOf(T), { recursive: true, force: true });
     fs.mkdirSync(acts.rootOf(T), { recursive: true });
+    // A copy that is kept has a record, and a name with a record is taken.
+    for (const space of [S, T]) await acts.door.coll(space, 'files').deleteMany({});
     await acts.files.writeFile(S, 'doc.txt', 'local doc.txt');
   });
   afterEach(() => { fsp.unlink = realUnlink; });

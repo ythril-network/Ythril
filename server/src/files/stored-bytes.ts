@@ -397,12 +397,20 @@ export async function deleteStoredIfPresent(abs: string, { skipDirectory = false
  * Move a stored file under both paths' locks ({@link withPathLocks}).
  *
  * **It REPLACES whatever is at `dstAbs`** (a rename does), and that is the point of its one family of callers: a conflict resolution
- * that keeps the incoming copy means to overwrite the local one (`api/conflicts.ts`). A MOVE never replaces anything, so no path of
+ * that keeps the incoming copy means to overwrite the local one (`review/conflict-acts.ts`). A MOVE never replaces anything, so no path of
  * `moveFile` or the move cascade reaches this: they go through {@link moveStoredIfFree}.
  * `every-door-that-places-bytes-checks-its-destination` names every caller.
+ *
+ * `stillValid` is asked under both locks, immediately before the rename, as {@link commitStaged} asks it: `false` moves nothing.
+ *
+ * @returns whether the file was moved
  */
-export async function moveStored(srcAbs: string, dstAbs: string): Promise<void> {
-  await withPathLocks(srcAbs, dstAbs, () => fsp.rename(srcAbs, dstAbs));
+export async function moveStored(srcAbs: string, dstAbs: string, { stillValid }: { stillValid?: () => Promise<boolean> } = {}): Promise<boolean> {
+  return withPathLocks(srcAbs, dstAbs, async () => {
+    if (stillValid && !await stillValid()) return false;
+    await fsp.rename(srcAbs, dstAbs);
+    return true;
+  });
 }
 
 // ── A move that never replaces ───────────────────────────────────────────────────────────────────────────────────
@@ -536,6 +544,26 @@ export function setMoveStepsForTest(steps: Partial<MoveSteps> | null): void {
   moveSteps = steps === null ? REAL_MOVE_STEPS : { ...REAL_MOVE_STEPS, ...steps };
 }
 
+/**
+ * What has to be done for a file that {@link moveStoredIfFree} placed BEFORE its old name goes. The caller hands it in, so that "the old
+ * name is gone" means "it was done", also after a stop between two steps.
+ */
+export interface PlacedStep {
+  /** The work, for the file at `dstAbs`. It runs under both paths' locks, so it takes neither again. */
+  run: (dstAbs: string) => Promise<void>;
+  /**
+   * The work failed with `err`: does a record name the file at its new name? `nothing`: the placing is taken back. `a-record`: the file
+   * stays where its record says. `unknown`: both names stay, where there are two. Never throws.
+   */
+  namedAfter: (err: unknown) => Promise<'nothing' | 'a-record' | 'unknown'>;
+}
+
+/** The step of a placing failed ({@link PlacedStep}); `cause` is its failure. Never leaves the files layer: `placeIfFree` throws the cause. */
+export class PlacedStepFailed extends Error {
+  override readonly name = 'PlacedStepFailed';
+  constructor(cause: unknown) { super('the step after a placing failed', { cause }); }
+}
+
 /** What a failed link or rename says about the NAME rather than about the file system: the kernel's refusal of an entry that is there. */
 const NAME_TAKEN = new Set(['EEXIST', 'ENOTEMPTY', 'EISDIR']);
 /** A file system that cannot make a hard link says one of these; the move then falls back to a rename (counted, and said once by its caller). */
@@ -567,6 +595,13 @@ async function unlinkSourceName(srcAbs: string): Promise<void> {
  *  - `free`: placed. A failure to remove the source's name after the link rolls the link BACK (the destination's name is removed) and
  *    throws that failure, so the move is wholly not done; the source having gone meanwhile (`ENOENT`) is a success.
  *
+ * ## With a step (`step`)
+ *
+ * The step runs in every state that places or finishes, after the file has its new name and before the old name goes. It failed and nothing
+ * names the file: the placing is taken back (the new name is removed; a rename is undone). It failed and a record names the file, or the store
+ * does not say: two names stay two names, and the caller's next try is `half-linked` and does the step again. Once the step is done nothing is
+ * rolled back, because a record names the new name: an old name that cannot be removed stays beside it, for the next try.
+ *
  * ## Where the guarantee ends
  *
  *  - On a file system that refuses a hard link the step falls back to a rename (`onLinkFallback`, so the caller counts it and says it
@@ -582,15 +617,44 @@ async function unlinkSourceName(srcAbs: string): Promise<void> {
  *    instant of the rename, and is empty, is replaced. Nothing it held is lost, and a move that finds it non-empty is refused.
  */
 export async function moveStoredIfFree(
-  srcAbs: string, dstAbs: string, { begun, onLinkFallback }: { begun: boolean; onLinkFallback: (err: unknown) => void },
+  srcAbs: string, dstAbs: string,
+  { begun, onLinkFallback, step }: { begun: boolean; onLinkFallback: (err: unknown) => void; step?: PlacedStep | undefined },
 ): Promise<void> {
+  const takeBack = async (undo: () => Promise<void>): Promise<void> => {
+    await undo().catch((failed: unknown) => {
+      log.warn(`A move of ${peerText(path.basename(srcAbs))} could not be finished, and the new name could not be taken back (${peerText(codeOf(failed) ?? failed)}): `
+        + `the file has it until somebody removes it. Source ${peerText(srcAbs)}, destination ${peerText(dstAbs)}`);
+    });
+  };
+  const removeNewName = (): Promise<void> => moveSteps.unlink(dstAbs);
+  const renameBack = (): Promise<void> => moveSteps.rename(dstAbs, srcAbs);
+  /** Do the caller's step. `undo` takes the placing back; `twoNames`: the old name still stands, so a question nobody answered undoes nothing. */
+  const doStep = async (undo: () => Promise<void>, { twoNames }: { twoNames: boolean }): Promise<void> => {
+    if (step === undefined) return;
+    try {
+      await step.run(dstAbs);
+    } catch (err) {
+      const named = await step.namedAfter(err);
+      if (named === 'nothing' || (named === 'unknown' && !twoNames)) await takeBack(undo);
+      throw new PlacedStepFailed(err);
+    }
+  };
   const run = async (): Promise<void> => {
     const { state, srcIsDirectory } = await readDestination(srcAbs, dstAbs, begun);
     if (state === 'occupied') throw new DestinationOccupied(`something stands at the destination of a move of ${path.basename(srcAbs)}`);
-    if (state === 'half-linked') return unlinkSourceName(srcAbs);
-    if (state === 'alias') return moveSteps.rename(srcAbs, dstAbs);
+    if (state === 'half-linked') {
+      await doStep(removeNewName, { twoNames: true });
+      return unlinkSourceName(srcAbs);
+    }
+    if (state === 'alias') {
+      await moveSteps.rename(srcAbs, dstAbs);
+      return doStep(renameBack, { twoNames: false });
+    }
     await moveSteps.beforeLink?.(srcAbs, dstAbs);
-    if (srcIsDirectory) return renameOntoNothing(srcAbs, dstAbs);
+    if (srcIsDirectory) {
+      await renameOntoNothing(srcAbs, dstAbs);
+      return doStep(renameBack, { twoNames: false });
+    }
     try {
       await moveSteps.link(srcAbs, dstAbs);
     } catch (err) {
@@ -602,19 +666,24 @@ export async function moveStoredIfFree(
       // A refused link is the file system's, unless the name is there now: then it is the name's.
       if (await lstatIfPresent(dstAbs) !== null) throw new DestinationOccupied(`something appeared at the destination of a move of ${path.basename(srcAbs)}`);
       onLinkFallback(err);
-      return moveSteps.rename(srcAbs, dstAbs);
+      await moveSteps.rename(srcAbs, dstAbs);
+      return doStep(renameBack, { twoNames: false });
     }
+    await doStep(removeNewName, { twoNames: true });
     try {
       await unlinkSourceName(srcAbs);
     } catch (err) {
-      await moveSteps.unlink(dstAbs).catch((rollback: unknown) => {
-        log.warn(`A move of ${peerText(path.basename(srcAbs))} made a link and could not remove the source name, and the link could not be rolled back (${peerText(codeOf(rollback) ?? rollback)}): `
-          + `the file has two names until one is removed. Source ${peerText(srcAbs)}, destination ${peerText(dstAbs)}`);
-      });
+      if (step === undefined) await takeBack(removeNewName);
       throw err;
     }
   };
   await withPathLocks(srcAbs, dstAbs, run);
+}
+
+/** Set the time of a stored file to now, under no lock of its own: for a {@link PlacedStep}, which runs under the placing's. */
+export async function stampPlaced(abs: string): Promise<void> {
+  const now = new Date();
+  await fsp.utimes(abs, now, now);
 }
 
 /** Rename a directory to a name that was free when it was read: the kernel refusing it says something is there now. */

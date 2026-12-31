@@ -15,6 +15,7 @@
  * Under both paths' locks the file gets its new name, then its record, and only then does the copy lose its old name. So:
  *  - the record cannot be written and nothing names the new name: the new name is taken off again (on a disk that gives a file no second name,
  *    the copy is moved back), the conflict stays open, nothing moved;
+ *  - the target space closes for an act, before the placing or during it: the same, answered `409` with the act's code on every door;
  *  - the store does not answer, or the old name cannot be removed: both names stay, the conflict stays open, and the same choice finishes it;
  *  - a stop between two of the steps is finished by the same choice, also when the record is written already;
  *  - an upload to the same path waits for the placing, or the placing is refused: the record always names the bytes that stand there.
@@ -37,6 +38,7 @@ import { createHash } from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { privateAddressSkipReason } from './_private-address.mjs';
 import { openFileActDoors, RESOLUTION_DOORS } from './_file-act-doors.mjs';
+import { seedActEntry, clearActEntries } from './_space-act-harness.mjs';
 import { caseInsensitiveAt } from './_move-destination.mjs';
 import { injectStoreFault, parkWrites, setWriteBoundForTest, settleWithin, STORE_WRITE_METHODS, withValidator } from './_write-faults.mjs';
 import { waitFor } from '../_shared/wait-for.mjs';
@@ -57,7 +59,7 @@ const DAY = 24 * 3_600_000;
 
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-let acts, stored, mediaJobs;
+let acts, stored, mediaJobs, loader;
 const abs = (space, p) => path.join(acts.rootOf(space), p);
 const read = (space, p) => fs.readFileSync(abs(space, p), 'utf8');
 const has = (space, p) => acts.onDiskIn(space, p);
@@ -135,6 +137,7 @@ describe('a conflict copy that is kept under a name has the record of an upload'
   before(async () => {
     acts = await openFileActDoors({ suite: SUITE, space: S, otherSpaces: [T] });
     stored = await import('../../server/dist/files/stored-bytes.js');
+    loader = await import('../../server/dist/config/loader.js');
     const { spaceCollection } = await import('../../server/dist/db/space-collection.js');
     mediaJobs = (space) => spaceCollection(space, 'mediaJobs');
   });
@@ -337,7 +340,8 @@ describe('a conflict copy that is kept under a name has the record of an upload'
           const before = await snapshot();
           const refused = await withValidator(acts.door.mongo.getDb(), `${space}_files`, { sha256: { $ne: sha(content) } }, () => resolve(id, action, opts));
           assert.equal(refused.done, false, `${way}: answered as done although the record was refused: ${say(refused.res)}`);
-          assert.ok(refused.status >= 500, `${way}: a fault of this server was answered ${say(refused.res)}`);
+          // The one tool answers what the database refused as every tool does: `400` in our words.
+          assert.ok(refused.status >= (door === 'the tool' ? 400 : 500), `${way}: a fault of this server was answered ${say(refused.res)}`);
           assert.deepEqual(await snapshot(), before, `${way}: a resolution that was not done changed something`);
 
           const again = await resolve(id, action, opts);
@@ -345,6 +349,41 @@ describe('a conflict copy that is kept under a name has the record of an upload'
           assert.deepEqual(await wrongWith(space, at, content), [], way);
           assert.equal(await acts.conflicts.record(id), null, `${way}: the conflict is still open`);
         }
+      });
+    }
+
+    /** The two moments a space can close for an act: before the choice arrives, and when the copy is about to get its new name. */
+    const CLOSES = [
+      { when: 'before the choice', during: async (space, act) => { await seedActEntry(loader, { kind: 'wipe', localId: space, state: 'registered' }); return act(); } },
+      { when: 'during the placing', during: (space, act) => {
+        stored.setMoveStepsForTest({ beforeLink: () => seedActEntry(loader, { kind: 'wipe', localId: space, state: 'registered' }).then(() => {}) });
+        return act();
+      } },
+    ];
+    for (const { door, resolve } of DOORS) {
+      it(`${door}: the target space closes for an act: refused with the act's code, nothing moved, and the same choice works later`, async () => {
+        const wrong = [];
+        for (const { when, during } of CLOSES) {
+          for (const { way, action, opts, space, at } of WAYS) {
+            const said = `${way}, closed ${when}`;
+            await reset();
+            const { id, content } = await conflict();
+            const before = await snapshot();
+            let refused;
+            try {
+              refused = await during(space, () => resolve(id, action, opts));
+              assert.equal(loader.getConfig().pendingSpaceActs?.length, 1, `fixture: the space never closed (${said})`);
+            } finally { clearActEntries(loader); stored.setMoveStepsForTest(null); }
+            const code = refused.res.body?.failed?.[0]?.code ?? refused.res.body?.code;
+            if (refused.done || refused.status !== 409 || code !== 'space_being_wiped') wrong.push(`${said}: answered ${say(refused.res)}`);
+            assert.deepEqual(await snapshot(), before, `${said}: a resolution that was not done changed something`);
+
+            const again = await resolve(id, action, opts);
+            assert.ok(again.done, `${said}: the same choice was refused: ${say(again.res)}`);
+            assert.deepEqual(await wrongWith(space, at, content), [], said);
+          }
+        }
+        assert.deepEqual(wrong, []);
       });
     }
 
@@ -449,46 +488,83 @@ describe('a conflict copy that is kept under a name has the record of an upload'
   });
 
   describe('an upload to the same path at the same moment', () => {
-    let park;
+    let park, store;
+    before(async () => { store = await import('../../server/dist/files/store-file.js'); });
     beforeEach(() => { park = parkWrites(Object.getPrototypeOf(acts.door.mongo.col('x'))); });
-    afterEach(() => { park.restore(); });
+    afterEach(() => { park.restore(); store.setStoreFileStepsForTest(null); });
 
-    it('waits until the kept file is recorded, then replaces it: the record names the bytes that stand there', async () => {
+    /** The upload has the name, the copy and the conflict are as they were, and the choice said that the name is taken. */
+    async function uploadKeptTheName(res, up, { id, content, uploaded }) {
+      assert.deepEqual({ code: res.code, refused: res.body?.code }, { code: 409, refused: 'destination_exists' }, say(res));
+      assert.ok([201, 202].includes(up.code), say(up));
+      assert.deepEqual(await wrongWith(S, 'meet.txt', uploaded), []);
+      assert.equal(read(S, COPY), content, 'the copy did not stay as it was');
+      assert.ok(await acts.conflicts.record(id), 'the conflict was closed');
+    }
+
+    it('comes after the record of the kept file: it waits for the placing, then replaces the file, and the record names its bytes', async () => {
       const { id, content } = await conflict();
-      const gate = park.arm(`${S}_files`);
+      let arrived, go;
+      const reached = new Promise(r => { arrived = r; });
+      const gate = new Promise(r => { go = r; });
+      stored.setMoveStepsForTest({ unlink: async (p) => { arrived(); await gate; await fsp.unlink(p); } });
       const resolving = acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
-      const reached = await settleWithin(gate.reached, 10_000);
       try {
-        assert.ok(reached.settled, 'the resolution never wrote a record');
-        assert.equal(read(S, 'meet.txt'), content, 'the record is written before the file has its name');
-        assert.equal(read(S, COPY), content, 'the copy lost its old name before its record was written');
+        assert.ok((await settleWithin(reached, 10_000)).settled, 'fixture: the resolution never came to the old name');
         const uploading = upload('meet.txt', 'uploaded meanwhile');
-        const early = await settleWithin(uploading, 300);
-        const during = read(S, 'meet.txt');
-        gate.release();
+        assert.equal((await settleWithin(uploading, 300)).settled, false, 'the upload ended while the kept file was being placed');
+        assert.equal(read(S, 'meet.txt'), content, 'the upload replaced the file while it was being placed');
+        go();
         const [res, up] = await Promise.all([resolving, uploading]);
-        assert.equal(early.settled, false, 'the upload ended while the record of the kept file was being written');
-        assert.equal(during, content, 'the upload replaced the file while its record was being written');
         assert.equal(res.code, 200, say(res));
         assert.ok([201, 202].includes(up.code), say(up));
         assert.deepEqual(await wrongWith(S, 'meet.txt', 'uploaded meanwhile'), []);
+      } finally { go(); await resolving; }
+    });
+
+    it('writes its record first, while the copy is being placed: the name is taken off the copy again', async () => {
+      const { id, content } = await conflict();
+      const gate = park.arm(`${S}_files`);
+      const resolving = acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
+      try {
+        assert.ok((await settleWithin(gate.reached, 10_000)).settled, 'the resolution never wrote a record');
+        assert.equal(read(S, 'meet.txt'), content, 'the record is written before the file has its name');
+        assert.equal(read(S, COPY), content, 'the copy lost its old name before its record was written');
+        const uploading = upload('meet.txt', 'uploaded meanwhile');
+        await waitFor(async () => await rowOf(S, 'meet.txt') !== null, 10_000, 20, undefined, { what: 'the record of the upload' });
+        assert.equal((await settleWithin(uploading, 300)).settled, false, 'the upload ended while the kept file was being placed');
+        gate.release();
+        await uploadKeptTheName(await resolving, await uploading, { id, content, uploaded: 'uploaded meanwhile' });
       } finally { gate.release(); await resolving; }
     });
 
-    it('control: an upload that came first keeps the name, and the resolution is refused with the copy and the conflict in place', async () => {
+    it('writes its record after the name was found free and before the copy\'s record is read: the record stays the upload\'s', async () => {
       const { id, content } = await conflict();
-      const gate = park.arm(`${S}_files`);
+      let uploading;
+      store.setStoreFileStepsForTest({ beforeRow: async ({ sha256 }) => {
+        if (sha256 !== sha(content)) return;
+        uploading = upload('meet.txt', 'uploaded meanwhile');
+        await waitFor(async () => await rowOf(S, 'meet.txt') !== null, 10_000, 20, undefined, { what: 'the record of the upload' });
+      } });
+      const res = await acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
+      assert.ok(uploading, 'fixture: the resolution never came to its record');
+      await uploadKeptTheName(res, await uploading, { id, content, uploaded: 'uploaded meanwhile' });
+    });
+
+    it('control: has its record and not yet its bytes: the resolution is refused before anything is placed', async () => {
+      const { id, content } = await conflict();
+      let arrived, go;
+      const reached = new Promise(r => { arrived = r; });
+      const gate = new Promise(r => { go = r; });
+      store.setStoreFileStepsForTest({ afterRow: async () => { arrived(); await gate; } });
       const uploading = upload('meet.txt', 'uploaded first');
+      let res;
       try {
-        assert.ok((await settleWithin(gate.reached, 10_000)).settled, 'fixture: the upload never wrote its record');
-        const res = await acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
-        assert.equal(res.code, 409, say(res));
-        assert.equal(res.body?.code, 'destination_exists');
-      } finally { gate.release(); }
-      assert.ok([201, 202].includes((await uploading).code));
-      assert.deepEqual(await wrongWith(S, 'meet.txt', 'uploaded first'), []);
-      assert.equal(read(S, COPY), content);
-      assert.ok(await acts.conflicts.record(id), 'the conflict was closed');
+        assert.ok((await settleWithin(reached, 10_000)).settled, 'fixture: the upload never wrote its record');
+        res = await acts.conflicts.resolve(id, 'keep-both', { rename: 'meet.txt' });
+        assert.equal(has(S, 'meet.txt'), false, 'the copy was placed under the name of the upload');
+      } finally { go(); }
+      await uploadKeptTheName(res, await uploading, { id, content, uploaded: 'uploaded first' });
     });
   });
 
@@ -532,7 +608,9 @@ describe('a conflict copy that is kept under a name has the record of an upload'
 
       const wrong = [];
       const check = async (when) => {
-        for (const p of fs.readdirSync(acts.rootOf(S))) {
+        const names = fs.readdirSync(acts.rootOf(S));
+        assert.ok(names.length > 0, `${when}: the space lists no file, not even the one in conflict`);
+        for (const p of names) {
           if ([ORIGINAL, COPY, SECOND].includes(p)) continue;
           const row = await rowOf(S, p);
           if (row?.sha256 !== sha(read(S, p))) wrong.push(`${when}: the record of ${p} names ${row?.sha256 ?? 'nothing'}, the file is "${read(S, p)}"`);

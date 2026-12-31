@@ -65,6 +65,9 @@ const PASSES = new Map(Object.entries({
     'files/stored-bytes.ts:REAL_MOVE_STEPS.rename', 'files/remove-tree.ts:moveTree', 'files/move-links.ts:carryLinksToKey', 'files/move-links.ts:convergeLinks',
     'files/move-links.ts:removeConvergedLinks', 'spaces/lay-working-lists.ts:layWorkingList',
   ],
+  'the small record of a file whose bytes the space holds already: a conflict has to end on a full space too': [
+    'files/chosen-version.ts:takeChosenVersion', 'files/chosen-version.ts:recordTheFileThatStays', 'files/store-file.ts:recordKeptWhereItLies',
+  ],
   'two stored records or versions become one: the space holds less after it': [
     'brain/fork-keep.ts:writeKeptBody', 'brain/forks.ts:resolveOrphan',
   ],

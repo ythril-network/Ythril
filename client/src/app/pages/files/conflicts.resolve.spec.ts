@@ -18,7 +18,7 @@ import { ToastService } from '../../core/toast.service';
 import { ConfirmDialogService } from '../../core/confirm-dialog.service';
 import { getTranslocoModule } from '../../testing/transloco-testing';
 import { locale } from '../../testing/files-page-harness';
-import { serverActCodes, serverWriteClosedCodes, serverConflictCodes } from '../../testing/server-act-codes';
+import { serverActCodes, serverWriteClosedCodes, serverConflictCodes, serverWriteRaceCode } from '../../testing/server-act-codes';
 import { ConflictsComponent } from './conflicts.component';
 
 const LANGS = ['en', 'de', 'pl'] as const;
@@ -306,7 +306,7 @@ describe('every conflicts.refusal.* sentence is one the server can answer, in ev
 
   it('a conflicts sentence for a code the server does not answer is a sentence nobody can reach', () => {
     for (const lang of LANGS) {
-      expect(refusalCodes(lang).filter(code => ![...codes, ...serverWriteClosedCodes(), ...serverConflictCodes()].includes(code)), lang).toEqual([]);
+      expect(refusalCodes(lang).filter(code => ![...codes, ...serverWriteClosedCodes(), ...serverConflictCodes(), serverWriteRaceCode()].includes(code)), lang).toEqual([]);
     }
   });
 
@@ -381,6 +381,36 @@ describe('the destination hint fits keep-both as well as the move (U6)', () => {
       const sentence = locale(lang)['conflicts.refusal.destination_exists']!;
       expect(sentence).toMatch(remedy[lang]![0]);
       expect(sentence).toMatch(remedy[lang]![1]);
+    });
+  }
+});
+
+describe('a file that changed at the same moment is told in the page\'s words, and the row stays for another choice', () => {
+  const code = serverWriteRaceCode();
+  const refusal = { error: 'English server words', code, status: 409, path: 'docs/report-1.txt' };
+  const errorsOf = (m: ReturnType<typeof mount>): string => m.toasts.filter(t => t.kind === 'error').map(t => t.message).join('|');
+
+  for (const lang of LANGS) {
+    it(`${lang}: a single choice`, async () => {
+      const m = mount({ lang, conflicts: 1, resolveConflict: () => throwError(() => refused(409, refusal)) });
+      m.c.conflictActions[UUID(1)] = 'keep-both';
+      await m.c.resolve(m.list[0]);
+      await m.settle();
+      expect(errorsOf(m)).toContain(locale(lang)[`conflicts.refusal.${code}`]!);
+      expect(errorsOf(m)).not.toContain('English server words');
+      expect(rowsOf(m.el).length, 'the conflict is still in the list').toBe(1);
+    });
+
+    it(`${lang}: a choice for several`, async () => {
+      const m = mount({ lang, conflicts: 2, bulkResolveConflicts: () => of({ resolved: 1, failed: [{ id: UUID(1), ...refusal }] }) });
+      m.c.selectedIds.set([UUID(1), UUID(2)]);
+      m.c.bulkAction = 'keep-both';
+      await m.c.bulkResolve();
+      await m.settle();
+      expect(errorsOf(m)).toContain(locale(lang)[`conflicts.refusal.${code}`]!);
+      expect(errorsOf(m)).not.toContain('English server words');
+      expect(rowsOf(m.el).map(r => r.textContent).join('|'), 'the conflict is still in the list').toContain('docs/report-1.txt');
+      expect(m.c.selectedIds(), 'the refused row stays selected for another try').toEqual([UUID(1)]);
     });
   }
 });
