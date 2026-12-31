@@ -116,7 +116,7 @@ const UNLESS_THE_LINE_SAYS_SO = /while the last line of a start says to leave th
 function saysToRepairAndLeaveTheEntry(last) {
   assert.match(last, /A rename or a deletion could not be finished, and links from before 5\.0 can depend on it: rename of '/);
   assert.match(last, /Repair what the reason names and start this version again\. Until then leave "pendingSpaceOp" in config\.json as it is, and do not start this data on 6\.5\./);
-  assert.match(last, /06-spaces-api\.md, "A rename or a deletion that could not be finished"/, `the line does not say where more stands: ${last}`);
+  assert.match(last, /06c-space-deletion-and-wipe-api\.md, "A rename or a deletion that could not be finished"/,`the line does not say where more stands: ${last}`);
   assert.doesNotMatch(last, START_ON_6_5, `6.5 would go on with the rename or drop it: ${last}`);
   assert.doesNotMatch(last, END_IT, `the start after that would ask one id alone, and clear the only copy of a link: ${last}`);
   assert.doesNotMatch(last, /backup/, `a restore does not end a rename: ${last}`);

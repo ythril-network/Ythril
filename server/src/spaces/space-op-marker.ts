@@ -181,6 +181,18 @@ export const renameTakesAway = (cfg: Pick<Config, 'pendingSpaceOp'> | null, id: 
 export const renameTaking = (cfg: Pick<Config, 'pendingSpaceOp'>, id: string): PendingSpaceOp | undefined =>
   standingSpaceOps(cfg).find(op => op.type === 'rename' && op.spaceId === id);
 
+/** Does the marker of a deletion of `id` stand? */
+export const deletionMarked = (cfg: Pick<Config, 'pendingSpaceOp'>, id: string): boolean =>
+  standingSpaceOps(cfg).some(op => op.type === 'delete' && op.spaceId === id);
+
+/** The two ids of the rename whose marker stands and names `id`, as the old id or as the new one. */
+export function markedRenameNaming(cfg: Pick<Config, 'pendingSpaceOp'>, id: string): { spaceId: string; newId: string } | undefined {
+  for (const op of standingSpaceOps(cfg).filter(isWorkableSpaceOp)) {
+    if (op.type === 'rename' && (op.spaceId === id || op.newId === id)) return { spaceId: op.spaceId, newId: op.newId };
+  }
+  return undefined;
+}
+
 /** Where a rename that is not over is recorded: its marker, and its registered act. */
 type RenameRecords = Pick<Config, 'pendingSpaceOp' | 'pendingSpaceActs'>;
 

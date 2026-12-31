@@ -96,7 +96,7 @@ again and read the next line:
 | Links in lists from before 5.0 | Start this data on the latest 6.5 release until its log says `Link conversion: <space> converted`, then start 7.0 again; or run `npm run links:convert` from a source checkout of this version. The log can say it only at a second start of 6.5; when that one does not say it either, open an issue |
 | Facts under the collection name from before 5.0 (`<space>_memories` beside `<space>_facts`) that hold links, or that a list of the space links to while `<space>_facts` does not have them | [Merge the two](#facts-in-two-collections), then start 7.0 again |
 | A space that the database could not read | Repair what the database reports, then start 7.0 again; the next start asks again |
-| A rename or a deletion that could not be finished, and that such links can depend on | Repair what the reason names, then start 7.0 again. Until then [leave `pendingSpaceOp` in `config.json` as it is](06-spaces-api.md#a-rename-or-a-deletion-that-could-not-be-finished), and do not start the data on 6.5 |
+| A rename or a deletion that could not be finished, and that such links can depend on | Repair what the reason names, then start 7.0 again. Until then [leave `pendingSpaceOp` in `config.json` as it is](06c-space-deletion-and-wipe-api.md#a-rename-or-a-deletion-that-could-not-be-finished), and do not start the data on 6.5 |
 | The same, and that its spaces hold no such link | Finish it as above. A rename that cannot be finished can be [ended](06-spaces-api.md#rename-a-space) instead; the line says how |
 | A space that 6.5 would take for converted, because its row could not be written into the settings file | Repair what the reason names, then start 7.0 again. Do not start the data on 6.5 before that: it would clear the lists |
 
@@ -143,7 +143,7 @@ both as they are and says so in a `WARN` line. The instance serves `<space>_fact
 when the older one holds a link and the space is not marked as converted, and, marked or not, when a chrono entry or a file of the space lists a link
 to a fact that is only in the older one. `npm run links:convert` leaves such a space as it is and names it. To bring the facts over
 **with their links**, do this for each such space, while no restore or import stands on the instance, and not while the last line of a start names
-[a rename or a deletion that could not be finished](06-spaces-api.md#a-rename-or-a-deletion-that-could-not-be-finished), which comes first:
+[a rename or a deletion that could not be finished](06c-space-deletion-and-wipe-api.md#a-rename-or-a-deletion-that-could-not-be-finished), which comes first:
 
 1. In `mongosh` on Ythril's database, look at `db.getCollection("ythril_counters").findOne({ _id: "<space>" })`. While it says
    `positionsOwed: "carry"`, leave the server running if it runs: it is still giving the served facts their place in the sync, and facts that

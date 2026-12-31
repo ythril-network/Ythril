@@ -191,3 +191,15 @@ either space, whole or of some `types`, is refused (`409`, no code) while an int
 because data of the old space can stand under both ids. A wipe asked for while the rename is running waits for it and
 then wipes the space under its new id. A restore is refused while any rename is not over
 ([restore](12a-data-management-api.md#post-apiadmindatarestore)).
+
+## A rename or a deletion that could not be finished
+
+A start takes an interrupted [rename](06-spaces-api.md#rename-a-space) or deletion up again before it serves a space. When it cannot finish it and a link
+[from before 5.0](04g-links-api.md#data-from-before-50) can depend on it, the start ends, and its last line gives the reason. No link is lost as long
+as nothing is changed by hand: leave the entry in `pendingSpaceOp`, move no collection and no file, and do not start the data on 6.5.
+
+1. Stop the server and copy the database (`mongodump`), the files directory and `config.json`.
+2. Repair what the reason names, for example a full disk, a folder that cannot be written or a database that does not answer, and start this version
+   again. It finishes the operation, or its last line gives the next reason.
+3. When the reason stays the same, or says that the new id was given to another space or that the old space left the config, open an issue with that
+   line. Which records belong to which space then has to be read out of the data itself.

@@ -332,7 +332,7 @@ describe('a start is stopped by each space that must not be served (real MongoDB
       stoppedBy(run, id, to);
       assert.match(run.said, /rename/);
       assert.match(run.said, /scripted: a step of it failed/, `the reason of the resume is not said: ${run.said}`);
-      assert.match(run.said, /06-spaces-api\.md/, 'the line does not say where the way out is');
+      assert.match(run.said, /06c-space-deletion-and-wipe-api\.md/, 'the line does not say where the way out is');
       assert.match(run.said, LEAVE_THE_ENTRY);
       assert.doesNotMatch(run.said, BY_HAND, 'each step by hand loses links in some state of such a rename');
       assert.doesNotMatch(run.said, /backup/, 'a restore does not end a rename: the settings file still names it');

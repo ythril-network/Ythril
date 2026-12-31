@@ -23,7 +23,7 @@ import { isStoreSide, storeFailureAnswer } from '../brain/store-failure.js';
 import type { WalkResult } from '../util/housekeeping-walk.js';
 import { log, peerList, peerText } from '../util/log.js';
 import { spaceActsOfSpace } from './space-act-gauges.js';
-import { isWorkableSpaceOp, renameTakesAway, renameTaking, standingSpaceOps } from './space-op-marker.js';
+import { deletionMarked, markedRenameNaming, renameTakesAway, renameTaking } from './space-op-marker.js';
 
 /** The spaces owed an init: added by a reload and not yet initialised, or initialised and failed. */
 const owedInit = new Set<string>();
@@ -96,7 +96,7 @@ export async function askSpacesNotAsked(notOwedAnInit: readonly string[]): Promi
     const cfg = getConfig();
     if (!cfg.spaces.some(s => s.id === id)) { closedNoLonger(id); continue; }
     if (!notOwedAnInit.includes(id)) markSpacesOwedInit([id]);
-    if (deletionStands(id) || standingSpaceOps(cfg).some(op => op.type === 'delete' && op.spaceId === id)) continue;
+    if (deletionStands(id) || deletionMarked(cfg, id)) continue;
     let rename = renameNaming(id);
     const stays: KeptClosed = { spaceId: id };
     try {
@@ -140,13 +140,8 @@ export async function whileARenameMoves<T>(spaceId: string, newId: string, move:
 }
 
 /** The rename that stands, or whose data moves, and names `id`, as the old id or as the new one. */
-function renameNaming(id: string): Renaming | undefined {
-  const names = (spaceId: string, newId: string): boolean => spaceId === id || newId === id;
-  for (const op of standingSpaceOps(getConfig()).filter(isWorkableSpaceOp)) {
-    if (op.type === 'rename' && op.newId && names(op.spaceId, op.newId)) return { spaceId: op.spaceId, newId: op.newId };
-  }
-  return [...moving].find(r => names(r.spaceId, r.newId));
-}
+const renameNaming = (id: string): Renaming | undefined =>
+  markedRenameNaming(getConfig(), id) ?? [...moving].find(r => r.spaceId === id || r.newId === id);
 
 /**
  * Does `id` hold a link in an old list; with a rename, does either of its ids? Asked old, new, old: the data moves one way or back while this reads, and

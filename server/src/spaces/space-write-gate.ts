@@ -32,6 +32,7 @@ import type { BrainCollection } from '../config/types-knowledge.js';
 import { ADDS_TO_WHAT_STANDS, SPACE_ACT_KINDS, SPACE_NOT_ASKED_CODE, type SpaceWriteClosedCode } from '../config/types-space-acts.js';
 import { spaceNotAskedYet } from '../config/edit-by-another-hand.js';
 import { spaceActStands, type SpaceActStanding } from './space-act-runner.js';
+import { spaceActKindOf } from './space-act-gauges.js';
 import { enterSpaceWrite } from '../sync/space-transfer-fence.js';
 import { spaceActInScope } from './space-act-scope.js';
 
@@ -78,8 +79,8 @@ const NOT_ASKED_WHY = 'it may hold links from before 5.0, which this version wou
  * administrator asked for what it does to the links. An import adds records to those that stand, so it waits like every other writer.
  */
 function takesItsDataAway(cfg: Config, own: string | undefined): boolean {
-  const act = own === undefined ? undefined : cfg.pendingSpaceActs?.find(e => e.id === own);
-  return act !== undefined && !ADDS_TO_WHAT_STANDS[act.kind];
+  const kind = own === undefined ? undefined : spaceActKindOf(cfg, own);
+  return kind !== undefined && !ADDS_TO_WHAT_STANDS[kind];
 }
 
 /** Why `spaceId` may not take a write of `family` now, or null when it may. No family = a write that touches every family. */

@@ -128,7 +128,7 @@ function sayUnfinished({ unfinished }: SpacesNotToServe): string {
   if (unfinished.some(o => o.mayHoldLists)) {
     return `A rename or a deletion could not be finished, and links from before 5.0 can depend on it: ${peerList(unfinished.map(o => OPERATION[o.kind] + operation(o)))}. `
       + 'Repair what the reason names and start this version again. Until then leave "pendingSpaceOp" in config.json as it is, and do not start this data on 6.5. '
-      + 'See docs/integration-guide/06-spaces-api.md, "A rename or a deletion that could not be finished".';
+      + 'See docs/integration-guide/06c-space-deletion-and-wipe-api.md, "A rename or a deletion that could not be finished".';
   }
   const of = (kind: UnfinishedOperation['kind']): string => peerList(unfinished.filter(o => o.kind === kind).map(operation));
   const [renames, deletions] = [of('rename'), of('deletion')];

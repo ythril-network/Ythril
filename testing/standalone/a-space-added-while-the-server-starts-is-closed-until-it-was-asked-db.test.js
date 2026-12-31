@@ -118,7 +118,10 @@ describe('a settings file that another hand changes while the server starts', { 
     } finally { await server.stop(); }
   });
 
-  /** The question goes by the rows that were listed as it began. The built-in space gets its mark in it, and that write takes the new row in. */
+  /**
+   * The question goes by the rows that were listed as it began. The built-in space gets its mark in it, and that write finds the new row in the file and keeps
+   * it there. The version it wrote still holds another hand's edit: were it taken for the server's own, the next read would find nothing new and close nothing.
+   */
   it('closes a space that comes in while the start asks the others', { timeout: 2 * START_MS }, async () => {
     const asItWas = fs.readFileSync(CONFIG, 'utf8');
     const unmarked = file();
@@ -128,7 +131,8 @@ describe('a settings file that another hand changes while the server starts', { 
     try {
       assert.ok(server.listened(), server.said().slice(-1500));
       assert.ok(server.said().includes('THE ROWS WERE ADDED'), 'the row was never written');
-      assert.equal(rowOf('general').completeLinkage, true, 'fixture: the question wrote no mark, so it took no row in');
+      assert.equal(rowOf('general').completeLinkage, true, 'fixture: the question wrote no mark, so no write met the new row');
+      assert.ok(server.said().includes('both changes are kept'), 'fixture: the write of the mark did not meet the new row in the file');
       const refused = await writeInto(server, OLD);
       assert.equal(refused.body?.code, 'space_being_checked', `'${OLD}' takes writes although nobody asked it: ${refused.status} ${refused.text}`);
     } finally {

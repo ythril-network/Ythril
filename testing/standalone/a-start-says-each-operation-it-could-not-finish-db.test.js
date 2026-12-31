@@ -216,7 +216,8 @@ describe('a start says each operation it could not finish (real MongoDB)', { ski
     const texts = readTrackedTextSources(['docs/integration-guide', 'changelog/UNRELEASED.md'], { floor: 20 });
     const textOf = name => texts.find(t => t.file.endsWith(name)).text;
 
-    const section = /^#### (A rename\b.*could not be finished)\n([\s\S]*?)(?=^#{1,6} |^---$)/m.exec(textOf('06-spaces-api.md'));
+    const page = '06c-space-deletion-and-wipe-api.md';
+    const section = /^## (A rename\b.*could not be finished)\n([\s\S]*?)(?=^#{1,6} |^---$|(?![\s\S]))/m.exec(textOf(page));
     assert.ok(section, 'the guide has no section on an operation that could not be finished');
     const row = textOf('04g-links-api.md').split('\n').find(l => /^\| A rename\b/.test(l));
     assert.ok(row, 'the guide has no row on an operation that could not be finished');
@@ -225,8 +226,8 @@ describe('a start says each operation it could not finish (real MongoDB)', { ski
       assert.match(text, /pendingSpaceOp/, `${where} does not say to leave the entry`);
       assert.match(text, /6\.5/, `${where} does not keep the reader from 6.5`);
     }
-    assert.ok(said.includes(`docs/integration-guide/06-spaces-api.md, "${section[1]}"`), `the line names another section than '${section[1]}': ${said}`);
-    assert.ok(row.includes(`(06-spaces-api.md#${section[1].toLowerCase().replaceAll(' ', '-')})`), `the row leads to another section than '${section[1]}': ${row}`);
+    assert.ok(said.includes(`docs/integration-guide/${page}, "${section[1]}"`), `the line names another section than '${section[1]}': ${said}`);
+    assert.ok(row.includes(`(${page}#${section[1].toLowerCase().replaceAll(' ', '-')})`), `the row leads to another section than '${section[1]}': ${row}`);
 
     const ends = texts.flatMap(({ file, text }) => text.split('\n').filter(l => l.includes('pendingSpaceOp') && /removes? (?:that rename's|its) entry/.test(l)).map(l => `${file}: ${l}`));
     assert.ok(ends.length >= 3, `the places that say how a rename is ended were not found: ${ends.length}`);
