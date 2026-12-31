@@ -54,6 +54,7 @@ import { isActRefusal } from '../spaces/space-write-gate.js';
 import { adoptAllLegacyRows } from '../files/legacy-file-keys.js';
 import { peerUnreadableOf, UnreadablePaths } from '../files/unreadable-paths.js';
 import { FileLegAccumulator } from './file-legs.js';
+import { sayFilesWithoutContent } from './files-without-content.js';
 import { FilesWithoutRoom } from './files-without-room.js';
 import type { RoomSide } from './waits-for-room.js';
 
@@ -451,6 +452,8 @@ export async function syncFiles(
     const verdicts = await decideArrivals(spaceId, arriving.filter(wanted)
       .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256, deliveredBy: member.instanceId })));
     const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided, ...unapplied.paths]);
+    // Said, because nothing else would name a file that is listed here and cannot be opened.
+    if (doPull) sayFilesWithoutContent(spaceId, member, [...verdicts.shadowed].filter(key => !oursMap.has(key) && held.has(key) && held.get(key)!.deletedAt === undefined));
 
     // A version the open conflict with this peer keeps beside ours already is neither fetched nor stored again. What lies at a copy's path is this
     // cycle's own reading of the disk.
