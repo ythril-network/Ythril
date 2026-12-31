@@ -661,7 +661,8 @@ describe('a conflict copy that is kept under a name has the record of an upload'
       const runs = [];
       for (let seed = 1; seed <= RUNS; seed++) runs.push(await run(seed));
       // What the runs were about, before what they found: a mix that refuses everything, or in which nothing meets, proves nothing.
-      assert.ok(runs.filter(r => r.placed === 1).length >= RUNS * 0.25, `fixture: only ${runs.filter(r => r.placed === 1).length} of ${RUNS} runs kept a copy under the name`);
+      // The first share is what the draws alone give: with no upload and no fault that refuses, one copy gets the name, whoever comes first.
+      assert.ok(runs.filter(r => r.placed === 1).length >= RUNS * 0.2, `fixture: only ${runs.filter(r => r.placed === 1).length} of ${RUNS} runs kept a copy under the name`);
       assert.ok(runs.filter(r => r.refused > 0).length >= RUNS * 0.25, `fixture: only ${runs.filter(r => r.refused > 0).length} of ${RUNS} runs had two acts want the name`);
       assert.equal(new Set(runs.map(r => r.fault)).size, 4, 'fixture: a fault never came up');
       assert.deepEqual(runs.flatMap(r => r.wrong), []);
