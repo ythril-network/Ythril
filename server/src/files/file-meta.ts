@@ -35,6 +35,7 @@ import { stampOfArrival, BYTES_ABSENT_SINCE, RETIRED_BY } from '../sync/local-on
 import { NEVER_RETURNED_PROJECTION } from '../brain/read-projection.js';
 import { peerFileKey } from './sandbox.js';
 import { getConfig } from '../config/loader.js';
+import { isDuplicateKey } from '../db/write-errors.js';
 
 /**
  * The optional fields a `deleteFields` path may clear on a file's metadata record.
@@ -125,8 +126,21 @@ export class PathHasAnotherRecord extends Error {
  * Create or update the metadata record for a file after a write.
  * On first write `createdAt` is set; subsequent writes update `updatedAt` and
  * `sizeBytes`.  `description`, `tags`, and `properties` are only updated when supplied.
+ *
+ * Two first writes of one path can both find no record. The one that inserts second then goes once more, from its read, as the rewrite it
+ * would have been a moment later: a version and a position of its own, over the record that is there now.
  */
 export async function upsertFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite = {}): Promise<void> {
+  try {
+    await writeFileMeta(spaceId, filePath, sizeBytes, opts);
+  } catch (err) {
+    if (!isDuplicateKey(err)) throw err;
+    await writeFileMeta(spaceId, filePath, sizeBytes, opts);
+  }
+}
+
+/** One pass of {@link upsertFileMeta}: a duplicate key when another record of the path landed after the read. */
+async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite): Promise<void> {
   // Refused before anything is read; the store write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'files');
   const normalised = await fileRowIdFor(spaceId, filePath);

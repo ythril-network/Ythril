@@ -19,6 +19,8 @@
  * 6.   A FIRST write whose row write is refused: nothing at the path, no `.tmp`, the refusal rethrown.
  * 7-8. Two writers of one path, one held between its row write and its commit until the other finished: the disk and the row both carry the
  *      LAST row's bytes, whichever order (the first writer's commit is discarded, not renamed over the second's bytes).
+ * 8a.  Two FIRST writes of one path, where each finds no record: both are saved, the later record is a rewrite with a version of its own, and the
+ *      disk carries its bytes. The path is asked for twice and no more: a name that is taken each time is the failure it is.
  * 9.   The processing dispatch sees the committed bytes: at the instant before it, the disk's sha256 is the row's (overwrite and first write).
  * 10.  A delete of the path between the row write and the commit: nothing is renamed into the tree, and the staged file is discarded.
  * 11.  Controls: an overwrite with no race stores the new bytes on every door; the file-meta `PATCH` writes nothing on its own lost race.
@@ -41,6 +43,7 @@ import crypto from 'node:crypto';
 import { mongoSkipReason } from './_mongo-harness.mjs';
 import { openPushDoor } from './_push-door.mjs';
 import { listenApp } from '../_shared/in-process-app.mjs';
+import { parkWrites, settleWithin } from './_write-faults.mjs';
 
 const skip = await mongoSkipReason();
 const S = 'b380frace';
@@ -218,6 +221,60 @@ describe('a file write that loses its race keeps the old bytes on every door', {
 
   it('the same with the order reversed, B held: the disk and the row both carry A\'s bytes', async () => {
     await crossed('writer B bytes, longer', 'writer A bytes');
+  });
+
+  /** What a deletion leaves at the path of a file: a row that says when, and no file. */
+  async function deletedPath() {
+    await seedLive();
+    await deleteFileCascade(S, P);
+    assert.equal((await row())?.feedMarker, true, 'fixture: the deletion left no mark at the path');
+  }
+
+  for (const [label, prepare] of [['where no file was', clearPath], ['where a file was deleted', deletedPath]]) {
+    it(`two first writes of one path, ${label}: both are saved, and one record names the bytes on the disk`, async () => {
+      await prepare();
+      const park = parkWrites(Object.getPrototypeOf(door.mongo.col('x')));
+      let gate; let held;
+      try {
+        gate = park.arm(`${S}_files`);
+        held = upload('writer A bytes');
+        const stopped = await settleWithin(gate.reached, 10_000);
+        assert.ok(stopped.settled, 'fixture: the first writer never came to its record');
+        const other = await upload('writer B bytes, longer');
+        assert.ok([201, 202].includes(other.status), `the second writer was refused: ${other.status} ${other.text}`);
+        const between = await row();
+        assert.equal(between?.sha256, sha('writer B bytes, longer'), 'fixture: the second writer has no record');
+        gate.release();
+        const res = await held;
+        assert.ok([201, 202].includes(res.status), `the first writer was refused: ${res.status} ${res.text}`);
+        const rows = await door.coll(S, 'files').find({}).toArray();
+        assert.equal(rows.length, 1, 'the path has no record, or two');
+        const [r] = rows;
+        assert.equal(r.sha256, sha('writer A bytes'), 'the record is not the last write\'s');
+        assert.equal(sha(await diskText()), r.sha256, 'the record names one writer\'s bytes and the disk holds the other\'s');
+        assert.ok(r.seq > between.seq, `the rewrite has the version ${r.seq}, and the record it replaced has ${between.seq}`);
+        assert.equal(r.createdAt, between.createdAt, 'the rewrite is a new record');
+        assert.deepEqual(tmpEntries(), [], 'a staged file was left');
+      } finally { gate?.release(); park.restore(); await held; }
+    });
+  }
+
+  it('a path whose record is refused as taken at each try: asked for twice, then the failure goes out and nothing is stored', async () => {
+    await clearPath();
+    const proto = Object.getPrototypeOf(door.mongo.col('x'));
+    const original = proto.insertOne;
+    let asked = 0;
+    proto.insertOne = async function refused(...args) {
+      if (this.collectionName !== `${S}_files`) return original.apply(this, args);
+      asked += 1;
+      throw Object.assign(new Error('E11000 duplicate key error'), { code: 11000 });
+    };
+    try {
+      await assert.rejects(() => store.storeFile(S, P, Buffer.from(NEW), {}), (err) => err.code === 11000);
+    } finally { proto.insertOne = original; }
+    assert.equal(asked, 2);
+    assert.equal(fs.existsSync(diskPath), false, 'the bytes of a write without a record landed at the path');
+    assert.deepEqual(tmpEntries(), [], 'a staged file was left');
   });
 
   for (const [label, prepare] of [['an overwrite', seedLive], ['a first write', clearPath]]) {
