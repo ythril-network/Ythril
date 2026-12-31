@@ -15,6 +15,8 @@
  *  - The file cannot be put in place: the record names the bytes that stand there, the conflict is open, and either choice works later.
  *  - A stop between the record and the placing: the same choice finishes it, with the analysis; every other choice leaves a record of the
  *    file that stays.
+ *  - Where the file had been deleted here, both of these leave no record: none names a file that is not there.
+ *  - A copy that cannot be read holds up no choice that only deletes it.
  *  - A stop between the placing and the closing: the same choice closes the conflict, and no older copy takes the place of the chosen one.
  *  - An upload of the file at the same moment: the record names the bytes that stand there, and the chosen version is either in place, or
  *    replaced by an upload that came after it, or still the copy of an open conflict. That last end is answered `409 write_race_lost`.
@@ -108,6 +110,15 @@ async function leftOfOurs() {
     ...(job?.sha256 === sha(THEIRS) && job.status !== 'complete' ? [] : [`the analysis of the new bytes is not queued: ${JSON.stringify(job && { sha256: job.sha256, status: job.status })}`]),
   ];
 }
+
+/** Our file and its record are gone, as a deletion leaves them. */
+async function deleteOurs() {
+  fs.rmSync(abs(FILE));
+  await acts.door.coll(S, 'files').deleteMany({ _id: FILE });
+}
+
+/** The record of the file, unless it is that of a deleted one. */
+const liveRow = async () => { const row = await rowOf(); return row?.deletedAt === undefined ? row : null; };
 
 async function reset() {
   stored.setMoveStepsForTest(null);
@@ -236,6 +247,19 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         assert.equal(await conflictOf(id), null);
       });
     }
+
+    it('the file was deleted here and the version cannot be put in place: no record is left, and the same choice works later', async () => {
+      const id = await conflict();
+      await deleteOurs();
+      const { answer, refused } = await whileNothingIsPlaced(() => keepIncoming(id));
+      assert.ok(refused > 0, 'fixture: no file was put in place');
+      assert.ok(answer.code >= 500, `answered ${say(answer)} although the file could not be put in place`);
+      assert.equal(await liveRow(), null, 'a record names a file that is not there');
+      assert.equal(read(COPY), THEIRS);
+      const again = await keepIncoming(id);
+      assert.equal(again.code, 200, say(again));
+      assert.deepEqual(await wrongWith(THEIRS), []);
+    });
   });
 
   describe('a stop after the record, before the file is in place', () => {
@@ -262,6 +286,21 @@ describe('the incoming version a person chose is recorded as it takes the file\'
         assert.equal(res.code, 200, say(res));
         assert.deepEqual(await wrongWith(OURS), []);
         assert.equal(has(COPY), stays);
+        assert.equal(await conflictOf(id), null);
+      });
+    }
+
+    for (const kept of [false, true]) {
+      it(`keep-local, where the file had been deleted here: no record is left (records of deleted files are ${kept ? '' : 'not '}kept)`, async () => {
+        const id = await stopped();
+        fs.rmSync(abs(FILE));
+        loader.getConfig().softDeleteFileMeta = kept;
+        try {
+          const res = await acts.conflicts.resolve(id, 'keep-local');
+          assert.equal(res.code, 200, say(res));
+        } finally { loader.getConfig().softDeleteFileMeta = false; }
+        assert.equal(await liveRow(), null, 'a record names a file that is not there');
+        assert.equal(has(COPY), false);
         assert.equal(await conflictOf(id), null);
       });
     }
@@ -371,6 +410,26 @@ describe('the incoming version a person chose is recorded as it takes the file\'
       assert.equal(res.code, 200, say(res));
       const row = await rowOf();
       assert.deepEqual({ sha256: row.sha256, sizeBytes: row.sizeBytes }, { sha256: sha(THEIRS), sizeBytes: Buffer.byteLength(THEIRS) });
+    } finally {
+      delete process.env['YTHRIL_MASTER_KEY'];
+      stored.resetStoredKeyCacheForTests();
+    }
+  });
+
+  it('a copy that cannot be read is deleted by keep-local, and our file and its record stay', async () => {
+    process.env['YTHRIL_MASTER_KEY'] = 'cd'.repeat(32);
+    stored.resetStoredKeyCacheForTests();
+    try {
+      const id = await conflict();
+      const sealed = fs.readFileSync(abs(COPY));
+      sealed[sealed.length - 1] ^= 1;
+      fs.writeFileSync(abs(COPY), sealed);
+      await assert.rejects(stored.readStored(abs(COPY)), 'fixture: the copy can be read');
+      const res = await acts.conflicts.resolve(id, 'keep-local');
+      assert.equal(res.code, 200, say(res));
+      assert.equal(has(COPY), false);
+      assert.equal((await stored.readStored(abs(FILE))).toString(), OURS);
+      assert.equal((await rowOf())?.sha256, sha(OURS));
     } finally {
       delete process.env['YTHRIL_MASTER_KEY'];
       stored.resetStoredKeyCacheForTests();

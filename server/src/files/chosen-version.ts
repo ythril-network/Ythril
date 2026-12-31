@@ -4,8 +4,8 @@
  * ## The rule
  *
  * The bytes are the member's and not this person's work, so they are recorded as every version that a member sends
- * (`recordArrivedBytes`): hash and size of what stands there now, nothing that the earlier bytes made, a queued analysis of the new ones,
- * no new version of the record and no event. What a person wrote about the file stays.
+ * (`recordArrivedBytes`): hash and size of what stands there now, no excerpt, vector or parts of the earlier bytes, a queued analysis of the
+ * new ones, no new version of the record and no event. The description, the tags and the properties stay.
  *
  * ## The order
  *
@@ -18,7 +18,8 @@
  *
  * A record that names bytes which still lie in the copy. The same choice finishes it: the record is right already, and its analysis is
  * queued because none is under way. Every other choice keeps the file that stands there, so it asks {@link recordTheFileThatStays} first.
- * A placing that fails asks it at once, so a caller that is told "not done" leaves a record of the file as it is.
+ * A placing that fails asks it at once, so a caller that is told "not done" leaves a record of the file as it is, and none where the file
+ * had been deleted. A member that sends the version meanwhile is judged by the file, not by that record (`api/files-upload.ts`).
  */
 import type { AuthorRef } from '../config/types.js';
 import { recordArrivedBytes } from './bytes-arrived.js';
@@ -26,6 +27,7 @@ import { getFileMeta } from './file-meta.js';
 import { hashStoredFile } from './manifest.js';
 import { lstatIfPresent, withPathLock } from './stored-bytes.js';
 import { recordStillNames } from './unrecorded-bytes.js';
+import { removeFileHere } from './remove-file-here.js';
 import { storeIsNotAnswering } from '../db/store-condition.js';
 import { RecordWriteRaceLost } from '../util/errors.js';
 import { declareStep } from '../util/housekeeping-signals.js';
@@ -75,6 +77,7 @@ export async function takeChosenVersion(spaceId: string, key: string, { copyAbs,
 /**
  * The file at `key` stays. Does its record name a version that was `chosen` for its place and never came there? Then record the file that
  * stands there, with a new analysis: the record of the chosen version took the marks of the earlier one with it.
+ * Where no file stands there, one was deleted here before the choice: the record goes again, as the deletion left it.
  *
  * It touches nothing else. A record that names any other bytes belongs to a write of its own, whose file may not be in place yet.
  */
@@ -85,11 +88,13 @@ export async function recordTheFileThatStays(spaceId: string, key: string, fileA
   };
   if (await namesAChosenOne() === undefined) return;
   await withPathLock(fileAbs, async () => {
-    if (!(await lstatIfPresent(fileAbs))?.isFile()) return;
-    const stands = await hashStoredFile(fileAbs);
+    const found = await lstatIfPresent(fileAbs);
+    if (found !== null && !found.isFile()) return;
+    const stands = found === null ? null : await hashStoredFile(fileAbs);
     // Asked again after the reading, which can be long: an upload may have written its own record meanwhile.
     const named = await namesAChosenOne();
-    if (named === undefined || named === stands.sha256) return;
+    if (named === undefined || named === stands?.sha256) return;
+    if (stands === null) { await removeFileHere(spaceId, key, { failure: 'throw', retireOnlyIf: { sha256: named } }); return; }
     await recordArrivedBytes(spaceId, key, { sizeBytes: stands.size, sha256: stands.sha256, door: 'resolution', repair: 'stale_row' });
   });
 }

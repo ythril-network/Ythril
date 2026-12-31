@@ -290,11 +290,15 @@ async function incomingSource(spaceId: string, doc: ConflictDoc, newestAbs: stri
   return { abs: newestAbs };
 }
 
-/** The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. */
+/**
+ * The hashes of a conflict's copies: what the writer recorded, or, for a copy recorded before copies carried their facts, what lies there. One that
+ * cannot be read has none: no choice can have put it in the file's place, and it holds up no choice that only deletes it.
+ */
 async function hashesOf(spaceId: string, copies: readonly ConflictCopy[]): Promise<ReadonlySet<string>> {
   const hashes = new Set<string>();
   for (const copy of copies) {
-    const known = copy.sha256 ?? await lookAt(spaceId, copy.path).then(at => (at ? hashStoredFile(at.abs) : undefined)).then(at => at?.sha256);
+    const at = copy.sha256 === undefined ? await lookAt(spaceId, copy.path) : null;
+    const known = copy.sha256 ?? (at ? await hashStoredFile(at.abs).then(({ sha256 }) => sha256, () => undefined) : undefined);
     if (known !== undefined) hashes.add(known);
   }
   return hashes;

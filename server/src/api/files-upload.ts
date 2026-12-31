@@ -47,9 +47,10 @@ import { sendCaughtFailure } from './send-failure.js';
 import { RequestRefusal } from '../util/errors.js';
 import { refusePeerWrite, refusePeerFileDoor } from './sync/_shared.js';
 import { createHash } from 'node:crypto';
-import { decidePeerCopy, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, type HeldCopy } from '../sync/file-agreement.js';
+import { decidePeerCopy, hasOpenCopy, heldConflictCopies, recordFileConflict, recordSyncBase, showHeldCopy, type HeldCopy } from '../sync/file-agreement.js';
 import { conflictCopyPath } from '../sync/file-conflict.js';
-import { writeStored } from '../files/stored-bytes.js';
+import { bytesPresent, writeStored } from '../files/stored-bytes.js';
+import { storedAbsOf } from '../files/held-spelling.js';
 import { storedHashOf } from '../files/manifest.js';
 import { isTimeBoundEnded, withinFsBound } from '../util/time-bound.js';
 import { admitSpaceWrite } from '../spaces/space-write-gate.js';
@@ -112,18 +113,34 @@ const PARTS_DO_NOT_FIT_STATUS = 409;
 /** The longest an upload waits for the look at the copies kept already. It is short beside the ten minutes a sender waits for its whole answer. */
 const KEPT_COPY_LOOK_BOUND_MS = 30_000;
 
-/** The copy in their open conflict that holds the peer's version of the file at `key` already; `undefined` when none does, or the look took too long. */
-async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: string, size: number): Promise<HeldCopy | undefined> {
+/** What a look at a space's stored files answers; `undefined` when it took too long. */
+async function withinTheLook<T>(what: string, look: () => Promise<T>): Promise<T | undefined> {
   try {
-    const kept = await withinFsBound(
-      () => heldConflictCopies(spaceId, peerId, [{ key, sha256 }], copy => storedHashOf(spaceId, copy, size)),
-      KEPT_COPY_LOOK_BOUND_MS, `the look for a kept conflict copy in space ${spaceId}`,
-    );
-    return kept(key, sha256);
+    return await withinFsBound(look, KEPT_COPY_LOOK_BOUND_MS, what);
   } catch (err) {
     if (isTimeBoundEnded(err)) return undefined;
     throw err;
   }
+}
+
+/** The copy in their open conflict that holds the peer's version of the file at `key` already; `undefined` when none does, or the look took too long. */
+async function keptCopyOf(spaceId: string, key: string, sha256: string, peerId: string, size: number): Promise<HeldCopy | undefined> {
+  const kept = await withinTheLook(`the look for a kept conflict copy in space ${spaceId}`,
+    () => heldConflictCopies(spaceId, peerId, [{ key, sha256 }], copy => storedHashOf(spaceId, copy, size)));
+  return kept?.(key, sha256);
+}
+
+/**
+ * What a peer's version of the file at `key` becomes here, as {@link decidePeerCopy} reads it from the file's record. While a conflict of the file is
+ * open the file itself says whether it holds that version: a choice that stopped before its version was in place (`files/chosen-version.ts`) left
+ * a record that names it, over a file that is still ours. A look that took too long keeps the version beside ours, which loses neither.
+ */
+async function decideCopyByTheFile(spaceId: string, key: string, sha256: string, peerId: string, size: number): ReturnType<typeof decidePeerCopy> {
+  const decided = await decidePeerCopy(spaceId, key, sha256, peerId);
+  if (!decided.sameBytes || !await hasOpenCopy(spaceId, key)) return decided;
+  const holdsIt = await withinTheLook(`the look at a file in conflict in space ${spaceId}`,
+    async () => !await bytesPresent(await storedAbsOf(spaceId, key)) || await storedHashOf(spaceId, key, size) === sha256);
+  return holdsIt ? decided : { action: 'conflict-copy', sameBytes: false };
 }
 
 /**
@@ -139,7 +156,7 @@ async function answeredPeerCopy(
   writeCopy: (copy: string, abs: string) => Promise<void>, bytes: { size: number; networkId: string | undefined },
 ): Promise<boolean> {
   const { key } = fileKeyOf(spaceId, filePath);
-  const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256, from.instanceId);
+  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256, from.instanceId, bytes.size);
   // The same bytes go on as an arrival always did: re-sending them is how a file whose processing failed or never ran is processed again.
   if (action === 'write' || action === 'replace' || sameBytes) return false;
   if (action === 'skip') {
@@ -174,7 +191,7 @@ async function growthBesideOurs(
   spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,
 ): Promise<Growth | undefined> {
   const { key } = fileKeyOf(spaceId, filePath);
-  const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256 ?? '', from.instanceId);
+  const { action, sameBytes } = await decideCopyByTheFile(spaceId, key, sha256 ?? '', from.instanceId, size);
   if (sameBytes) return undefined;
   if (action === 'skip') return { files: 0 };
   if (action !== 'conflict-copy') return undefined;

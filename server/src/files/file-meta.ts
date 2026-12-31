@@ -128,19 +128,10 @@ export class PathHasAnotherRecord extends Error {
  * `sizeBytes`.  `description`, `tags`, and `properties` are only updated when supplied.
  *
  * Two first writes of one path can both find no record. The one that inserts second then goes once more, from its read, as the rewrite it
- * would have been a moment later: a version and a position of its own, over the record that is there now.
+ * would have been a moment later: a version and a position of its own, over the record that is there now. `isSecondPass` is that pass's own mark,
+ * no caller's: a second meeting is thrown.
  */
-export async function upsertFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite = {}): Promise<void> {
-  try {
-    await writeFileMeta(spaceId, filePath, sizeBytes, opts);
-  } catch (err) {
-    if (!isDuplicateKey(err)) throw err;
-    await writeFileMeta(spaceId, filePath, sizeBytes, opts);
-  }
-}
-
-/** One pass of {@link upsertFileMeta}: a duplicate key when another record of the path landed after the read. */
-async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite): Promise<void> {
+export async function upsertFileMeta(spaceId: string, filePath: string, sizeBytes: number, opts: FileMetaWrite = {}, isSecondPass = false): Promise<void> {
   // Refused before anything is read; the store write below is admitted and counted again, at the instant it is made.
   assertSpaceTakesWrites(spaceId, 'files');
   const normalised = await fileRowIdFor(spaceId, filePath);
@@ -153,7 +144,9 @@ async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: numbe
   // carrying nothing of the marker or of the file that was deleted (vet-privacy). The create below replaces it.
   const marker = isFeedMarker(stored);
   const existing = marker ? null : stored;
-  if (opts.onlyIfFree && existing && existing.deletedAt === undefined && existing.sha256 !== opts.sha256) throw new PathHasAnotherRecord(normalised);
+  /** Is `row` a live record that names other bytes than these? */
+  const namesOthers = (row: FileMetaDoc | null): boolean => row !== null && !isFeedMarker(row) && row.deletedAt === undefined && row.sha256 !== opts.sha256;
+  if (opts.onlyIfFree && namesOthers(stored)) throw new PathHasAnotherRecord(normalised);
 
   // The embedding is ENQUEUED after the write, for the same reason as `updateFileMeta` below.
   //
@@ -183,14 +176,17 @@ async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: numbe
       const expireAt = expiryForCreate(spaceId, opts.ttlDays, { collection: 'file' });
       if (expireAt) $set['_expireAt'] = expireAt; else $unset['_expireAt'] = '';
     }
+    // Asked again in the write itself: the version is read afresh for every attempt, so it alone does not say that the record is still the one judged above.
+    const stillFree = opts.onlyIfFree ? { $or: [{ deletedAt: { $exists: true } }, { sha256: opts.sha256 }] } : {};
     // Each branch's store write is ONE admitted and counted unit, from its own check (`admitSpaceWrite`).
     await admitSpaceWrite(spaceId, 'files', () => writeAtReadVersion(spaceId, 'files', normalised, undefined, async (at) => {
       // A PIPELINE, because what OTHER bytes made goes in this same write (`replacedBytesStages`, files/derived-fields.ts): asked by the
       // database of the stored hash, before the stage that sets the new one, so the row never holds the new hash beside the old bytes'
       // description, excerpt or vector. Every value is a `$literal`: a description that starts with `$` is text, not a field path.
       const values = Object.fromEntries(Object.entries({ ...$set, ...at.patch }).map(([k, v]) => [k, { $literal: v }]));
-      const res = await col<FileMetaDoc>(spaceCollection(spaceId, 'files')).updateOne(
-        asFilter<FileMetaDoc>(writeFilterFor(normalised, { readSeq: at.readSeq })),
+      const files = col<FileMetaDoc>(spaceCollection(spaceId, 'files'));
+      const res = await files.updateOne(
+        asFilter<FileMetaDoc>({ $and: [writeFilterFor(normalised, { readSeq: at.readSeq }), stillFree] }),
         [
           ...(opts.sha256 !== undefined ? replacedBytesStages(opts.sha256, 'authored') : []),
           { $set: values },
@@ -198,7 +194,9 @@ async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: numbe
           { $unset: Object.keys($unset) },
         ] as never,
       );
-      return res.matchedCount > 0 ? res : null;
+      if (res.matchedCount > 0) return res;
+      if (opts.onlyIfFree && namesOthers(await files.findOne(asFilter<FileMetaDoc>({ _id: normalised })))) throw new PathHasAnotherRecord(normalised);
+      return null;
     }, 'file.upsert'));
   } else {
     // A per-record ttlDays wins; otherwise the space's `file` retention bucket applies. Files have their OWN
@@ -206,7 +204,7 @@ async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: numbe
     // disposable of the five, and they have no type, so the schema tier cannot reach them.
     const expireAt = expiryForCreate(spaceId, opts.ttlDays, { collection: 'file' });
     const [stamp] = await versionsFor(spaceId, [normalised], { parts: ['files'] }) as [VersionAllocation];
-    await admitSpaceWrite(spaceId, 'files', () => withLandingStamp(spaceId, [localRow(stamp.version)], async ([landing]): Promise<unknown> => {
+    const created = admitSpaceWrite(spaceId, 'files', () => withLandingStamp(spaceId, [localRow(stamp.version)], async ([landing]): Promise<unknown> => {
       const doc: FileMetaDoc = {
         _id: normalised,
         spaceId,
@@ -228,6 +226,12 @@ async function writeFileMeta(spaceId: string, filePath: string, sizeBytes: numbe
       const replaced = await files.replaceOne(asFilter<FileMetaDoc>({ _id: normalised, ...FEED_MARKER }), asDoc<FileMetaDoc>(doc));
       return replaced.matchedCount > 0 ? replaced : files.insertOne(asDoc<FileMetaDoc>(doc));
     }, 'file.upsert'));
+    try {
+      await created;
+    } catch (err) {
+      if (isSecondPass || !isDuplicateKey(err)) throw err;
+      return upsertFileMeta(spaceId, filePath, sizeBytes, opts, true);
+    }
   }
 
   // Both branches, unconditionally. A create enqueues for the reason every brain create does — the write
