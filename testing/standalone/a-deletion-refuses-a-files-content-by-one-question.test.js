@@ -86,6 +86,7 @@ describe('the entry that was deleted here while its content was missing', () => 
     ['a later version of it comes', own, { ...record, seq: 8 }, false],
     ['the file was made after the deletion, with a lower version', { ...own, rowSeq: 500 }, { ...record, createdAt: LATER }, false],
     ['the deletion names no version: what was deleted had no record', { ...own, rowSeq: undefined }, record, false],
+    ['a record that names neither a version nor its content', { ...own, rowSeq: 500 }, { ...record, seq: undefined }, false],
     ['the record has its content already', own, { ...record, sha256: HASH }, false],
     ['the deletion names the content: the other question answers', { ...own, contentHash: HASH }, record, false],
     ['another member deleted it', { ...own, issuer: Q, issuedHere: undefined }, record, false],

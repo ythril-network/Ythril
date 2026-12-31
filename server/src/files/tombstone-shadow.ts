@@ -265,8 +265,10 @@ export function deletionSpeaksAgainstRecordHere(
  *  - **one that names no version, of a file that was CREATED AGAIN here since** ({@link createdAgainSince});
  *  - **one that lets the content of a member's file pass** ({@link deletionSpeaksAgainstRecordHere}, asked for the member that delivered the record);
  *  - **one whose version is below the record's, by another author than the deletion's issuer**: a file that was uploaded or moved here to the path lies
- *    above every deletion held for it. The record replaces at a member what the deletion is about. A newer version by the issuer is no such case: a member
- *    sees by itself that it is one ({@link isNewerVersionByTheIssuer}). An ARRIVING newer version ends the deletion instead (`supersedeFileTombstones`).
+ *    above every deletion held for it. At a member the record replaces the one the deletion is about, and the old content goes when the new one comes. Until
+ *    then the member can list the old content once more, and it is kept beside the new file as a conflict copy: who has heard of a deletion is not known
+ *    here, and the same content can be a person's own new upload there. A newer version by the issuer is no such case: a member sees by itself that it is
+ *    one ({@link isNewerVersionByTheIssuer}). An ARRIVING newer version ends the deletion instead (`supersedeFileTombstones`).
  */
 export function passedByTheFileHere(
   t: Pick<HeldFileTombstone, 'issuer' | 'storedVia' | 'issuedHere' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined, self: string,
@@ -292,7 +294,7 @@ export const deletesEntryWithoutContent = (t: Pick<HeldFileTombstone, 'issuedHer
  * The deletion is about the file it was made for. That is what comes when no live record stands here, because the deletion took the record away, and when one
  * stands at or below the version the deletion names, without content, that was not made after it. A file that was made after the deletion has its content once
  * its record is here, also with a lower version (two members' counters are not one clock). An older file that a member moved to the path keeps the time it was
- * made, and has its content from its next version on. A deletion that names no version refuses none: what it deleted had no record. Times that cannot be
+ * made, and has its content from a version above the deleted one on. A deletion that names no version refuses none: what it deleted had no record. Times that cannot be
  * compared count as the deleted file.
  */
 export function deletedHereWithoutContent(
