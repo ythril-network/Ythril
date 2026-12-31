@@ -9,6 +9,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 The changes of the next release are in [changelog/UNRELEASED.md](changelog/UNRELEASED.md).
 
+## [6.5.17] — 2026-12-31
+
+**A maintenance and security patch: a file kept from a conflict is recorded like an upload, a sync that fetches from a member neither removes a file without a record nor sends one over a version it has not fetched, and a renewed token secret changes only its own token.**
+
+| Changes on upgrade | Action |
+|---|---|
+| A file kept from a conflict under a new name, or saved to another space, sends the event `file.created`, as an upload does | A webhook that listens to `file.created` gets it too. Nothing to do for the files |
+| A choice on a conflict that stores a file answers `409` when its space is wiped, deleted or renamed at that moment; the copy and the conflict stay | Make the same choice again later |
+| Such a file counts as new from the moment of the choice, also for the time limit a space can set for files | Look at the time limit of the space if kept files have to stay longer |
+| A file that was kept this way before the update has no record of its own: search does not find it | Upload it again to its place on this instance |
+
+### Fixed
+
+- **Security:** a renewed secret is stored on the token it was made for and on no other, and the old secret of a renewed or removed token opens nothing from then on.
+- **Files:** a conflict copy that is kept under a new name over the REST API, or saved to another space, gets its record in the same step: search finds it, its content is analysed, and it is a file like an uploaded one.
+- **Sync:** a sync leaves a file in place that has no record here. Where a member offers the same content, the member's record is taken over; where the member has none, the file stays as it is.
+- **Sync:** where two members hold different files under one name and never agreed on a version, a sync that also fetches sends a file only once the other version lies here as a conflict copy. If the fetch fails, both files stay, and the next sync tries again.
+
+### Added
+
+- **Metrics:** `ythril_sync_file_arrivals_total` has the new outcome `not_fetched`: a file that is not sent in this sync while the member's version of it cannot be fetched.
+
 ## [6.5.9] — 2026-12-24
 
 **A security patch: when a model server refuses a call and repeats the key it was sent, people who may only read a space no longer see that key, neither in the answer to a search nor in a stored error message.**

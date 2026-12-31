@@ -68,6 +68,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 | While a member still runs 6.x, an entry whose date was put into the standard form can show an open version; nothing is lost | Settle it like any other, and upgrade every member |
 | Chunks of an upload that leave a gap or overlap answer `409 upload_parts_do_not_fit`, not `400`, and are dropped | Send the file again from its first chunk |
 | No files are exchanged with a member in a cycle in which it answers the file deletions with `429` or with a `5xx` that can pass, or not at all; it reads `failed` for that cycle, but not for `503 positions_building` | None when it passes; else look at that member's server |
+| `keep-incoming` on a file conflict answers `409` `write_race_lost` when the file is written at the same moment; the copy and the conflict stay | Make the same choice again |
+| `keep-both` without `rename` gives each kept copy a record under its conflict-copy name: search finds it, and it counts among the files | None; delete copies nobody needs |
 
 ### Added
 
@@ -199,6 +201,7 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **RDF:** under `/ld/` the base itself, the ontology, each SHACL shape and a type records use but the schema does not declare resolve too; audit event `ld.read`, a read: the space and the record's id, and the request path as sent; no field holds the absolute address.
 - **RDF:** a base that starts another space's base, or is started by it, is refused at the save with `409 rdf_base_nested`, as an equal one is with `rdf_base_shared`.
 - **Metrics:** `ythril_rdf_index_reads_total{source}` (index or records read) and `ythril_rdf_index_rebuilds_total{reason,outcome}`.
+- **Metrics:** `ythril_sync_file_arrivals_total` has the new door `resolution`: a member's version that a person chose in a conflict.
 - **MCP:** a tool may declare an `outputSchema` in `tools/list`; `export_rdf`, `space_schema_rdf` and `sparql_query` do.
 - **MCP:** the conflict queue is on MCP: `list_conflicts`, `get_conflict`, `resolve_conflict`, `bulk_resolve_conflicts`, `list_link_violations`, `delete_link_violation` and `clear_link_violations`, answering as their routes do.
 - **MCP:** the duplicate queue is on MCP: `list_duplicates`, `merge_duplicate`, `dismiss_duplicate` and `reopen_duplicate`, answering as their routes do; the scan stays on REST for now.
@@ -444,6 +447,9 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Files:** when the database stores a file's generated description or excerpt but its answer is lost, search finds the file by that text all the same; a file record moved off an old spelling of its path keeps its links then.
 - **Files:** a document that is processed again keeps its passages, converted text and images until the new ones are stored. A run while the reading service was away left it without them, and one while the embedder was away without their vectors.
 - **Files:** no part of an upload is stored while another request puts the file together: it waits up to 60 seconds, eight at the most, and is then answered `409` `write_race_lost`, to be sent again. Two senders of one path and length still share their parts.
+- **Files:** a version chosen with `keep-incoming` is recorded as it takes the place of the file: size, hash and sender are its own, and its content is analysed.
+- **Files:** a bulk resolution of conflicts answers a refused write with the status and the code of the single one.
+- **Files:** two first uploads of one path at the same moment are both saved. Before, one of them answered `500`.
 - **Dialogs:** a double click no longer answers the dialog that its first click opened; the second click closed it unseen, or pressed the button under the pointer.
 - **Database:** a transaction the write bound ends after it retried a write conflict always keeps it as the timeout's cause.
 - **Database:** a transaction the database ends at the write bound's deadline, or a moment before Ythril's clock reads it (a write or a single-document read), answers the bound's timeout, not the database's raw time-limit error.
@@ -478,6 +484,8 @@ moves them into [CHANGELOG.md](../CHANGELOG.md), where the releases are.
 - **Sync:** a deleted file that this server cannot remove no longer keeps the member's other deletions from being applied. Only that file stays out of the exchange until it can be removed.
 - **Sync:** while its deletion is kept, a file deleted here no longer comes back in an earlier version from a member that did not carry the deletion out, nor from one that was not sent it yet: a deletion stored by a release before 6.0.0 goes out with the first exchange after a start or a restore.
 - **Sync:** when a member stored a file but its answer was lost, the next edit of that file reaches it. Before, the edit counted as a conflict, and a member that is only sent files kept the older version.
+- **Sync:** a conflict copy of a file with a very long name is stored under a shortened one.
+- **Sync:** a deleted file that had no record stays deleted while a member still offers the same content.
 - **Import/export:** importing an older backup no longer brings back a file whose deletion here took longer than ten minutes. It still does for such a deletion made before the upgrade.
 - **Import/export:** a client still sending an upload the server refused early reads the refusal, not a cut after five seconds.
 - **Schema:** a passed round keeps a later edge-label declaration; a local RDF switch is not logged as the networks', and `rdf_switched_off` is answered only when RDF stops; a conversion write conflict is retried, not listed `functional_taken`; a resumed conversion counts every record.
