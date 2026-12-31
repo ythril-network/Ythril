@@ -133,21 +133,20 @@ describe('a document whose parts do not fit its space', { skip, timeout: 240_000
       limit(await room());
     },
   });
-  const runUntil = async (id, until) => (await runWorkerUntil({ worker, jobOf: d.jobOf, space: d.space, id, ...(until ? { until } : {}) })).job;
+  /** Its next try, at once: no case here is about how long a job waits before it may run. */
+  const nextTry = async (id, until) => {
+    await d.door.coll(d.space, 'media_jobs').updateOne({ _id: id }, { $set: { claimableAfter: new Date(Date.now() - 1_000).toISOString() } });
+    queue.markSpaceMayHaveWork(d.space);
+    return (await runWorkerUntil({ worker, jobOf: d.jobOf, space: d.space, id, ...(until ? { until } : {}) })).job;
+  };
   /** Somebody asks for the document to be processed again. */
   const processAgain = async (id, until) => {
     assert.equal(await queue.retryJob(d.space, id), 'ok');
-    return runUntil(id, until);
+    return nextTry(id, until);
   };
   /** The job failed once and is tried again by itself, or waits for the model. */
   const isTried = (job) => job?.status !== 'processing' && job?.attempts > 0;
   const waitsForModel = (job) => job?.status === 'pending' && job.outageFailures > 0;
-  /** Its next try, at once. */
-  const nextTry = async (id) => {
-    await d.door.coll(d.space, 'media_jobs').updateOne({ _id: id }, { $set: { claimableAfter: new Date(Date.now() - 1_000).toISOString() } });
-    queue.markSpaceMayHaveWork(d.space);
-    return runUntil(id);
-  };
 
   for (const doc of SECTIONS) {
     it(`${doc.rel}: is kept, nothing is stored beside it, and it is processed when there is room`, async () => {
