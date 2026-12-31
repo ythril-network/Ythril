@@ -21,7 +21,7 @@
  * Same asymmetry as the record half: a tombstone kept too long is a few hundred bytes, one dropped too early
  * lets a deleted file come back on the next manifest sync. So a peer whose position is unknown blocks its
  * space, and "unknown" includes every peer we have never had a 200 from. One exception: the leading pages of which
- * nothing is sent, because the file of every deletion in them was created again, are passed without an answer.
+ * nothing is sent, because the files here are past every deletion in them, are passed without an answer.
  */
 import type { Config } from '../config/types.js';
 import { getConfig, saveConfigSoon } from '../config/loader.js';
@@ -89,8 +89,8 @@ export function fileTombstoneFloorForSpace(cfg: Config, spaceId: string): FileTo
 }
 
 /**
- * The position a successful push proves, from the page that was actually read for it: what was sent, and the deletions left out of it because their
- * file was created again (`publishedFileTombstonePage`), which no member is to have.
+ * The position a successful push proves, from the page that was actually read for it: what was sent, and the deletions left out of it because the
+ * file here is past them (`publishedFileTombstonePage`), which no member is to have.
  *
  * Deliberately computed over that page rather than a fresh query: a file deleted between building the
  * body and reading the response was never in the payload, and treating it as delivered would drop a tombstone
@@ -129,7 +129,7 @@ export function foldAckedAt(current: string | undefined, observed: string | null
 /**
  * Record that `peerInstanceId` answered 200 to a push containing tombstones up to `ackedAt`.
  *
- * **Only a 200 may reach this**, or a page of which nothing was sent, because the file of every deletion in it was created again and no peer is to
+ * **Only a 200 may reach this**, or a page of which nothing was sent, because the files here are past every deletion in it and no peer is to
  * have it, as long as every page before it was answered 200. A 403 (a direction-blocked peer that will never accept our tombstones), a
  * timeout, or a 500 must leave the position unknown: pruning on a push the peer rejected is exactly how a
  * deleted file comes back.

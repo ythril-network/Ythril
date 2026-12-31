@@ -281,7 +281,7 @@ export async function syncFiles(
         const last = through[through.length - 1];
         if (last === undefined) { pushPlaces.ended(ends); break; }
         after = { at: last.positionAt, id: last._id };
-        // Every deletion of the page has its file created again since: there is nothing to send. The position still goes past it, because the peer
+        // The files here are past every deletion of the page: there is nothing to send. The position still goes past it, because the peer
         // confirmed every page before it (any other answer ends the pages); without that, a run of deletions at one position that ends here
         // stayed unconfirmed, and its pages went out again in every cycle.
         if (sent.length === 0) {
@@ -303,8 +303,8 @@ export async function syncFiles(
         // drop ours (see `sync/file-tombstone-ack.ts`). The position is taken from the page this body was built from,
         // never from a fresh query: a file deleted between building this body and reading the response was not in
         // the payload, and counting it as delivered would drop a tombstone no peer has seen. Rows of a run the page ends in
-        // are not proven yet: the rest of the run goes in the next page. A deletion that was left out of the page because its file was
-        // created again (`publishedFileTombstonePage`) counts with it: no peer is to have it.
+        // are not proven yet: the rest of the run goes in the next page. A deletion that was left out of the page because the file here
+        // is past it (`publishedFileTombstonePage`) counts with it: no peer is to have it.
         //
         // Anything other than 200 acknowledges nothing, and stops the pages: nothing after a page the peer did not
         // acknowledge is counted. A 403 means a direction-blocked peer that will never accept our tombstones, and pruning
@@ -441,7 +441,7 @@ export async function syncFiles(
     const wanted = (a: { remote: (typeof manifest)[number]; key: string }): boolean =>
       !isInstanceLocalFile(a.key) && !unreadableHere(a.key) && decideFilePull(oursMap.get(a.key), a.remote, bases.get(a.key)) !== 'skip';
     const verdicts = await decideArrivals(spaceId, arriving.filter(wanted)
-      .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256 })));
+      .map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: a.remote.sha256, deliveredBy: member.instanceId })));
     const notNow = new Set([...verdicts.shadowed, ...verdicts.undecided, ...unapplied.paths]);
 
     // A version the open conflict with this peer keeps beside ours already is neither fetched nor stored again. What lies at a copy's path is this
@@ -461,7 +461,7 @@ export async function syncFiles(
         && repairReasonOf(held.get(a.key), onDisk.sha256, a.key) !== null;
     });
     const repairVerdicts = repairable.length > 0
-      ? await decideArrivals(spaceId, repairable.map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: oursMap.get(a.key)!.sha256 })))
+      ? await decideArrivals(spaceId, repairable.map(a => ({ id: a.key, path: a.key, kind: 'bytes' as const, sha256: oursMap.get(a.key)!.sha256, deliveredBy: member.instanceId })))
       : { shadowed: new Set<string>(), undecided: new Set<string>() };
     const notRepairedNow = new Set([...repairVerdicts.shadowed, ...repairVerdicts.undecided, ...unapplied.paths]);
 
@@ -595,7 +595,7 @@ export async function syncFiles(
         try {
           // The download took time, and a delete here may have begun since the cycle's first read: asked again, for this one path,
           // right before the bytes are written (one indexed read). Decided or not, a path a deletion covers is not written.
-          const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: remote.sha256 }]);
+          const again = await decideArrivals(spaceId, [{ id: key, path: key, kind: 'bytes', sha256: remote.sha256, deliveredBy: member.instanceId }]);
           if (again.shadowed.has(key) || again.undecided.has(key)) { leg.refused('not_now'); continue; }
 
           // New here, or changed only on the peer since we last agreed: renamed over the original path (`abs`: the resolved

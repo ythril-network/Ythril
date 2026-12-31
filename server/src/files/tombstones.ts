@@ -152,7 +152,7 @@ import { SPACE_ACT_KINDS } from '../config/types-space-acts.js';
 import {
   abandonMove, createMoveMarkerPager, markerDocOf, moveMarker, MOVE_MARKER_KEEP_MS, movesStillOwed, removeUnlessOwed,
 } from './move-markers.js';
-import { createdAgainSince, notedDeletionEnded, STORED_ROW_PROJECTION, type NotedDeletion, type StoredFileRow } from './tombstone-shadow.js';
+import { createdAgainSince, deletionSpeaksAgainstRecordHere, notedDeletionEnded, STORED_ROW_PROJECTION, type NotedDeletion, type StoredFileRow } from './tombstone-shadow.js';
 
 // The arrival decision lives in `tombstone-shadow.ts` (pure, over rows already read) and its reads in `tombstone-arrivals.ts`; these are their public names,
 // here, where every caller reads them.
@@ -965,8 +965,11 @@ export async function settleBegunMove(spaceId: string, from: string, to: string)
 
 // ── The readers: published tombstones only ────────────────────────────────────────────────────────────────────────
 
-/** A published tombstone as the readers hand it on: its wire shape, and the position this instance holds it at. */
-export type PositionedFileTombstone = FileTombstoneDoc & { positionAt: string };
+/**
+ * A published tombstone as the readers hand it on: its wire shape, the position this instance holds it at, and the two local fields that say whether a
+ * file has passed it ({@link withoutReplaced}). A door sends {@link fileTombstoneOnTheWire} of it.
+ */
+export type PositionedFileTombstone = FileTombstoneDoc & { positionAt: string } & Pick<StoredFileTombstone, 'storedVia' | 'issuedHere'>;
 
 /** The wire shape of a tombstone: exactly the fields of {@link WIRE}, never the position or any other local field. */
 export function fileTombstoneOnTheWire(t: FileTombstoneDoc): FileTombstoneDoc {
@@ -991,7 +994,7 @@ export const FILE_TOMBSTONE_PAGE = 500;
  * - `limit` bounds the answer; the rows of the answer carry their position, which a page's own cursor is built from.
  *
  * Reads `positionAt`, so a row stored before positions existed is not in it until it has one: a door asks {@link assertFileDeletionsPlaced} first, and this
- * instance's own cycle places them ({@link positionLegacyFileTombstones}). A deletion whose file was created again here is left out ({@link withoutReplaced}).
+ * instance's own cycle places them ({@link positionLegacyFileTombstones}). A deletion that the file here is past is left out ({@link withoutReplaced}).
  */
 export async function publishedFileTombstones(
   spaceId: string, read: { after?: IsoPosition; since?: string; limit?: number } = {},
@@ -1009,22 +1012,28 @@ export async function publishedFileTombstones(
 }
 
 /**
- * `rows` without the deletions that no member may be sent: those that name no version and whose file was CREATED AGAIN here since
- * ({@link createdAgainSince}), with its bytes. A member on an older release erases the new file for such a deletion, and the new file reaches
- * every member by itself. Asked at every read and for a passed-on deletion too, so it holds for a member that comes back late, and for the members
- * behind an instance in the middle. Once the file is deleted again, that act's own deletion is sent, and the old one too if it is still stored.
+ * `rows` without the deletions that no member may be sent, because the file at the path is here, record and bytes, and the deletion is not about it:
+ *  - **one that names no version, of a file that was CREATED AGAIN here since** ({@link createdAgainSince}). A member on an older release erases the new
+ *    file for such a deletion;
+ *  - **one that another member's file has passed** ({@link deletionSpeaksAgainstRecordHere}, asked for the member that delivered the record). A member that
+ *    takes its deletions from this instance would remove the record it had just been sent, and then fetch the content as a file without one.
+ *
+ * The file reaches every member by itself. Asked at every read and for a passed-on deletion too, so it holds for a member that comes back late, and for the
+ * members behind an instance in the middle. Once the file is deleted again, that act's own deletion is sent, and the old one too if it is still stored.
  *
  * A deletion that names no issuer is read as this instance's own, because that is how a member reads it (`applyPeerFileTombstones`).
  */
 async function withoutReplaced(spaceId: string, rows: PositionedFileTombstone[]): Promise<PositionedFileTombstone[]> {
-  const unversioned = rows.filter(t => t.rowSeq === undefined);
-  if (unversioned.length === 0) return rows;
-  const files = await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), unversioned.map(t => t.path), STORED_ROW_PROJECTION);
+  if (rows.length === 0) return rows;
+  const files = await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), [...new Set(rows.map(t => t.path))], STORED_ROW_PROJECTION);
   const self = authorRef().instanceId;
   const replaced = new Set<string>();
-  for (const t of unversioned) {
+  for (const row of rows) {
+    const t = { ...row, issuer: row.issuer ?? self };
+    const file = files.get(row.path);
+    const isAboutAnother = createdAgainSince(t, file) || !deletionSpeaksAgainstRecordHere(t, file, { from: file?.deliveredBy, self });
     // A path that cannot be looked at proves nothing.
-    if (createdAgainSince({ ...t, issuer: t.issuer ?? self }, files.get(t.path)) && await bytesHeldAt(spaceId, t.path).catch(() => false)) replaced.add(t._id);
+    if (isAboutAnother && await bytesHeldAt(spaceId, row.path).catch(() => false)) replaced.add(row._id);
   }
   return replaced.size === 0 ? rows : rows.filter(t => !replaced.has(t._id));
 }
@@ -1037,7 +1046,7 @@ async function publishedRows(
   // short of its stamp, so nothing it hands out can be acknowledged above a row that has not landed.
   const cap = await settledPositionCap(spaceId);
   return ask<PositionedFileTombstone>(spaceId,
-    FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: after ?? { at: since ?? '' }, cap, limit }), { ...WIRE, positionAt: 1 });
+    FILE_TOMBSTONE_QUERIES.cappedPage({ spaceId, after: after ?? { at: since ?? '' }, cap, limit }), { ...WIRE, positionAt: 1, storedVia: 1, issuedHere: 1 });
 }
 
 /**

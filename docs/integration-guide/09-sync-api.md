@@ -677,8 +677,9 @@ answer is lost is read back while the hold is still held. On the serving instanc
   `rowSeq` the seq of the file record that act deleted, the version it erased (neither carries content, and an older
   server sends neither). **With `cursor` it pages**: one page in order of this server's own position for each
   tombstone, and `{ tombstones, nextCursor }` where `nextCursor` is opaque, echoed back as `cursor`, and `null` on
-  the last page. A tombstone without `rowSeq` whose file was created again here is left out, in both modes
-  ([Version](../sync-protocol.md#file-tombstones-who-may-delete-which-version-and-what-is-removed)), so a page can hold
+  the last page. A tombstone that the file here is past is left out, in both modes: one without `rowSeq` whose file was
+  created again, and one that does not refuse the file whose record stands here with its bytes
+  ([Version](../sync-protocol.md#file-tombstones-who-may-delete-which-version-and-what-is-removed)). So a page can hold
   few tombstones or none while more follow: only `nextCursor: null` is the end. A `cursor` it cannot read answers `400` (`cursor must be a cursor a previous page of this route
   returned`), and an empty one reads as none. A client does not build a cursor beyond the opening one its first
   request carries: the sync engine opens with the start of time, `1970-01-01T00:00:00.000Z`, in the encoded form
@@ -720,7 +721,9 @@ answer is lost is read back while the hold is still held. On the serving instanc
   the erased file back from a peer: metadata whose `seq` is at or below the tombstone's `rowSeq` is counted in
   `filemeta.tombstoned` (a higher `seq` is a newer version and is stored), and **bytes a peer uploads** to
   `POST /api/files/:spaceId` for that path, whose hash is the erased content's, are answered `200 { tombstoned: true }`
-  and not stored. **A delete counts from the moment its bytes are gone, not from its publication**: a delete writes its
+  and not stored. The content of a file is refused only with its record: where its metadata stands here and no held
+  tombstone refuses it, the bytes are stored when the peer that delivered the record, or its author, uploads them. A file
+  that was deleted on this instance stays deleted. **A delete counts from the moment its bytes are gone, not from its publication**: a delete writes its
   tombstone first and publishes it once the file is removed, and in between it shadows exactly as a published one does —
   by version for metadata, by content hash for bytes, at the metadata writer, the manifest download (re-asked right
   before the bytes are written) and both byte doors. A delete whose file is still there shadows nothing; one whose path

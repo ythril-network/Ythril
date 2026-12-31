@@ -165,15 +165,14 @@ async function answeredPeerCopy(
 }
 
 /**
- * What a peer's upload in parts brings when it does not take the place of ours: the whole file as a conflict copy, or nothing when that very version was
- * deleted here or lies here already, or is an older one than ours and only skipped. `undefined` when it is stored at the path. This is so at the call: it is
+ * What a peer's upload in parts brings when it does not take the place of ours: the whole file as a conflict copy, or nothing when that very version
+ * lies here already, or is an older one than ours and only skipped. `undefined` when it is stored at the path. This is so at the call: it is
  * asked at the first part, at the next one after a limit was set, and once more when all are here, right before the same is decided for good
- * ({@link peerBytesShadowed}, {@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
+ * ({@link answeredPeerCopy}). Without a promised hash it counts as other bytes than ours, and as a version that is new here.
  */
 async function growthBesideOurs(
   spaceId: string, filePath: string, sha256: string | undefined, from: { instanceId: string }, size: number,
 ): Promise<Growth | undefined> {
-  if (sha256 !== undefined && await peerBytesShadowed(spaceId, filePath, { sha256Of: async () => sha256 })) return { files: 0 };
   const { key } = fileKeyOf(spaceId, filePath);
   const { action, sameBytes } = await decidePeerCopy(spaceId, key, sha256 ?? '', from.instanceId);
   if (sameBytes) return undefined;
@@ -287,7 +286,7 @@ export function registerUploadRoute(router: Router): void {
         // (the last range's own check, below, stays: it hashes what was actually staged and is the authoritative one).
         try {
           if (arrivedFrom && firstChunk && expectedSha256 !== undefined
-            && await peerBytesShadowed(targetSpace, filePath, { sha256Of: async () => expectedSha256 })) {
+            && await peerBytesShadowed(targetSpace, filePath, { sha256Of: async () => expectedSha256 }, arrivedFrom)) {
             res.status(200).json({ tombstoned: true });
             return;
           }
@@ -297,13 +296,22 @@ export function registerUploadRoute(router: Router): void {
         }
         const contentType = req.headers['content-type'];
         let room: CompleteUpload | undefined;
+        // Whether the upload was promised no room because a deletion refuses it. That answer stays: a record that lands before the file is put together
+        // can let the same bytes pass, and they would be stored in room that nobody asked for. The sender offers them again.
+        let refusedForRoom = false;
+        const roomFor = async (): Promise<Growth> => {
+          refusedForRoom = arrivedFrom !== undefined && expectedSha256 !== undefined
+            && await peerBytesShadowed(targetSpace, filePath, { sha256Of: async () => expectedSha256 }, arrivedFrom);
+          if (refusedForRoom) return { files: 0 };
+          return (arrivedFrom && await growthBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom, range.total))
+            ?? fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {});
+        };
         try {
           // A destination a file blocks is refused at the FIRST range, before a byte is staged, and again before the assembly
           // (below): the blocker may appear between the two.
           if (firstChunk) await assertDestinationReachable(targetSpace, filePath);
           const stored = await storeChunk(targetSpace, filePath, req.body, range.start, range.total, {
-            growth: async () => (arrivedFrom && await growthBesideOurs(targetSpace, filePath, expectedSha256, arrivedFrom, range.total))
-              ?? fileGrowth(targetSpace, filePath, range.total, contentType ? { contentType } : {}),
+            growth: roomFor,
             hasLeft: () => req.socket.destroyed,
           });
 
@@ -322,7 +330,8 @@ export function registerUploadRoute(router: Router): void {
             // staged chunks are hashed in one streaming pass (only when a tombstone for the path carries a hash to compare), and
             // on a shadow they are discarded and the answer is the one the single upload gives (`peerBytesShadowed`). Assembled
             // first and removed after, an upload over a LIVE file overwrote it and then deleted it. A person's upload is never asked.
-            if (arrivedFrom && await peerBytesShadowed(targetSpace, filePath, { sha256Of: () => hashStagedChunks(targetSpace, filePath, range.total) })) {
+            if (arrivedFrom && (refusedForRoom
+              || await peerBytesShadowed(targetSpace, filePath, { sha256Of: () => hashStagedChunks(targetSpace, filePath, range.total) }, arrivedFrom))) {
               await discardStagedChunks(targetSpace, filePath, range.total, room);
               res.status(200).json({ tombstoned: true });
               return;
@@ -446,7 +455,7 @@ export function registerUploadRoute(router: Router): void {
         if (ttlDaysQ !== undefined) metaOpts.ttlDays = ttlDaysQ;
         // A peer's bytes that a held file tombstone erased are stored nowhere and answered `200 { tombstoned: true }`
         // (Q-229, `peerBytesShadowed`): checked before room is asked for and before any write. A person's upload is never asked.
-        if (arrivedFrom && await peerBytesShadowed(targetSpace, filePath, decoded!)) {
+        if (arrivedFrom && await peerBytesShadowed(targetSpace, filePath, decoded!, arrivedFrom)) {
           res.status(200).json({ tombstoned: true });
           return;
         }
