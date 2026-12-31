@@ -147,23 +147,23 @@ export async function heldFileTombstoneIds(spaceId: string, ids: readonly string
  * happens only for an arrival some held tombstone could shadow, so a path nobody deleted costs no more than the tombstone reads.
  */
 export async function decideArrivals(spaceId: string, arrivals: readonly FileArrival[]): Promise<ArrivalVerdicts> {
-  if (arrivals.length === 0) return { shadowed: new Set(), undecided: new Set() };
+  if (arrivals.length === 0) return { shadowed: new Set(), erased: new Set(), undecided: new Set() };
   return judgeArrivals(spaceId, await readHeldFor(spaceId, pathsDecidingArrivals(arrivals.map(a => a.path))), arrivals);
 }
 
 /** {@link decideArrivals} over tombstones already read. */
 async function judgeArrivals(spaceId: string, read: HeldForArrivals, arrivals: readonly FileArrival[]): Promise<ArrivalVerdicts> {
-  const shadowed = await shadowedAgainst(spaceId, read.held, arrivals);
+  const { shadowed, erased } = await shadowedAgainst(spaceId, read.held, arrivals);
   const waiting = arrivals.filter(a => !shadowed.has(a.id) && pathsDecidingArrivals([a.path]).some(p => read.unlooked.has(p)));
-  if (waiting.length === 0) return { shadowed, undecided: new Set() };
+  if (waiting.length === 0) return { shadowed, erased, undecided: new Set() };
   // The same predicate, with the rows that could not be looked at counted as happened: what they would shadow is undecided.
   const withUnlooked = new Map(read.held);
   for (const a of waiting) {
     for (const p of pathsDecidingArrivals([a.path])) withUnlooked.set(p, [...(read.held.get(p) ?? []), ...(read.unlooked.get(p) ?? [])]);
   }
-  const undecided = await shadowedAgainst(spaceId, withUnlooked, waiting);
+  const { shadowed: undecided } = await shadowedAgainst(spaceId, withUnlooked, waiting);
   await decideMetadataByRow(spaceId, undecided, shadowed, arrivals);
-  return { shadowed, undecided, ...(undecided.size > 0 ? { cause: read.cause } : {}) };
+  return { shadowed, erased, undecided, ...(undecided.size > 0 ? { cause: read.cause } : {}) };
 }
 
 /**
@@ -211,11 +211,12 @@ export async function bytesShadowed(
 /** {@link decideArrivals} over tombstones already read: the decision per arrival, and the live-row read bytes need. */
 async function shadowedAgainst(
   spaceId: string, held: ReadonlyMap<string, HeldFileTombstone[]>, arrivals: readonly FileArrival[],
-): Promise<Set<string>> {
+): Promise<Pick<ArrivalVerdicts, 'shadowed' | 'erased'>> {
   const shadowed = new Set<string>();
+  const erased = new Set<string>();
   const self = authorRef().instanceId;
-  const erased = (t: HeldFileTombstone, sha256: string | undefined): boolean => sha256 !== undefined && erasedBy(t, sha256);
-  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => erased(t, a.sha256) || deletesEntryWithoutContent(t)));
+  const names = (t: HeldFileTombstone, sha256: string | undefined): boolean => sha256 !== undefined && erasedBy(t, sha256);
+  const needRows = arrivals.filter(a => a.kind === 'bytes' && (held.get(a.path) ?? []).some(t => names(t, a.sha256) || deletesEntryWithoutContent(t)));
   const live = needRows.length === 0 ? new Map<string, StoredFileRow>()
     : await readStoredById<StoredFileRow>(spaceCollection(spaceId, 'files'), needRows.map(a => a.path), STORED_ROW_PROJECTION);
   for (const a of arrivals) {
@@ -226,16 +227,15 @@ async function shadowedAgainst(
       continue;
     }
     const row = live.get(a.path);
-    if (here.some(t => deletedHereWithoutContent(t, row))) { shadowed.add(a.id); continue; }
-    if (a.sha256 === undefined) continue;
     // Passed, against every tombstone whose erased content these bytes are: the path was re-created since, by the one question the sidecar rule asks too
     // (Q-407), or its record stands here and who may bring its content does (Q-1234).
-    const passed = here.filter(t => erased(t, a.sha256))
+    const passed = here.filter(t => names(t, a.sha256))
       .every(t => recreatedSince(t, row) || !deletionSpeaksAgainstRecordHere(t, row, { from: a.deliveredBy, self }));
-    if (shadowDecision(here, { kind: 'bytes', sha256: a.sha256, passed })) shadowed.add(a.id);
+    if (a.sha256 !== undefined && shadowDecision(here, { kind: 'bytes', sha256: a.sha256, passed })) erased.add(a.id);
+    if (erased.has(a.id) || here.some(t => deletedHereWithoutContent(t, row))) shadowed.add(a.id);
   }
   for (const id of await shadowedByParent(spaceId, held, arrivals.filter(a => !shadowed.has(a.id)), self)) shadowed.add(id);
-  return shadowed;
+  return { shadowed, erased };
 }
 
 /**

@@ -69,6 +69,8 @@ export type FileArrival = { id: string; path: string } & (MetaArrival | BytesArr
 export interface ArrivalVerdicts {
   /** Ids a held tombstone — published, or pending with its act's bytes already gone — shadows. */
   shadowed: Set<string>;
+  /** Of the shadowed: the content that a held deletion names by its hash. Other shadowed content is refused for its path, and nothing says that it was deleted. */
+  erased: Set<string>;
   /** Ids a pending tombstone WOULD shadow if its act had happened, whose path could not be looked at to tell. */
   undecided: Set<string>;
   /** The first failure to look, when there is an undecided arrival. */
@@ -243,7 +245,9 @@ const madeHere = (t: Pick<HeldFileTombstone, 'issuedHere' | 'issuer'>, self: str
  *
  * Another member's deletion does not refuse the version of a file that its proven author delivers, so the record lands beside it. The content passes when
  *  - **a record with a version stands here** (`recordStands`);
- *  - **the deletion was not made here** (`madeHere`): what a person deleted on this instance does not come back from a member, also when its record does;
+ *  - **the deletion was not made here** (`madeHere`): what a person deleted on this instance does not come back from a member, also when its record does.
+ *    One that names no version was of a file without a record, so no version tells the two apart: it is about no file that was made after it, as in
+ *    {@link deletedHereWithoutContent};
  *  - **`from` delivered this record, or is its author.** An arriving record carries no hash of the content, so the record alone cannot say which content it
  *    stands for. Who delivered it can, and so can its author, when another member had passed the record on first;
  *  - **the deletion does not refuse the record from `from`** ({@link heldTombstoneRefuses}).
@@ -252,9 +256,10 @@ const madeHere = (t: Pick<HeldFileTombstone, 'issuedHere' | 'issuer'>, self: str
  * What it prevents: a record that stands for ever without its content, while a member that has the file offers it in every cycle.
  */
 export function deletionSpeaksAgainstRecordHere(
-  t: Pick<HeldFileTombstone, 'issuer' | 'storedVia' | 'issuedHere'>, row: StoredFileRow | undefined, { from, self }: ContentDelivery,
+  t: Pick<HeldFileTombstone, 'issuer' | 'storedVia' | 'issuedHere' | 'rowSeq' | 'deletedAt'>, row: StoredFileRow | undefined, { from, self }: ContentDelivery,
 ): boolean {
-  if (!recordStands(row) || madeHere(t, self)) return true;
+  if (!recordStands(row)) return true;
+  if (madeHere(t, self) && (typeof t.rowSeq === 'number' || !createdAfter(t, row))) return true;
   const author = row.author?.instanceId;
   return !from || (row.deliveredBy !== from && author !== from) || heldTombstoneRefuses(t, author, from);
 }
