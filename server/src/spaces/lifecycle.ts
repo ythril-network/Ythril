@@ -52,11 +52,11 @@ import { buildSpaceIndexesAtInit, forgetSpaceIndexWarnings } from './space-index
 import { edgesHoldNoRow } from './edge-identity-index.js';
 import { RECORD_TYPE_OF } from '../sync/replicated-families.js';
 import { spaceCollection } from '../db/space-collection.js';
-import { walkSpaces, type WalkResult } from '../util/housekeeping-walk.js';
+import { walkSpaces } from '../util/housekeeping-walk.js';
 import { declareStep } from '../util/housekeeping-signals.js';
 import { reportSpaceFailure } from '../util/space-failure.js';
 import { trackSearchIndexDrop, settleSearchIndexDropsOf } from './search-index-drops-in-flight.js';
-import { refusalText, storeFailureAnswer, throwIfStoreSide } from '../brain/store-failure.js';
+import { refusalText, throwIfStoreSide } from '../brain/store-failure.js';
 import { grantCreatorAdmin } from '../auth/creator-grant.js';
 import { createReadyCounter, finishPositionsOf } from '../sync/positions-owed.js';
 import { forgetVersionMark } from '../util/version-mark.js';
@@ -66,7 +66,8 @@ import { CREATOR_GRANT_OPERATION } from '../audit/middleware.js';
 import { raiseFileFeedFloorToHead, dropFileFeedFloor } from '../files/file-feed-floor.js';
 import { convertedKeyOf } from '../brain/converted-values.js';
 import { announceSpaceMetaStored } from './meta-stored-listeners.js';
-import { initsDue, initsFailed, initsLanded, initsLeftOut, initsOfEndedRenamesDue, leaveOutWhatARenameTakes, markSpacesOwedInit, spacesOwedInit } from './owed-inits.js';
+import { askSpacesNotAsked, auditAddedSpaces, failureOfAddedSpaces, initsDue, initsLanded, initsLeftOut, initsOfEndedRenamesDue, leaveOutWhatARenameTakes, markSpacesOwedInit, spacesOwedInit, type KeptClosed, type OwedInitPass } from './owed-inits.js';
+import { closedNoLonger, closedUnderNewId, closeUntilAsked, spaceNotAskedYet } from '../config/edit-by-another-hand.js';
 
 /**
  * Create a space's collections and indexes, and check what a boot checks of it. Runs for EVERY space at EVERY boot, before the
@@ -212,21 +213,12 @@ export interface AddedSpacesInit {
    * plan rev 3.2 int 7), so by the time the added spaces are initialised the config no longer says which of them took a reserved id.
    */
   reservedBefore: readonly string[];
+  /** The spaces that this reload asked and that stay closed ({@link askAddedSpaces}): not initialised, audited with the reason, named in the one error. */
+  keptClosed?: readonly KeptClosed[];
   /** Write the per-space audit entry (`CONFIG_RELOAD_OPERATIONS.added`) with the status the init really had. */
   audit: (spaceId: string, status: number) => void;
   /** Re-arm the cron-captured schedulers; never throws. Runs whether or not every space initialised. */
   rearm: () => Promise<void>;
-}
-
-/** What one pass over the owed spaces did. */
-interface OwedInitPass {
-  /** The concrete spaces the pass tried to initialise, in order. */
-  toInit: string[];
-  /** The ones whose init landed: no longer owed, marked `building`, and handed to the index confirmation. */
-  landed: ReadonlySet<string>;
-  /** The init failure of each space that threw. */
-  failures: ReadonlyMap<string, unknown>;
-  walk: WalkResult<boolean>;
 }
 
 /**
@@ -318,7 +310,7 @@ export async function payLeftOutInits(ended?: { oldId: string; newId: string }):
  * reload. The message holds ids and our words only; the driver's text is in the log and in the members.
  *
  */
-export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: AddedSpacesInit): Promise<void> {
+export async function initAddedSpaces({ added, audit, rearm, reservedBefore, keptClosed = [] }: AddedSpacesInit): Promise<void> {
   markSpacesOwedInit(added);
   // A hand-edited added space under a retired proxy id, judged against the reservations as they stood BEFORE the reload: by now the
   // migration has lifted them (a live space wins, plan rev 3.2 int 7), so asked against the live config this could never fire. The space
@@ -330,21 +322,11 @@ export async function initAddedSpaces({ added, audit, rearm, reservedBefore }: A
     log.warn(`Added space(s) ${peerList(reserved, ', ')} took an id a retired proxy reserved; the reservation is lifted (a live space wins), and rows `
       + 'synced or imported under the old id may still be in its collections');
   }
-  const { toInit, landed, failures, walk } = await initOwedSpaces();
-  for (const id of toInit) {
-    if (landed.has(id)) audit(id, 200);
-    else if (failures.has(id)) audit(id, storeFailureAnswer(failures.get(id), 'config reload')?.status ?? 500);
-    // A space the walk never reached (it stopped, or the space is in quarantine) was not tried: nothing to audit, still owed.
-  }
-
+  const pass = await initOwedSpaces();
+  auditAddedSpaces(pass, keptClosed, audit);
   await rearm();
-
-  // Of those this reload was to initialise: a space that a rename gave its new id meanwhile is owed under that id, and the rename's own end initialises it.
-  const stillOwed = initsFailed().filter(id => toInit.includes(id));
-  if (stillOwed.length === 0) return;
-  const why = walk.storeDown ? ' The database is not answering.' : walk.stalled ? ' The database looks stalled.' : '';
-  throw new AggregateError([...failures.values()],
-    `Space init failed for ${peerList(stillOwed, ', ')}.${why} ${stillOwed.length === 1 ? 'It is' : 'They are'} initialised again by the next reload.`);
+  const failure = failureOfAddedSpaces(pass, keptClosed);
+  if (failure) throw new AggregateError(failure.causes, failure.message);
 }
 
 /**
@@ -409,7 +391,21 @@ export async function ensureGeneralSpace(): Promise<void> {
   if (!isListed()) await assertNoOldLinkLists('general');
   // Asked again after the await, as `createClaimedSpace` does. Converted from birth, for the reason written out there.
   if (!isListed()) listGeneralSpace({ completeLinkage: true });
+  // A reload can have found that it must not be served; it is initialised when it opens, as every other.
+  if (spaceNotAskedYet('general')) return;
   await initSpace('general');
+}
+
+/**
+ * A reload's question to every space that another hand added (`askSpacesNotAsked`), before any of them is initialised and before a rename or a deletion that
+ * stands is resumed. The built-in space is one of them when the file lost it: it is listed again without the mark, closed until it was asked, and then
+ * served or not as the others. Answers the spaces that stay closed, for {@link initAddedSpaces} to report.
+ */
+export async function askAddedSpaces(): Promise<KeptClosed[]> {
+  if (getConfig().spaces.some(s => s.id === 'general')) return askSpacesNotAsked([]);
+  closeUntilAsked('general');
+  listGeneralSpace();
+  return askSpacesNotAsked(['general']);
 }
 
 /**
@@ -519,6 +515,7 @@ async function createClaimedSpace(opts: CreateSpaceOptions, creator: SpaceCreato
     throw new Error(`Space '${opts.id}' already exists`);
   }
   cfg.spaces.push(space);
+  closedNoLonger(opts.id);   // asked above, whatever an earlier space of this id was
   const grant = grantCreatorAdmin(cfg, creator.tokenId, opts.id);
   saveConfig(cfg);
   // The schema the space was created with is its first version, kept privately under its fingerprint (Q-735), detached.
@@ -805,6 +802,7 @@ function commitSpaceDeletion(spaceId: string, write: (apply: (cfg: Config) => vo
     // Only here, with the collections already dropped: a space created later under the id starts without a mark of the old one.
     forgetVersionMark(cfg, spaceId);
   });
+  closedNoLonger(spaceId);
   forgetSpaceSearchIndexWaiters(spaceId);
   forgetMerkleLeaves(spaceId);
   forgetSpaceShape(spaceId);
@@ -1185,6 +1183,11 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
     log.debug(`Pending space ${op.type} for '${peerText(op.spaceId)}' is being performed right now — recovery stands aside`);
     return { completed: false, reason: 'in-flight' };
   }
+  // Another hand wrote one of its ids into config.json, and links from before 5.0 can lie under either: finished now, the rename would bring them into a
+  // space that serves. The next reload asks both ids and says what is found (`askSpacesNotAsked`). A deletion takes them away, so it goes on.
+  if (op.type === 'rename' && (spaceNotAskedYet(op.spaceId) || spaceNotAskedYet(op.newId))) {
+    return { completed: false, reason: 'one of its two ids may hold links from before 5.0; the server log says what to do' };
+  }
 
   const target = op.type === 'rename' ? `'${op.spaceId}' → '${op.newId}'` : `'${op.spaceId}'`;
   log.warn(`Resuming interrupted space ${op.type} ${peerText(target)} (started ${peerText(op.startedAt)})`);
@@ -1222,6 +1225,7 @@ async function resumePendingSpaceOp(): Promise<ResumeResult> {
         clearSpaceOp(fresh, op);
       });
       if (taken) return await endOrHoldRename({ ...op, newId: toId }, true);
+      closedUnderNewId(fromId, toId);
       // The id the space now carries owes the sweep what the old one did (a pass that ran under the old id writes nothing under the new).
       announceSpaceMetaStored(toId);
       log.info(`Completed interrupted rename ${peerText(target)}`);

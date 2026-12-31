@@ -72,7 +72,7 @@ import { CONFIG_RELOAD_OPERATIONS } from './audit/middleware.js';
 import { requireAdminMfa, requireAdminMfaScoped } from './auth/middleware.js';
 import { clearTokenCache } from './auth/tokens.js';
 import { clearOidcCache } from './auth/oidc.js';
-import { initAddedSpaces, markSpacesOwedInit, ensureGeneralSpace, reconcilePendingSpaceOp, removeSpaceFromConfig, WIPE_COLLECTION_TYPES, wipeTypesOf } from './spaces/lifecycle.js';
+import { askAddedSpaces, initAddedSpaces, markSpacesOwedInit, ensureGeneralSpace, reconcilePendingSpaceOp, removeSpaceFromConfig, WIPE_COLLECTION_TYPES, wipeTypesOf } from './spaces/lifecycle.js';
 import { log, peerText, runWithRequestId } from './util/log.js';
 import { indexRoutes, routeLabel } from './http/route-map.js';
 import { phaseTimingMiddleware, rejoinPhaseTimer } from './http/phase-timer.js';
@@ -511,6 +511,9 @@ export function createApp() {
     // Flush caches so revoked tokens and updated OIDC config take effect immediately
     clearTokenCache();
     clearOidcCache();
+    // Every space that another hand added is closed until it was asked for links from before 5.0. Asked here: before one is initialised, before the
+    // built-in space is, and before a rename that names one is resumed. What stays closed is reported with the inits below.
+    const keptClosed = await askAddedSpaces();
     // Ensure the built-in general space survives config edits
     await ensureGeneralSpace();
     // Complete any space rename/delete interrupted by a crash whose marker is
@@ -531,14 +534,18 @@ export function createApp() {
      * scheduler re-armed cannot fire against a space that does not exist yet, and it runs even when a space failed. See
      * `schedulers.ts` for why the interval-driven sweeps are NOT re-armed here.
      */
-    await initAddedSpaces({ added, reservedBefore, audit: (spaceId, status) => audit(CONFIG_RELOAD_OPERATIONS.added, spaceId, status), rearm: rearmCronSchedulers });
-    // A file edit stores a meta (or a whole space) without `updateSpace`: the followers of a stored meta look at every space again (a space that
-    // is current costs a key; the sweep restamps one whose marks changed).
-    for (const space of getConfig().spaces) announceSpaceMetaStored(space.id);
-    // Q-1002: a space whose meta the file changed is announced with both metas, so a changed usual unit converts as on every other door.
-    const metaBefore = new Map(beforeSpaces.map(s => [s.id, s.meta]));
-    for (const space of getConfig().spaces) {
-      if (metaBefore.has(space.id) && !isDeepStrictEqual(metaBefore.get(space.id), space.meta)) announceSpaceMetaChanged(space.id, metaBefore.get(space.id), space.meta);
+    try {
+      await initAddedSpaces({ added, reservedBefore, keptClosed, audit: (spaceId, status) => audit(CONFIG_RELOAD_OPERATIONS.added, spaceId, status), rearm: rearmCronSchedulers });
+    } finally {
+      // Also when that threw for one space: a space that stays closed makes every reload throw, and the metas of the others are in effect all the same.
+      // A file edit stores a meta (or a whole space) without `updateSpace`: the followers of a stored meta look at every space again (a space that
+      // is current costs a key; the sweep restamps one whose marks changed).
+      for (const space of getConfig().spaces) announceSpaceMetaStored(space.id);
+      // Q-1002: a space whose meta the file changed is announced with both metas, so a changed usual unit converts as on every other door.
+      const metaBefore = new Map(beforeSpaces.map(s => [s.id, s.meta]));
+      for (const space of getConfig().spaces) {
+        if (metaBefore.has(space.id) && !isDeepStrictEqual(metaBefore.get(space.id), space.meta)) announceSpaceMetaChanged(space.id, metaBefore.get(space.id), space.meta);
+      }
     }
   }
 

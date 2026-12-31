@@ -16,6 +16,7 @@ import { spaceActKnob } from './space-act-contract.js';
 import path from 'path';
 import { getDb } from '../db/mongo.js';
 import { getConfig, saveConfig, getDataRoot, mutateConfig, reloadConfig } from '../config/loader.js';
+import { closedUnderNewId } from '../config/edit-by-another-hand.js';
 import { log, peerText, refusalOfParse } from '../util/log.js';
 import { rereadPositionClocks } from '../util/position-clock.js';
 import type { Config, SpaceConfig } from '../config/types.js';
@@ -871,6 +872,8 @@ async function commitRename(oldId: string, newId: string): Promise<SpaceConfig> 
     if (!getConfig().spaces.some(s => s.id === newId)) throw new Error(unknownSpaceSentence(oldId));
     throw new Error(`Space '${newId}' already exists`);
   }
+  // Only now, with the write done: one that failed leaves the space under its old id, closed or not as it was.
+  closedUnderNewId(oldId, newId);
   if (!renamed) {
     // The physical move succeeded, so treat an already-committed config as success rather than
     // failing a rename that has, in fact, happened.

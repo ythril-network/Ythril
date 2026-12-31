@@ -117,8 +117,22 @@ export type SpaceActKind = keyof typeof SPACE_ACT_KINDS;
 /** Every kind, in the record's order. */
 export const SPACE_ACT_KIND_NAMES = Object.keys(SPACE_ACT_KINDS) as SpaceActKind[];
 
-/** The code a write is refused with while an act stands for its space: one per kind. */
-export type SpaceWriteClosedCode = (typeof SPACE_ACT_KINDS)[SpaceActKind]['writeRefusalCode'];
+/**
+ * Does the body of an act of `kind` add records to those that its space holds, or does it empty, move or replace the space? Only the second may write a
+ * space that nobody has asked for links from before 5.0 (`spaces/space-write-gate.ts`). A kind without an answer does not compile.
+ */
+export const ADDS_TO_WHAT_STANDS: Readonly<Record<SpaceActKind, boolean>> = {
+  delete: false, wipe: false, rename: false, restore: false, migrate: false, import: true, 'rdf-import': true,
+};
+
+/**
+ * The code a write is refused with while nobody has asked its space for links from before 5.0 (`config/edit-by-another-hand.ts`). No act stands then,
+ * so it is no kind of one; it reads like the others, since a client takes a `space_being_*` code it does not know for a space that is busy.
+ */
+export const SPACE_NOT_ASKED_CODE = 'space_being_checked';
+
+/** The code a write is refused with while its space is closed: one per kind of act that can stand for it, and the one of a space not asked yet. */
+export type SpaceWriteClosedCode = (typeof SPACE_ACT_KINDS)[SpaceActKind]['writeRefusalCode'] | typeof SPACE_NOT_ASKED_CODE;
 
 /**
  * Does an act of `kind` stand for the whole instance? THE one predicate for that set (a restore, a migrate): maintenance, the backup

@@ -11,7 +11,10 @@ import { resolveMasterSecret, isEnvelope, encryptForWriting, decryptEnvelope } f
 import { envIntOpt } from './env-num.js';
 import { migrateTokenRightsOnBoot } from '../auth/backfill-token-rights.js';
 import { keyedLock } from '../util/keyed-lock.js';
-import { holdInBackground, trackInBackground } from '../util/background-work.js';
+import { holdInBackground } from '../util/background-work.js';
+import { askForReload, reloadsBegin, reloadsEnd, takeInFile, unmarkSpacesNotAsked } from './edit-by-another-hand.js';
+// Re-exported: the reload door asks the loader, which has the watcher's half.
+export { runConfigReload } from './edit-by-another-hand.js';
 import { renameOverSync } from '../util/rename-over.js';
 import { pathPresentSync } from '../util/path-present.js';
 import { migrateProxiesToViews, holdsLegacyProxies } from './migrate-proxies-to-views.js';
@@ -70,13 +73,14 @@ function runOverlay(apply: ConfigOverlay, config: Config): void {
 }
 
 /**
- * Run on every config object the loader is taking in or writing out: first the loader's own step, one row per space id (Q-1122), then every
- * registered overlay. The step is here and not at each caller for the reason above: an id listed twice makes every tool call fail, and a
- * reader or writer added later cannot forget it. The first row is kept; what is dropped is kept beside the file, said and audited
- * (`duplicate-space-rows.ts`). `site` says which of them met it. Never throws.
+ * Run on every config object the loader is taking in or writing out: first the loader's own steps, one row per space id (Q-1122) and no mark on a
+ * space that nobody has asked yet (`edit-by-another-hand.ts`), then every registered overlay. The steps are here and not at each caller for the
+ * reason above: an id listed twice makes every tool call fail, and a reader or writer added later cannot forget it. The first row is kept; what is
+ * dropped is kept beside the file, said and audited (`duplicate-space-rows.ts`). `site` says which of them met it. Never throws.
  */
 function applyConfigOverlays(config: Config, site: DropSite): void {
   dropRepeatedSpaceRows(config, CONFIG_PATH, encodeStateFile, site);
+  unmarkSpacesNotAsked(config);
   for (const apply of _overlays) runOverlay(apply, config);
 }
 
@@ -615,6 +619,8 @@ export function reloadConfig(): Config {
   // Before the conversion, as at boot: a proxy sharing its id with a real space would take that id out of every network and token.
   dropRepeatedSpaceRows(parsed, CONFIG_PATH, encodeStateFile, 'reload');
   migrateProxiesToViews(parsed);
+  // Before the replace, which is the last moment that both sides stand beside each other: a space that another hand added is closed from here on.
+  takeInFile(parsed, _config, configFile.isAnothers(fileText, signatureAtRead));
   // Refresh the EXISTING object in place rather than swapping in a new one.
   //
   // Callers routinely do `const cfg = getConfig()`, await something, then
@@ -752,9 +758,6 @@ export function saveConfig(config: Config): void {
 let _configWatchActive = false;
 /** The listener `startConfigWatcher` registered, so `stopConfigWatcher` removes exactly it and no other. */
 let _configWatchListener: ((curr: fs.Stats, prev: fs.Stats) => void) | null = null;
-/** The reloads, one at a time in the order they were asked for: a reload never starts over one still running. One key, because there is one file. */
-const _reloadLock = keyedLock();
-const RELOAD_KEY = 'config.json reload';
 /** The watcher could not read the file it was told changed: said once until it reads again. */
 const unreadableSaid = warnOnce<string>({ max: 1 });
 
@@ -772,16 +775,9 @@ function judgeOwedChange(): void {
   if (_judgeOwed && _writeGeneration <= _flushedGeneration && _judgeChange) { _judgeOwed = false; _judgeChange(); }
 }
 
-/**
- * Run a reload of config.json under the one reload lock, so the watcher's reloads and `POST /api/admin/reload-config`
- * never overlap, held as `config-reload` background work, so the scheduling close and a test wait for both kinds there.
- */
-export function runConfigReload<T>(reload: () => Promise<T>): Promise<T> {
-  return trackInBackground('config-reload', null, _reloadLock.run(RELOAD_KEY, reload));
-}
-
-/** Stop watching config.json: removes exactly the listener `startConfigWatcher` registered. Idempotent. */
+/** Stop watching config.json: removes exactly the listener `startConfigWatcher` registered, and begins no owed reload any more. Idempotent. */
 export function stopConfigWatcher(): void {
+  reloadsEnd();
   if (_configWatchListener) fs.unwatchFile(CONFIG_PATH, _configWatchListener);
   _configWatchListener = null;
   _judgeChange = null;
@@ -845,31 +841,30 @@ export function startConfigWatcher(
     // save must merge rather than take the claimed file for its own (Q-1044).
     configFile.claim(now!);
     log.info('config.json changed on disk — reloading');
-    // The lock never lets one reload's failure stop the next; the failure is handled inside, because nobody awaits it. Queued on the lock
-    // in this turn, as the reload door's are, and held as `config-reload` background work as theirs are.
-    const reload = _reloadLock.run(RELOAD_KEY, async () => {
-      try {
-        // Not recorded here: `reloadConfig` recorded the version it read. An edit that landed after that read is judged by the next poll.
-        await onExternalChange();
-        onReloadOutcome?.(true);
-      } catch (err) {
-        /*
-         * A LOG LINE IS NOT ENOUGH HERE, and `Q-43` is why.
-         *
-         * There is no caller to return a status to — that is what a watcher is — so this catch was the
-         * whole trace. The canary operator's edit sat out of effect until the next restart and the only
-         * evidence was this line, in a pod log nobody was tailing.
-         *
-         * The mtime was claimed ABOVE, before the reload, so nothing retries this on its own: what is
-         * running stays older than what is on disk until somebody writes the file again. That is why the
-         * outcome is reported as a CONDITION and not only as an event.
-         */
-        onReloadOutcome?.(false);
-        log.error(`Reload after external config change failed; keeping current config: ${err}`);
-      }
-    });
-    holdInBackground('config-reload', null, reload);
+    askForReload();
   };
+  // What runs for a change the watcher found, and for an edit that a write of ours took in before the watcher looked (`edit-by-another-hand.ts`).
+  reloadsBegin(async () => {
+    try {
+      // Not recorded here: `reloadConfig` recorded the version it read. An edit that landed after that read is judged by the next poll.
+      await onExternalChange();
+      onReloadOutcome?.(true);
+    } catch (err) {
+      /*
+       * A LOG LINE IS NOT ENOUGH HERE, and `Q-43` is why.
+       *
+       * There is no caller to return a status to — that is what a watcher is — so this catch was the
+       * whole trace. The canary operator's edit sat out of effect until the next restart and the only
+       * evidence was this line, in a pod log nobody was tailing.
+       *
+       * The version was claimed or recorded before the reload, so nothing retries this on its own: what is
+       * running stays older than what is on disk until somebody writes the file again. That is why the
+       * outcome is reported as a CONDITION and not only as an event.
+       */
+      onReloadOutcome?.(false);
+      log.error(`Reload after external config change failed; keeping current config: ${err}`);
+    }
+  });
   const listener = (curr: fs.Stats): void => { if (curr.mtimeMs !== 0) judge(); };   // 0: removed, or mid-replace
   _judgeChange = judge;
   _configWatchListener = listener;

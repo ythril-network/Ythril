@@ -73,6 +73,11 @@ export interface ConfigFileIdentity {
   /** The watcher takes a foreign version as known before its reload reads it; until a read records it, `replace` merges. */
   claim(signature: ConfigFileSignature): void;
   /**
+   * Did another hand write the version that was just read, its decoded content and the stat taken before the read? Asked before `record` takes it in.
+   * `false` for the first version a process reads: there is none to compare it with.
+   */
+  isAnothers(text: string, signature: ConfigFileSignature | null): boolean;
+  /**
    * Put `tmp`, which holds `ours` (the config as JSON text), in place of the file. When the file is not the version known last, or a claimed
    * version was not read yet, another hand wrote it: it is read and merged three ways (`mergeConfigEdit`), each space id once, and the merged copy is written,
    * answering `'merged'` and NOT recorded as ours, so the watcher's next poll reloads it through the full reload path. Otherwise `tmp`
@@ -115,6 +120,10 @@ export function configFileIdentity(file: string, codec: StateFileCodec, stat: ()
     claim(signature) {
       lastKnown = signature;
       claimedUnread = true;
+    },
+    isAnothers(text, signature) {
+      if (lastKnownText === null) return false;
+      return claimedUnread || text !== lastKnownText || (signature !== null && lastKnown !== null && !sameSignature(signature, lastKnown));
     },
     replace(tmp, ours, current) {
       const foreign = current !== null && lastKnown !== null && (claimedUnread || !sameSignature(current, lastKnown));
