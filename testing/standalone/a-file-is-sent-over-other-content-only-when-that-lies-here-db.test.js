@@ -112,6 +112,21 @@ describe('our file is sent over other content only when that content lies here',
     });
   }
 
+  it('a file name so long that its copy would not fit on the disk: the copy lies here under a shorter name, and our file goes out', async () => {
+    // 238 bytes: the longest name the store takes, because a file is written under a temporary name 17 bytes longer first.
+    const LONG = `${'n'.repeat(234)}.txt`;
+    door.seedPeerFile(S, LONG, THEIRS);
+    fs.utimesSync(path.join(door.peerFilesRoot(S), LONG), OLDER, OLDER);
+    door.writeLocalFile(S, LONG, OURS);
+    await door.sync();
+    const open = await door.coll(S, 'conflicts').find({ originalPath: LONG }).toArray();
+    assert.equal(open.length, 1, 'not one conflict says that there are two versions');
+    const [conflict] = open;
+    assert.equal(fs.readFileSync(path.join(door.localFilesRoot(S), conflict.conflictPath), 'utf8'), THEIRS);
+    assert.equal(fs.readFileSync(path.join(door.localFilesRoot(S), LONG), 'utf8'), OURS);
+    assert.deepEqual(door.state.fileUploads.filter(u => u.path === LONG).map(u => u.sha256), [sha(OURS)]);
+  });
+
   it('the version an open conflict keeps counts as here: our file is offered again while the member cannot be read', async () => {
     door.state.fileUpload = (_info, res) => { res.status(500).json({ error: 'scripted' }); return true; };
     await door.sync();

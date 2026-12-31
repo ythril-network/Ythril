@@ -46,6 +46,7 @@ import { isMissingPath } from '../util/path-present.js';
 import { log, peerText } from '../util/log.js';
 import { sha256Tap, type TapExpectation } from '../util/sha256-tap.js';
 import { resolveSafePathChecked } from './sandbox.js';
+import { tmpNameOf } from './stored-name.js';
 
 /** A stored file that exists but cannot be read back: a foreign or missing key, or altered bytes. */
 export class StoredFileUnreadable extends Error {
@@ -151,7 +152,7 @@ async function inTmpStep<T>(step: () => Promise<T>): Promise<T> {
 async function tmpPathFor(abs: string): Promise<string> {
   const dir = storedTmpDir();
   await inTmpStep(() => mkdirPrivate(dir));
-  return path.join(dir, `${path.basename(abs)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  return path.join(dir, tmpNameOf(path.basename(abs)));
 }
 
 /** Options every write takes. */
