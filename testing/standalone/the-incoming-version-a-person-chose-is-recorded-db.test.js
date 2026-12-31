@@ -471,4 +471,17 @@ describe('the incoming version a person chose is recorded as it takes the file\'
       stored.resetStoredKeyCacheForTests();
     }
   });
+
+  it('a copy that cannot be opened is deleted by keep-local where the record names our file, or where there is no record', async () => {
+    for (const recorded of [true, false]) {
+      await reset();
+      const id = await conflict();
+      if (!recorded) await acts.door.coll(S, 'files').deleteMany({ _id: FILE });
+      const { answer } = await whileNotOpened(COPY, () => acts.conflicts.resolve(id, 'keep-local'));
+      const was = recorded ? 'recorded' : 'without a record';
+      assert.equal(answer.code, 200, `our file ${was}: ${say(answer)}`);
+      assert.deepEqual([read(FILE), has(COPY), (await rowOf())?.sha256], [OURS, false, recorded ? sha(OURS) : undefined], `our file ${was}`);
+      assert.equal(await conflictOf(id), null, `our file ${was}: the conflict is still open`);
+    }
+  });
 });
